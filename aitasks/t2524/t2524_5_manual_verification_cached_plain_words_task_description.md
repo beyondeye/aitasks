@@ -15,7 +15,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2524
 followup_kind: manual_verification
 created_at: 2026-12-17 10:03
-updated_at: 2026-12-23 10:13
+updated_at: 2026-12-23 11:39
 ---
 
 ## Manual Verification Task
@@ -34,7 +34,7 @@ archived; Defer is allowed but creates a carry-over task.
 - [x] [t2524_1] shellcheck — PASS 2026-12-23 10:13 auto: aitask_plain_words.sh has no warnings; aitask_archive.sh and aitask_setup.sh have the same warning counts as before the feature (3 and 11)
 - [x] [t2524_1] the allowlist audit — PASS 2026-12-23 10:13 auto: no MISSING touchpoint for aitask_plain_words.sh; a made-up helper reports 5 (control)
 - [x] [t2524_2] `aitask_skill_verify.sh` and the regenerated goldens for all three agents — PASS 2026-12-23 10:13 auto: skill_verify OK for 15 templates across 3 agents; shadow render/goldens test 1528 passed
-- [defer] [t2524_2] the live runs under Codex (`e`) and Claude (`E`) described in child 2 — DEFER 2026-12-23 10:13 auto: Claude (sonnet5_6) run fully matches. Codex (gpt6_3_astra) saves, reuses and refreshes correctly, but one of two sessions reworded the saved/state lines and left out the plan-source line on all 3 of its refreshes; a fresh session printed them verbatim. Needs a human call
+- [fail] [t2524_2] the live runs under Codex (`e`) and Claude (`E`) described in child 2 — FAIL 2026-12-23 11:39 follow-up t2626
 - [x] [t2524_2] a no-plan record, then a draft appears on the followed screen, then `>t` reports it out of date and `aitask_plain_words.sh show <id>` returns `stale` with `plan_appeared`. This checks the shared reader verdict, not a TUI — PASS 2026-12-23 10:13 auto: live Claude shadow: stale / plan_appeared printed and returned by show
 - [x] [t2524_2] a followed agent whose plan exists only on screen: `>tr` saves a description whose approach paragraph reflects that plan, with `PLAN_SOURCE:capture`. Then revise one step of that on-screen plan; the next `>t` reports `plan_changed`, and `show` agrees — PASS 2026-12-23 10:13 auto: live Claude and Codex shadows: saved from capture, revised step gives plan_changed, show agrees
 - [x] [t2524_2] **readback agreement:** — edit the task file between `inputs` and `save` during a `>tr`: the shadow prints the saved text as out of date (`task_changed`), and `show` reports the same — PASS 2026-12-23 10:13 auto: CLI scenario: finish prints out of date (task_changed), show agrees
