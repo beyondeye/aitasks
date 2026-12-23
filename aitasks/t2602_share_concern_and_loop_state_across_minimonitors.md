@@ -3,11 +3,12 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [minimonitor, shadow, monitor, review_loop]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-22 13:23
-updated_at: 2026-12-22 13:23
+updated_at: 2026-12-23 13:04
 ---
 
 Compute each shadow's concern count and stale verdict once per tmux server, share the `L` auto-recheck loop state the same way, and show the loop state on the agent line of every minimonitor.
