@@ -1,0 +1,33 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [testing, tmux]
+gates: [risk_evaluated]
+anchor: 2584
+followup_kind: upstream_defect
+created_at: 2026-12-23 19:13
+updated_at: 2026-12-23 19:13
+---
+
+## Origin
+
+Spawned from t2584_2 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_frozen_bound_drop_live.sh:228 — L4 fails on unmodified HEAD too: it got tmux's own command line instead of 'sleep 2', apparently reading the pane pid's command before tmux execs the launched one`
+
+## Diagnostic context
+
+Seen while re-verifying t2584_2, which changed `lib/agent_freeze.py`. The test failed in all three runs on 2026-12-23: twice with that change, and once in an export of the commit before it (`git archive HEAD`). Each time 30 of 31 checks passed and only L4 failed:
+
+    FAIL: L4: the reported pid is the launched command (expected 'sleep 2', got '/usr/bin/tmux new-session -d -s p sleep 3000')
+
+L4 reads `ps -o args= -p "$pid"` once. The cause (the forked child has not exec'd yet) is inferred from the output, not proven. L5, which checks that the pid is that pane's, passed.
+
+## Suggested fix
+
+Confirm the cause first. If it is the fork/exec window, poll for the expected command with a bounded wait instead of reading it once, and keep a wrong pid failing.
