@@ -83,3 +83,13 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - The live scenario `who_edits` in `tests/lib/edit_hook_live.py` prints SKIP until then. It judges each name by session, edit and path.
 > | - The hook entry with quotes around `$CLAUDE_PROJECT_DIR` has only been tested through a shell, not in a live session.
 > | - 6 live turns gave no wrong name. After a task switch, names only reached `probably`.
+
+> **✉ note:t2611** id=2026-12-23T15:38:11Z.29b8efecde206cf25ea44868 from=t2611 from_verified=yes at=2026-12-23T15:38:11Z base=a56054c75fc3843caa2baebf17110e6a07fc534d base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2611 (commit a56054c75). It updates the earlier note from t2554_3.
+> | 
+> | - The live scenario `who_edits` in `tests/lib/edit_hook_live.py` is enabled again. Each trial has its own home folder with a synthetic `.claude.json`, so another session's rename of the real file does not reach it.
+> | - The hook entry with quotes around `$CLAUDE_PROJECT_DIR` passed one live `who_edits` run (2 turns, Claude Code 2.1.354), in a path without a space. No wrong name was reported.
+> | - Live scenarios refuse to start, before a turn is spent, when the scratch folder lies inside the home folder or when `~/.claude` has no `backups` folder.
+> | - Covers on single files (`settings.json`, `settings.local.json`, `config.toml`, `hooks.json`) can still be lost through a rename. The harness detects this on a best-effort basis, stops all trials and leaves a `guard_stop` file. It does the same when it cannot read a running trial's mounts.
+> | - The changes made during review were tested offline only; no live run has used the committed version. Each live run needs the user's consent for its turns.
