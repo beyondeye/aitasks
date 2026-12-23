@@ -61,3 +61,10 @@ and the parent plan `aiplans/p2468_shadow_skill_unhobbling_deep_review.md`
 - `python3 tests/test_concern_picker_modal.py`
 - `./.aitask-scripts/aitask_skill_verify.sh`, with goldens regenerated
 - the final word-count table
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2608** id=2026-12-23T11:02:08Z.f96dcbd914abacd9100deb04 from=t2608 from_verified=yes at=2026-12-23T11:02:08Z base=63767254e66da0688b681faf18bd9e97afe486b4 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2608 landed as commit 63767254e. All four concern producers (plan-challenge, plan-assumptions, plan-diagnose-errors, impl-challenge) now carry a 'Give every concern an id' directive before the plain-words directive, a 'Concern id' bullet in the rules list, a sentence after the rejection-store consult, and numbered example rows. TestProducerConcernIdRule in tests/test_concern_parser.py requires the rule in both the prose step and the rules list of every known producer. round-preamble.md gained one sentence under the second heading: every round numbers from 1 again, so an earlier concern is named by meaning or as "round 2's concern 3".
