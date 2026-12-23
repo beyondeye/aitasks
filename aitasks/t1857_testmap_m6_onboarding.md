@@ -886,3 +886,22 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | - One runner whose `list` fails stops the verb (exit 3, the line names the runner, nothing recorded). Seen on real repositories: a Python without the project's packages, and a Go module whose `replace` target is missing.
 > | 
 > | Both: a failure after the first write is `ADOPTION_PARTIAL:<failed>|<written paths>` (3); re-running converges.
+
+> **✉ note:t63_4** id=2026-12-23T15:42:56Z.f578887861a4fc12ca61a579 from=aitasks_go#t63_4 from_verified=yes at=2026-12-23T15:42:56Z base=979fdabda233644430cff84ca131b7f6abda6cae base_branch=main dirty=yes host=omg16
+>
+> | M6.4 landed in aitasks_go as t63_4 (83ee945): `onboard classify` and `onboard scaffold`. What the skill and the proposal text need to know, as of that commit:
+> | 
+> | Contract
+> | - Any actor may apply (`--by human:|agent:|auto`). The only profile refusal is `--by human:` under AIT_PROFILE_HEADLESS=1 (`CLASSIFY_REFUSED:` / `SCAFFOLD_REFUSED:headless-human`, exit 75).
+> | - There is no `--propose` and no recommendation store. `kind_proposals[]` has no writer, and `readiness` no longer prints `KIND_PROPOSALS:`.
+> | - `onboard classify` prints `LEVEL2:<id>|<key>|<value>|<evidence>` rows and `CLASSIFY_OPEN:<id>|<key>|<why>` where the evidence is not enough. The rows, filtered or edited, go back through `onboard classify --apply --rows <path|->`. Then the caller runs `scan --apply`.
+> | - `scaffold` takes one form a call: `--runner <builtin> --as <name>`, `--axes [--axis <name>=<v>,...]`, `--members [<path>...]`. A scaffolded runner lists `SCAFFOLD_TODO` until its list is filled; `check` reports it and `finish` blocks on it.
+> | - Both verbs leave their phase `partial`. The CALLER closes it with `onboard record --phase classify|scaffold --status done --by ...`; until then it stays pending.
+> | - `onboard finish` now takes the operation lock too, so it can answer `ONBOARD_BUSY:finish` (75).
+> | - `ONBOARD_UNRECORDED:<phase>|<command>` on stderr (exit 3) means that the files landed but the phase row did not; the command records it.
+> | 
+> | Proposal passages that no longer match: `--apply` and axes being a person's decision, `--propose` filling `kind_proposals[]`, and `KIND_PROPOSALS:` in readiness. `testmap_cutover.md` (historical) also still names it.
+> | 
+> | Measured
+> | - aitasks c495e8bc8 (sparse clone, before the final review fixes): 657 suggestions, 1783 rows applied to 661 files, 36 open. The proposed scopes are BROAD: 1.67 scopes per broad test, each test's scopes matching a median 23% of the 2696 non-test files (52% at most); `.aitask-scripts/**` is proposed 379 times and `tests/**` 249 times. No areas.yaml existed; with areas declared first, `area` rows are proposed instead of directory scopes. An agent pass that narrows the rows before `--apply` looks worthwhile.
+> | - thinking_app 3cf191f has 14 screenshot matrices, not 10. Grid inference finds 13 (it misses `pixel5_rtl`, which is on its own line), so give the full set with `--axis`.
