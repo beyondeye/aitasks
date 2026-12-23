@@ -341,3 +341,38 @@ Commit `feature: Add sitrep TUI Frozen tab and guided agent details (t2584_2)`,
 then archive through the shared workflow's Step 9. Work is on the current branch
 (`main`), so there is no merge. Send the notes to t2402 (settling) and t2590
 (entry points).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23)
+- **Requested by user:** the list showed only the code agent's window title, with nothing about its task.
+- **Changes made:** each row of an agent with a task has a `Task:` line (id, title, status, archived), read from the task file in each scan (`task_text`, `ScanResult.tasks`); the details' Task field shows the same.
+- **Files affected:** `sitrep_tui_frozen.py`, `sitrep_tui_app.py`, `sitrep_tui_actions.py`, `sitrep.md`, `test_sitrep_tui_frozen_tab.py`
+
+### Change Request 2 (2026-12-23)
+- **Requested by user:** a drop shortcut in the sitrep TUI for a frozen agent that is ready to drop. This lifts the plan's "nothing here drops".
+- **Changes made:** `k` on the Frozen tab and an agent's details, and Enter on a "Ready to drop" Next row, run the existing `aitask_frozen.sh drop <id>` after a confirmation (Cancel focused; drop and processing facts shown). Offered when the drop fact is eligible; a fresh status must match what the dialog showed. A saved shortcut on `k` unbinds it and never moves it.
+- **Files affected:** the files above, `lib/frozen_processing.py` (the "Ready to drop" reason names this route)
+
+### Change Request 3 (2026-12-23)
+- **Requested by user:** six review concerns; all verified as valid and fixed.
+- **Changes made:**
+  1. A drop is bound to the approved capture: `drop <id> --expect-instance T --expect-digest D`, checked by `agent_freeze._capture_mismatch` (`sitrep_focus.snapshot(nonce=)` + `check_bound`) under the lease and before the harvest; a mismatch is refused and the lease released. The TUI compares all of `drop_facts` first. A drop without the pair is unchanged.
+  2. `k` drops only an eligible, finished, `drop_ready` agent and says why otherwise; the irreversible warning is the dialog's first line.
+  3. `show_frozen_agent` keeps the requested agent until a scan started for that request lands.
+  4. The shared `drop_ready` reason names no key; the TUI's Next row names the effective one, or Enter alone.
+  5. Moving the highlight redraws no row; keys are resolved once per draw; a shared task is read once per scan.
+  6. `sitrep.md`: where `v` acts and which keys are hidden outside the frozen views.
+- **Files affected:** also `lib/agent_freeze.py`, `aitask_frozen.sh`, `tests/test_frozen_capture_bound_drop.py`
+- **Concern resolutions:** documentation item (6): fixed (request table, availability bullet, saved-shortcut paragraph).
+
+## Final Implementation Notes
+- **Actual work done:** steps 1–6 as planned (status field `triage_ready`, tighter `classify`, `sitrep_tui_frozen.py`, the Frozen tab, `FrozenAgentScreen`, scans, `frozen_availability`, shortcut settling, docs, tests), plus the three change requests above: a task line per row, the guided drop (`k`), and a capture-bound `ait frozen drop`.
+- **Deviations from plan:** "nothing here drops" was lifted at the user's request. `FROZEN_REQUESTS` stayed as it was (comment only). The seven-tab strip fits 30 columns but shortens large flagged counts (`D+!`).
+- **Files added during implementation:** `.aitask-scripts/lib/agent_freeze.py`, `.aitask-scripts/aitask_frozen.sh`, `tests/test_frozen_capture_bound_drop.py` (`tests/test_agent_freeze.py` was claimed but not changed)
+- **Issues encountered:** a screen attribute named `_task` replaced Textual's own and broke the details; renamed. A row redraw while a requested selection was pending forced the highlight back; the request is now cleared as soon as it is met.
+- **Key decisions:** the keys stay live in a frozen view and explain themselves, because `check_action` False/None stops Textual from calling the action. Every surface passes its own agent and row to `frozen_availability`. A saved shortcut on `k` unbinds Drop and never moves it. The capture expectation excludes the pane pair and reuses `sitrep_focus.snapshot(nonce=)`; it covers a closed viewer, which the pane pair cannot.
+- **Documentation review:** `aidocs/framework/sitrep.md`: level=findings:1 (no `depth`; left as it is, no page under `aidocs/framework` sets one), prose=ok, reader=not-run(untagged), claims=ok. No page was deleted or renamed.
+- **Upstream defects identified:**
+  - `tests/test_frozen_bound_drop_live.sh:228 — L4 fails on unmodified HEAD too: it got tmux's own command line instead of 'sleep 2', apparently reading the pane pid's command before tmux execs the launched one`
+- **Notes for sibling tasks:** t2584_3: `drop_confirm_lines` is shown in the sitrep drop dialog too; `fp`'s `drop_ready` reason names no key, so each surface adds its own; `--expect-instance` / `--expect-digest` are available to the other drop surfaces. t2584_4: document the Frozen tab, the task line, Find (`f` / `F`), and `k` (finished agents only; unfinished ones are discarded from the monitor or `ait frozenagent`). t2584_5: drop a real agent with an open viewer from the sitrep TUI; only closed viewers were tested on the real engine. A pushed screen must call the app's `refresh_bindings` when a highlight changes what a key acts on.
