@@ -104,3 +104,38 @@ None identified.
 
 ### Planned mitigations
 - timing: post-phase | name: live_canaries_other_agents | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: an agent may need a home entry that the view leaves out | desc: run canary:codex and canary:opencode once each through the new home view
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-23 17:00)
+- **Requested by user:** three review concerns: a missing `~/.claude/backups` is created in the real home; an exited, unreaped process is reported as a lost cover; fixture paths are not quoted.
+- **Changes made:** all three were reproduced first. `check_layout` refuses a home with `.claude` but no `backups` before a turn is spent, and the namespace script refuses it too. `lost_covers` treats a process without a readable mount list as gone. The fixture quotes its paths and always runs under a folder with a space; it skips the tmux part when the socket path would exceed the system limit. That test also found the launcher path unquoted in `Lab.start`, which is fixed.
+- **Files affected:** `tests/lib/edit_hook_live.py`, `tests/test_edit_hook_probe.sh`, `tests/data/edit_hooks/README.md`
+- **Concern resolutions:** README, backups isolation: fixed (it now states both refusals, and that only existing files are covered).
+
+### Change Request 2 (2026-12-23 17:20)
+- **Requested by user:** two review concerns: a running trial whose mounts cannot be read was silently treated as ended; the socket-length check counted characters, not bytes.
+- **Changes made:** `lost_covers` tells an exiting process apart by the kernel's exiting flag and otherwise raises `Unchecked`; `check_covers` then stops the batch and names the reason. The length check uses the encoded path. Checked first: the mount list of a non-dumpable process is readable, so a hardened agent does not trigger the stop.
+- **Files affected:** `tests/lib/edit_hook_live.py`, `tests/test_edit_hook_probe.sh`, `tests/data/edit_hooks/README.md`
+- **Concern resolutions:** README, detection: fixed (it now names the unreadable case).
+
+### Change Request 3 (2026-12-23 17:35)
+- **Requested by user:** an unreadable `/proc/<pid>/stat` was still taken for a vanished process.
+- **Changes made:** `lost_covers` reads `stat` once itself. Only "no such file" or "no such process" means that the trial is gone; any other error raises `Unchecked`. Tests cover unreadable `mountinfo`, `stat` and both, and a reused pid.
+- **Files affected:** `tests/lib/edit_hook_live.py`, `tests/test_edit_hook_probe.sh`
+
+### Change Request 4 (2026-12-23 17:50)
+- **Requested by user:** when `Lab.start` cannot read a process's start time, the trial was never checked.
+- **Changes made:** `lost_covers` raises `Unchecked` for a process that exists while its start time was not recorded. The test launches a real pane with that read failing.
+- **Files affected:** `tests/lib/edit_hook_live.py`, `tests/test_edit_hook_probe.sh`
+
+## Final Implementation Notes
+
+- **Actual work done:** Each live trial gets its own home folder in the lab, with a synthetic `.claude.json`; the agents' real folders are bound into it and it is mounted over `$HOME`. The namespace script records the covers it expects and refuses the start when one is missing. `Lab.check_covers()` checks every running trial on each poll, after each callback and before each return, and stops the batch on a lost or unreadable cover. `check_layout` refuses a lab inside the home folder, or a home with `.claude` but no `.claude/backups`, before a turn is spent. `who_edits` is enabled again. README and feasibility document describe the current state.
+- **Deviations from plan:** `check_layout` also refuses a missing backups folder, and unreadable process information stops the batch; both came from the review. The launcher path given to tmux is now quoted.
+- **Issues encountered:** `python3` on PATH is a wrapper in the real `~/.aitask`, so the tests set a scratch `HOME` inside the script, not on its command line. A long `TMPDIR` exceeds the tmux socket limit; the waits then skip with a message.
+- **Key decisions:** Credentials stay in their real folder, never copied. Covers on single files inside `.claude` and `.codex` can still be lost through a rename, so they are detected, not prevented. Files that do not exist at the start are not covered.
+- **Files added during implementation:** None
+- **Documentation review:** `aidocs/framework/edit_hook_feasibility.md`: level findings:1, prose ok, reader not run (page has no level), claims ok. The finding (no `depth` field) stays, because pages under `aidocs/` carry no frontmatter. `aidocs/framework/sitrep.md` was excluded: it belongs to another session.
+- **Verification:** `tests/test_edit_hook_probe.sh` 179 passed; `tests.test_edit_observations` OK; every mutant of the harness was caught. Live, with 4 turns: `who_edits:claude` (2), `canary:codex` (1), `canary:opencode` (1), all passed with a clean guard. These live runs came before the review changes, which were tested offline only. No session replaced `~/.claude.json` during the `who_edits` run, so the rename is covered by the offline test only.
+- **Upstream defects identified:** None
