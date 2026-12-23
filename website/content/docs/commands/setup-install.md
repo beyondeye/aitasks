@@ -44,8 +44,9 @@ Run `ait setup --help` for the full option list, including the opt-in dependency
 8. **Global shim** — Installs `ait` shim at `~/.local/bin/ait` that finds the nearest project-local `ait` dispatcher by walking up the directory tree. Warns if `~/.local/bin` is not in PATH
 9. **Claude Code permissions** — Shows the recommended permission entries, then prompts Y/n to install them into `.claude/settings.local.json`. If settings already exist, merges permissions (union of allow-lists)
 10. **Session hook** — Its own Y/n prompt, separate from the permissions one: installs a SessionStart hook that records each agent's session id so a frozen agent can be restored. `ait setup --hooks-only` runs this step alone. See [Session Hooks](#session-hooks)
-11. **Per-user root** — Moves a `~/.aitask/` directory into `~/.aitasks/` and leaves `~/.aitask` behind as a symlink to it. See [Per-user root](#per-user-root)
-12. **Version check** — Compares local version against latest GitHub release and suggests update if newer
+11. **Edit capture** — Its own y/N prompt, default No: adds a hook that records which Claude Code session edited which file, for `ait who-edits`. See [Edit capture](#edit-capture)
+12. **Per-user root** — Moves a `~/.aitask/` directory into `~/.aitasks/` and leaves `~/.aitask` behind as a symlink to it. See [Per-user root](#per-user-root)
+13. **Version check** — Compares local version against latest GitHub release and suggests update if newer
 
 Setup also ensures the shared project config file exists at `aitasks/metadata/project_config.yaml`. That file is seeded from `seed/project_config.yaml`, tracked in git, and includes project-wide workflow settings such as:
 
@@ -88,6 +89,18 @@ ait setup --hooks-only --yes    # accept without a prompt, e.g. from a script
 Without a terminal, `--hooks-only` refuses unless you pass `--yes`: the shortcut never installs an executable hook without an explicit answer. It does nothing when the hook is already installed, and it stops before writing anything when the hook could not work on this machine — the hook runs `python3` from your `PATH` directly, so that command has to work, and the session store needs a Python that meets the framework minimum. When Python is missing, or the framework's own `~/.aitask/bin/python3` wrapper is broken, it tells you to run the full `ait setup`, which installs or repairs it; a different `python3` that does not run is yours to fix. If `AIT_PYTHON` points at a Python older than the minimum, it says so instead: that override wins over every other interpreter, so a full setup would not fix it — unset `AIT_PYTHON` or point it at a newer Python.
 
 The hook only helps Claude Code agents **started after** it is installed. An agent that was already frozen without a recorded session stays view-only — you can still re-pick it if it has a task — and an agent that is running now needs a restart before its session is recorded.
+
+#### Edit capture
+
+A second, optional Claude Code hook records which session edited which file, for `ait who-edits`. It adds about 0.2 seconds to each edit and applies to everyone who uses the project. Setup asks about it after the session hook, unless it is already installed. The default is No, also for a run without a terminal, and a No is asked again next time. You can also manage it directly:
+
+```bash
+ait setup --with-edit-capture      # add it
+ait setup --edit-capture-status    # is it installed? writes nothing
+ait setup --no-edit-capture        # remove it
+```
+
+Each flag runs alone and skips every other setup step. See [Who Edits]({{< relref "/docs/commands/who-edits#turn-edit-capture-on-or-off" >}}) for what is recorded.
 
 
 ### Codex Command Rules

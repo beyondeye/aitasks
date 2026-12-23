@@ -65,6 +65,10 @@ class Skip(Exception):
     pass
 
 
+class Untested(Exception):
+    """The evidence cannot decide the comparison."""
+
+
 class GuardChanged(Exception):
     """Personal configuration or a shared service changed during a trial."""
 
@@ -399,12 +403,17 @@ class Lab:
         return [json.loads(p.read_text())
                 for p in sorted((self.dir / "events" / trial).glob("*.json"))]
 
-    def transcript_calls(self, agent) -> list:
+    def transcript_calls(self, agent, session=None) -> list:
         """The call list of a persisted session, with the time each call took.
-        The path comes from this lab's own session store."""
+        The path comes from this lab's own session store: the last one, or with
+        `session` the one record of that native session id. Without exactly one
+        match it raises Untested; another session's calls prove nothing."""
         rows, by_id, landed = [], {}, set()
         store = json.loads(self.store.read_text())["sessions"] if self.store.exists() else []
-        paths = [r["transcript_path"] for r in store if r["transcript_path"]]
+        paths = [r["transcript_path"] for r in store if r["transcript_path"]
+                 and session in (None, r["codeagent_session_id"])]
+        if session is not None and len(paths) != 1:
+            raise Untested(f"{len(paths)} transcripts for one session id")
 
         def when(item):
             return datetime.fromisoformat(item["timestamp"]).timestamp() * 1e3
@@ -1175,10 +1184,168 @@ def version_of(agent):
 
 #: Scenarios that start no agent.
 OFFLINE = ("replay", "bench", "ownership")
+
+#: Live scenarios that must not start, with the reason.
+UNSAFE = {"who_edits": "its last run wrote a scratch-project record into the real "
+          "~/.claude.json; the cover over that file has to be repaired first"}
+
+
+def setup_env(lab) -> dict:
+    """The environment for `ait setup`: never the caller's HOME or framework root."""
+    home = lab.dir / "setup_home"
+    home.mkdir(exist_ok=True)
+    return {**{k: v for k, v in lab.env.items() if k != "AITASKS_HOME"}, "HOME": str(home)}
+
+
+def install_edit_hook(lab):
+    """This checkout's edit capture, installed in the scratch project."""
+    for rel in ("ait", ".aitask-scripts/aitask_setup.sh", ".aitask-scripts/aitask_edit_hook.sh",
+                ".aitask-scripts/aitask_who_edits.sh", ".aitask-scripts/lib/claude_edit_hook.py",
+                ".aitask-scripts/lib/claude_edit_hook.json",
+                ".aitask-scripts/lib/edit_observations.py"):
+        shutil.copy(REPO / rel, lab.shared / rel)
+    run("bash", lab.shared / ".aitask-scripts/aitask_setup.sh", "--with-edit-capture",
+        cwd=lab.shared, env=setup_env(lab))
+
+
+def observed_rows(out) -> tuple:
+    """(path, [[session tag, task, level]]) in the order `ait who-edits` shows.
+    Whatever a row says is kept, so an unexpected one cannot go unnoticed."""
+    part = out.split("Observed edits\n")[1].split("Declared in plans")[0]
+    return out.split("   (checkout ")[0], [
+        [m[2], m[0] or "-", m[1] or "none"] for m in re.findall(
+            r"^  (?:t(\S+)|no task) +(\S*?) *Claude Code, session ([^,]+),", part, re.M)]
+
+
+def judge_rows(out, path, want) -> tuple:
+    """(rows, wrong) for one lookup. `want` lists the harness's own knowledge,
+    latest edit first. A session's n-th row must carry its n-th expected task, so
+    a name on the wrong session, edit or path is wrong. No name is never wrong."""
+    shown, rows = observed_rows(out)
+    wrong = [] if shown == path else [f"asked about {path}, answered {shown}"]
+    seen = {}
+    for session, task, level in rows:
+        n = seen[session] = seen.get(session, -1) + 1
+        tasks = [t for s, t, _ in want if s == session]
+        if task != "-" and task != (tasks[n] if n < len(tasks) else None):
+            wrong.append(f"{path}: session {session}: {level} {task}")
+    return rows, wrong
+
+
+def who_edits(lab, agent):
+    """The shipped hook and `ait who-edits`, on two sessions sharing one file.
+
+    One session switches tasks halfway. The harness's own capture hook runs
+    beside the shipped one and supplies the call ids. Each session's callbacks
+    are compared with that session's own transcript. Two turns.
+    """
+    a, b, c = (f"{TASKS[agent]}_{n}" for n in (51, 52, 53))
+    before = lab.guard()
+    install_edit_hook(lab)
+    both, after = lab.shared / "src/both.txt", lab.shared / "src/after.txt"
+    both.write_text("alpha one\n\nfiller\n\nbravo one\n")
+    after.write_text("charlie one\n")
+    run("git", "-C", lab.shared, "add", "-A")
+    run("git", "-C", lab.shared, "commit", "-qm", "who-edits fixture")
+
+    def text(*steps):
+        return prompt_for([argparse.Namespace(text=t) for t in steps], agent)
+
+    def look(path, *flags):
+        return run(lab.shared / "ait", "who-edits", *flags, "--", path,
+                   cwd=lab.shared, env=lab.env).stdout
+
+    looks, state = {}, {}
+    first, second = stamp("who_a", agent), stamp("who_b", agent)
+
+    def on_event(record):
+        if "$SHARED/src/both.txt" not in {d["token"] for d in record.get("destinations", [])} \
+                or "switched" in state:
+            return
+        time.sleep(1.2)  # an answer needs edits and lock changes in different seconds
+        state["b"] = lab.start(agent, second, f"agent-pick-{b}", text(
+            f"In the file `{both}` change the line `bravo one` to `bravo two`."),
+            claims=[b], interactive=True)
+        state["b_exit"] = lab.wait(state["b"], 40)
+        time.sleep(1.2)
+        for key, flags in (("offline", ()), ("fetched", ("--fetch",))):
+            looks[f"before commit, {key}"] = look(both, *flags)
+        lab.lock(a, state["a"]["pid"], release=True)
+        lab.lock(c, state["a"]["pid"])
+        time.sleep(1.2)
+        state["switched"] = time.time()
+
+    state["a"] = lab.start(agent, first, f"agent-pick-{a}", text(
+        f"In the file `{both}` change the line `alpha one` to `alpha two`.",
+        f"In the file `{after}` change the line `charlie one` to `charlie two`.",
+        f"Read `{both}` again, then change its line `alpha two` to `alpha three`."),
+        claims=[a], interactive=True, ctx={"hold_after": ["$SHARED/src/both.txt"]})
+    status = lab.wait(state["a"], 150, on_event)
+    time.sleep(1.2)
+    run("git", "-C", lab.shared, "commit", "-qam", "both sessions")
+    looks["after commit, both.txt"] = look(both, "--fetch")
+    looks["after commit, after.txt"] = look(after, "--fetch")
+
+    delivery, native = {}, {}
+    rows = json.loads(lab.store.read_text())["sessions"] if lab.store.exists() else []
+    for name in ("a", "b"):
+        handle = state.get(name)
+        ids = [r["codeagent_session_id"] for r in rows
+               if handle and r["pane_id"] == handle["pane"]]
+        try:
+            if len(ids) != 1:
+                raise Untested(f"{len(ids)} session records for the pane")
+            native[name] = ids[0]
+            made = [k["id"] for k in lab.transcript_calls(agent, ids[0]) if k["ok"]]
+            events = [(p.stat().st_mtime, json.loads(p.read_text())) for p in sorted(
+                (lab.dir / "events" / handle["trial"]).glob("*.json"))]
+            events = [(t, e) for t, e in events if e.get("event") == "PostToolUse"]
+            got = [e["call"] for _, e in events]
+            if not got or not made:
+                raise Untested(f"{len(got)} callbacks, {len(made)} calls")
+            late = [e["call"] for t, e in events if name == "a" and t > state.get("switched", t)
+                    and e["call"] == made[0]]
+            delivery[name] = {
+                "calls": len(made), "callbacks": len(got), "repeated": len(got) - len(set(got)),
+                "without_call": len(set(got) - set(made)), "missed": len(set(made) - set(got)),
+                "late": len(late)}
+        except Untested as exc:
+            delivery[name] = {"untested": str(exc)}
+
+    # The harness knows which session edited what, and when.
+    found, wrong, as_expected = {}, [], None
+    tag = {k: v[:8] for k, v in native.items()}
+    if len(set(tag.values())) == 2:
+        one = [[tag["b"], b, "probably"], [tag["a"], a, "probably"]]
+        sure = [[s, t, "confirmed"] for s, t, _ in one]
+        moved = [[tag["a"], c, "probably"]]
+        want = {"before commit, offline": ("src/both.txt", one),
+                "before commit, fetched": ("src/both.txt", sure),
+                "after commit, both.txt": ("src/both.txt", moved + sure),
+                "after commit, after.txt": ("src/after.txt", moved)}
+        for key, out in looks.items():
+            found[key], bad = judge_rows(out, *want[key])
+            wrong += [f"{key}: {w}" for w in bad]
+        as_expected = found == {k: rows for k, (_, rows) in want.items()}
+    else:
+        wrong = None  # untested: the two sessions could not be told apart
+    changed = probe.guard_compare(before, lab.guard())
+    result = {"id": first, "agent": agent, "version": VERSIONS[agent], "model": MODELS[agent],
+              "exit": [status, state.get("b_exit")], "wrong": wrong,
+              "as_expected": as_expected, "found": found, "sessions": tag, "delivery": delivery,
+              "guard_changed": changed}
+    probe.write_json(lab.out / f"{first}.json", result)
+    (lab.out / f"{first}.txt").write_text("\n\n".join(f"## {k}\n{v}" for k, v in looks.items()))
+    print(json.dumps(result, indent=1))
+    if changed:
+        raise GuardChanged(f"{first}: {', '.join(changed)}")
+
+
 SCENARIOS = {"canary": canary, "operations": operations, "switch": switch,
              "manual": manual, "nested_same": nested, "nested_other": nested_other,
              "resume": resume, "destinations": destinations, "replay": replay,
              "bench": bench, "ownership": ownership, "subagent": subagent,
+             "who_edits": who_edits,
              "switch_tui": partial(switch, interactive=True),
              **{f"tui{n}": partial(tui, number=n) for n in (1, 2, 3, 4, 5, 6)},
              **{f"coexist_{v}": partial(coexist, variant=v) for v in ("off", "broken", "slow")}}
@@ -1192,6 +1359,9 @@ def run_batch(runs, ledger, out, wave=1, keep=False) -> int:
     for item in runs:
         name, _, agent = item.partition(":")
         live = name not in OFFLINE
+        if name in UNSAFE:
+            print(f"SKIP:{item}: {UNSAFE[name]}")
+            continue
         if live and stop.exists():
             print(f"GUARD_STOP:{item}: not started. Protected state changed earlier "
                   f"({stop.read_text().strip()}). Check it, then remove {stop}")

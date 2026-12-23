@@ -108,7 +108,7 @@ every caller on the machine reads and writes the same store.
 
 ### The registry contract
 
-Other features (the first is the observed-edit hook, t2554_3) store their own
+Other features (the first is the observed-edit hook) store their own
 records here through `update_json`. The contract they can rely on:
 
 - One record file holds one checkout key. Every record is a JSON object with a
@@ -132,12 +132,9 @@ records here through `update_json`. The contract they can rely on:
 - Record kinds stay apart. `claims_for_path` returns declaration rows only. A
   feature that adds its own record kind adds its own path lookup on top of
   `list_records`. One kind never raises, lowers or hides another.
-- Deferred to the observed-edit feature (t2554_3): the observation schema,
-  its writer, cross-checkout path lookup inside observation records, and
-  grading. One requirement on that schema is fixed here: the latest timestamp of
-  each path must be stored together with the evidence for that same edit. A
-  mutable, session-wide evidence field would attribute older paths to newer
-  evidence.
+- The latest timestamp of each path is stored together with the evidence for
+  that same edit. A mutable, session-wide evidence field would attribute older
+  paths to newer evidence. See "Observed edits" below.
 
 ### `declared.json`
 
@@ -204,6 +201,58 @@ digested.
   or a `PROFILE`, `STALE`, `NOTES`, `UNBOUND` or `PREPARED` verdict. No approval
   storage, locking or lifecycle is added.
 - `clear <id>`: see the registry contract above.
+
+## Observed edits
+
+The second record kind. An opt-in Claude Code hook writes it after each finished
+`Edit` or `Write`, and `ait who-edits` reads it. User-facing behaviour is in
+`website/content/docs/commands/who-edits.md`. The evidence behind the rules is in
+`edit_hook_feasibility.md`.
+
+- Code: `lib/edit_observations.py` (capture, lookup, naming),
+  `aitask_edit_hook.sh`, `aitask_who_edits.sh`, `lib/claude_edit_hook.{py,json}`
+  (the settings entry; `ait setup --with-edit-capture`).
+- Tests: `tests/test_edit_observations.py`, `tests/test_who_edits.sh`,
+  `tests/test_edit_capture_setup.sh`, and the live scenario `who_edits` in
+  `tests/lib/edit_hook_live.py`.
+
+**The record** is `observed-<12 hex of agent+session>-<12 hex of checkout>.json`.
+Its owner is the task whose lock the agent's process held at the edit, or
+`_untasked`, so a session that switches tasks has one record per task.
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `kind` | `1`, `"observed"` |
+| `agent`, `session`, `checkout` | `claudecode`, the native session id, the checkout's real path |
+| `paths.<path>` | `{at, tool, host, pid, start, start_kind, session_task, lock_task, lock_state}` |
+
+`lock_state` is `read`, `several`, `no_ref`, `unreadable`, `host_unknown`,
+`no_agent` or `delivery_unverified`. The path's whole entry is replaced, and only
+by a later `at`. A record is validated as a whole, and only values that capture
+can write pass. A damaged one is a gap for
+readers, and the writer leaves it alone.
+
+**Where an edit landed** comes from the file's real path, never from the agent's
+directory. The main checkout and a confirmed integration checkout are recorded.
+A task's own worktree is not: the lookup asks Git there.
+
+**Naming.** A session record alone never names a task. A lock matches on host,
+process id and start time, and the lock branch's history is read for the second
+of the edit (`LockHistory`). The commit to read is always passed in: the tracking
+ref for an offline lookup, the commit `ls-remote` returned with `--fetch`. The
+fetch leaves the tracking ref alone, so reading that ref afterwards would pass
+stale evidence off as fresh. `name_task` holds the grading.
+
+**Delivery.** Merging by time makes an older or equal event harmless. A callback
+that Claude Code itself repeats gets a new time and is not recognized. A task is
+therefore named only through the exact synchronous entry that setup installs;
+otherwise the edit is stored as `delivery_unverified`. No call ids are stored.
+
+**Git calls** go through one function, `git()`. Offline calls set
+`GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL`, because reading a
+missing object of a partial clone would otherwise download it. Every path is
+passed with `--literal-pathspecs`. A failed call means "unavailable", never "no
+lock" or "clean".
 
 ## Reading
 
@@ -371,8 +420,9 @@ lines.
 
 - The signal starts mostly `unknown`. Plans written before this feature have no
   list, and one undeclared live peer is enough to prevent `clear`.
-- It shows what tasks intend to edit. A file edited without the list or `add`
-  stays invisible until observed edits (t2554_3) land.
+- The scan shows what tasks intend to edit. A file edited without the list or
+  `add` stays invisible to it. `ait who-edits` can show such an edit for one
+  file, where the opt-in hook is installed.
 - Until t1719 lands, nothing warns before implementation starts.
 - Approval follows the plan text. Appended progress notes or closing sections
   turn a task's rows `unknown` until its next approval.

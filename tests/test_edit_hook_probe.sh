@@ -562,6 +562,120 @@ assert_contains "a continued run accepts the ledger" "rc=0" "$got"
 assert_contains "and keeps the turns already spent" '"total": 3' \
     "$(python3 "$PROBE" ledger total "$kept/ledger.jsonl")"
 
+echo "=== Two sessions in one store ==="
+got="$(python3 - "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR" <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import edit_hook_live as live
+top = Path(sys.argv[2])
+lab = live.Lab.__new__(live.Lab)
+lab.store, lab.shared, lab.roots = top / "two.json", top, {str(top): "$SHARED"}
+rows = []
+for sid in ("one", "two"):
+    log = top / f"{sid}.jsonl"
+    log.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00+00:00",
+        "message": {"content": [{"type": "tool_use", "name": "Edit", "id": "c-" + sid,
+                                 "input": {"file_path": str(top / (sid + ".txt"))}}]}}) + "\n")
+    rows.append({"codeagent_session_id": sid, "transcript_path": str(log)})
+def ask(rows, session=None):
+    lab.store.write_text(json.dumps({"sessions": rows}))
+    try:
+        return ",".join(t for c in lab.transcript_calls("claude", session) for t in c["targets"])
+    except live.Untested:
+        return "untested"
+print(ask(rows, "one"), ask(rows, "two"), ask(rows[::-1], "one"), ask(rows[::-1], "two"))
+print(ask(rows, "three"), ask(rows + rows[:1], "one"), ask([], "one"))
+print(ask(rows), ask(rows[::-1]))
+PY
+)"
+# shellcheck disable=SC2016  # literal tokens, not variables
+assert_eq "each session id selects its own transcript, in either order" \
+    '$SHARED/one.txt $SHARED/two.txt $SHARED/one.txt $SHARED/two.txt' "$(sed -n 1p <<<"$got")"
+assert_eq "an unknown or duplicate id is untested" "untested untested untested" "$(sed -n 2p <<<"$got")"
+# shellcheck disable=SC2016  # literal tokens, not variables
+assert_eq "without an id the last one is read, as before" \
+    '$SHARED/two.txt $SHARED/one.txt' "$(sed -n 3p <<<"$got")"
+
+echo "=== Names are judged per session, edit and path ==="
+got="$(python3 - "$PROJECT_DIR/tests/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import edit_hook_live as live
+def text(*rows, path="src/both.txt"):
+    return "\n".join([path + "   (checkout /x)", "Git now:  modified", "", "Observed edits"]
+        + ["  %-6s %-10s Claude Code, session %s, 1 min ago, ended\n         reason: x" % (
+            "t" + t if t else "no task", lv, s) for s, t, lv in rows]
+        + ["Declared in plans", "  none found"])
+A, B = "aaaaaaaa", "bbbbbbbb"
+new, b, old = (A, "201_53", "probably"), (B, "201_52", "confirmed"), (A, "201_51", "confirmed")
+want = [list(r) for r in (new, b, old)]
+def ask(*rows, **kw):
+    got, wrong = live.judge_rows(text(*rows, **kw), "src/both.txt", want)
+    return "%s:%d" % (got == want, len(wrong))
+print(ask(new, b, old))
+print(ask(new, (A, *b[1:]), (B, *old[1:])))     # both confirmed rows swap sessions
+print(ask((A, *old[1:]), b, (A, *new[1:])))     # edits before and after the switch swap
+print(ask(new, b, old, path="src/after.txt"))
+print(ask(new, b, (A, "", "")), ask(new, b), ask(new, b, old, ("cccccccc", "201_51", "probably")))
+print(ask(new, b, old, (A, "999", "confirmed")), ask(new, b, (A, "201", "confirmed")))
+PY
+)"
+assert_eq "the right names pass" "True:0" "$(sed -n 1p <<<"$got")"
+assert_eq "swapped sessions are wrong names" "False:2" "$(sed -n 2p <<<"$got")"
+assert_eq "swapped edits of one session are wrong names" "False:2" "$(sed -n 3p <<<"$got")"
+assert_eq "an answer about another path is wrong" "True:1" "$(sed -n 4p <<<"$got")"
+assert_eq "no name is not wrong, a missing row is not expected, a third session is wrong" \
+    "False:0 False:0 False:1" "$(sed -n 5p <<<"$got")"
+assert_eq "a parent task's number is judged too, as an extra row or in place of a child" \
+    "False:1 False:1" "$(sed -n 6p <<<"$got")"
+
+echo "=== Setup never sees the caller's home; the unsafe scenario never starts ==="
+got="$(python3 - "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR/iso" <<'PY'
+import contextlib, io, json, os, shutil, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import edit_hook_live as live
+top = Path(sys.argv[2])
+caller, real = top / "caller", live.REPO
+caller.mkdir(parents=True)
+def lab(name):
+    x = live.Lab.__new__(live.Lab)
+    x.dir = top / name
+    x.shared = x.dir / "shared"
+    (x.shared / ".aitask-scripts").mkdir(parents=True)
+    shutil.copytree(real / ".aitask-scripts/lib", x.shared / ".aitask-scripts/lib",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    x.env = {"PATH": "/usr/bin:/bin", "HOME": str(caller), "AITASKS_HOME": str(caller / "root")}
+    return x
+def left():
+    return sorted(p.name for p in caller.rglob("*"))
+x = lab("real")
+live.install_edit_hook(x)
+print("PostToolUse" in json.loads((x.shared / ".claude/settings.json").read_text())["hooks"], left())
+# A setup that writes to its home, to see which home that is.
+fake = top / "fake"
+shutil.copytree(real / ".aitask-scripts/lib", fake / ".aitask-scripts/lib")
+for rel in ("ait", ".aitask-scripts/aitask_edit_hook.sh", ".aitask-scripts/aitask_who_edits.sh"):
+    shutil.copy(real / rel, fake / rel)
+(fake / ".aitask-scripts/aitask_setup.sh").write_text('echo "[${AITASKS_HOME-unset}]" > "$HOME/seen"\n')
+live.REPO, x = fake, lab("fake")
+live.install_edit_hook(x)
+print((x.dir / "setup_home/seen").read_text().strip(), left())
+class Never:
+    def __init__(self, *a, **k):
+        raise SystemExit("a lab was built")
+live.Lab = Never
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    rc = live.run_batch(["who_edits:claude"], top / "none.jsonl", top)
+print(rc, (top / "none.jsonl").exists(), out.getvalue().strip())
+PY
+)"
+assert_eq "the real setup installs and leaves the caller's home alone" "True []" "$(sed -n 1p <<<"$got")"
+assert_eq "setup gets a scratch home and no framework root" "[unset] []" "$(sed -n 2p <<<"$got")"
+assert_contains "who_edits is skipped before anything starts" "0 False SKIP:who_edits:claude: its last run wrote" "$got"
+
 echo
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"
 [[ "$FAIL" -eq 0 ]] || exit 1

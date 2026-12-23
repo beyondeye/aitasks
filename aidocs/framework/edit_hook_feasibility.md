@@ -187,6 +187,56 @@ fetched" below: it gave a complete result (right child task, landed change,
 shared destination, from one event) in 4 interactive Claude `Edit` sessions and
 3 `Write` sessions, with a different child task each time.
 
+### What was built
+
+`ait who-edits` and its hook (see `file_claims.md`, "Observed edits") follow this
+recommendation, with these choices:
+
+- Probable names are shown, with their reason.
+- Process id, start time and host name are stored in the local, gitignored record.
+- The lookup is offline unless `--fetch` is given. Offline, a name is at most
+  probable.
+- A task is named only when the hook entry is exactly the shipped, synchronous
+  one.
+
+**Live check** of the whole combination, with Claude Code 2.1.354, a small model
+and interactive sessions: 3 runs, 6 turns. In each run two sessions with
+different tasks edited one shared file, and one of them then switched tasks and
+edited twice more.
+
+| Checked | Result |
+| --- | --- |
+| Both sessions found before any commit | 3 of 3 runs |
+| Wrong names, checked per session and edit | none, confirmed or probable |
+| Edits before the switch, with `--fetch` | 5 of 6 confirmed. The other was probable: the harness changed a lock in the same second |
+| Edits after the switch | 6 of 6 probable: the session record still names the first task |
+| Callbacks against each session's own call list | 12 callbacks, 12 different call ids; none repeated, missing, without a call, or late |
+
+The harness compared only the set of names in each answer. Which session made
+which edit was checked afterwards, from the saved answers and the sessions' own
+transcripts, for all 24 rows. The harness now makes that comparison itself.
+
+Limits of this evidence:
+
+- It says nothing about rarer faults, other versions or larger models.
+- The hook entry then had no quotes around `$CLAUDE_PROJECT_DIR`, so it could not
+  run in a project whose path has a space. The entry with quotes is tested
+  through a shell, not in a live session.
+- The harness ran `ait setup` with the real home folder, before its guard took
+  the first snapshot. It now uses a scratch home and runs inside the guard.
+
+The check stopped at 6 of 10 planned turns, because the harness's guard found
+that the third run had written a record of its scratch project into the real
+`~/.claude.json`. No trust grant was added. The likely cause: the private mount
+that covers this file disappears when another live session replaces the file by
+rename. A small experiment outside the harness showed that effect, but the third
+run itself was not traced. The `who_edits` scenario is switched off until that
+cover is repaired.
+
+Hook cost per edit, 200 replays each against a copy of this repository's lock
+branch: p50 156 ms and p95 175 ms in the main checkout, p50 204 ms and p95 243 ms
+for a file in a task worktree. This includes starting bash and Python.
+
 ## Approved plans as the universal fallback
 
 Observation has gaps that no identity rule closes: shell edits, OpenCode on its

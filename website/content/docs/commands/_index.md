@@ -18,6 +18,7 @@ description: "Complete CLI reference for all ait subcommands"
 | [`ait git pull`](sync/#ait-git-pull) | Pull task data without ever leaving the worktree stuck mid-rebase |
 | [`ait git-health`](sync/#ait-git-health) | Diagnose the `.aitask-data` worktree state (detached HEAD, stuck rebase/merge) |
 | [`ait lock`](lock/) | Lock/unlock tasks to prevent concurrent work |
+| [`ait who-edits`](who-edits/) | Show which agent sessions have been changing a file |
 | [`ait note`](note/) | Send durable advisory context to a task that already exists |
 | [`ait note read`](note/#reading-acknowledgement-receipts) | Record a read receipt so acknowledged notes stop surfacing |
 
@@ -123,6 +124,7 @@ ait issue-import                        # Import issues from issue tracker
 ait lock 42                             # Pre-lock a task before Claude Web
 ait lock --list                         # See all active locks
 ait lock --unlock 42                    # Release a lock
+ait who-edits -- src/app.py             # Who has been changing this file
 ait note 357 --from 349 --text "..."    # Send a durable note to task 357
 ait note read 357 --by 357 --ids <id>   # Acknowledge a note
 ait artifact ls 357                     # List task 357's artifacts

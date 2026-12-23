@@ -62,8 +62,9 @@ refuses an existing one. Every later run refuses a missing ledger, so a mistyped
 path cannot start a new budget.
 
 Scenarios: `canary`, `operations`, `switch`, `switch_tui`, `manual`,
-`nested_same`, `nested_other`, `resume`, `destinations`, `subagent` (Claude),
-`tui1` to `tui6`, `coexist_off`, `coexist_broken`, `coexist_slow`, and, without
+`nested_same`, `nested_other`, `resume`, `destinations`, `subagent` and
+`who_edits` (Claude), `tui1` to `tui6`,
+`coexist_off`, `coexist_broken`, `coexist_slow`, and, without
 an agent, `replay`, `ownership` and `bench`. Set `AITASKS_EDIT_HOOK_WAVE=2` after
 the first 15 turns per agent. The ledger refuses turn 121.
 
@@ -80,6 +81,13 @@ Each agent runs on a private tmux server, in a private mount namespace:
   are compared before and after each trial. A difference ends the whole batch and
   leaves a `guard_stop` file in the output folder. No live trial starts with that
   folder until someone has checked the change and removed the file.
+
+**Known gap:** the cover over `~/.claude.json` is lost when any other live
+session replaces that file by rename. The trial then writes a record of its
+scratch project into the real file. The guard reports it afterwards as
+`claude scratch records`. Close other Claude Code sessions before a live run.
+`who_edits`, where this happened, prints `SKIP` and starts nothing until the
+cover is repaired (`UNSAFE` in `edit_hook_live.py`).
 
 Agents still write their own session history. Without unprivileged mount
 namespaces (Linux only) the live lanes skip.
