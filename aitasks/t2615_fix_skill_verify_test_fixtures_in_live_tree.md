@@ -1,0 +1,29 @@
+---
+priority: medium
+effort: medium
+depends: []
+issue_type: bug
+status: Ready
+labels: [tests]
+gates: [risk_evaluated]
+anchor: 600
+followup_kind: upstream_defect
+created_at: 2026-12-23 09:09
+updated_at: 2026-12-23 09:09
+---
+
+## Origin
+
+Spawned from t2510_3 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_skill_verify.sh:37 — creates _t777_4_test_* fixture skills in the live .claude, .agents and .opencode skill trees, where suites running beside it can pick them up`
+
+## Diagnostic context
+
+The suite writes fixture skills and OpenCode command files into the project checkout and removes them in an EXIT trap. Until then `aitask_skill_verify.sh`, or any suite that walks the skill trees, can discover them, and a killed run leaves them behind. Its pre-clean also deletes `_t777_2_test_*` directories, which belong to `tests/test_skill_render.sh`, so the two suites can disturb each other.
+
+## Suggested fix
+
+Run the verifier against a scratch copy of the project trees it reads, so nothing is written in the live checkout. Check whether `tests/test_skill_render.sh` needs the same change before choosing the shape; if it does, record that as its own task.
