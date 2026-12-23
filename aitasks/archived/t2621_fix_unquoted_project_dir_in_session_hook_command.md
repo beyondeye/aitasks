@@ -56,3 +56,7 @@ Quote the variable in the seed. Projects that already have the unquoted entry ne
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2621/risk_evaluated_2026-12-23T15:27:08Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T15:27:39Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_f11b67fb7737b009
