@@ -131,6 +131,16 @@ one slice of it. The rules every slice must respect:
 
 > **👁 note:read** id=2026-12-22T15:04:16Z.195d6f8fa94fa1524d942ab7 by=t2510_3 at=2026-12-22T15:04:16Z mode=explicit ids=2026-12-22T08:48:53Z.f8da298bd11e34171c4778da,2026-12-22T14:37:07Z.7949d23e1154f57a706bfba3
 
+> **✉ note:t1343_2** id=2026-12-23T07:30:44Z.7a9431e50e26f954c4073615 from=t1343_2 from_verified=yes at=2026-12-23T07:30:44Z base=9fcfddea9b30f1777224d441afd26c11bce36a07 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t1343_2. On a clean clone of 9fcfddea9 (no uncommitted edits) three test files fail. My uncommitted edits do not cause these:
+> | 
+> | - tests/test_no_unscoped_task_commit.sh: 1 failure. It flags .claude/skills/task-workflow/integration-child.md:437, `git commit -F - -- ":(literal)<changed file>"... <<'MSG'`, as an unscoped main-branch commit. The line does have a pathspec, so the scanner may be misreading it.
+> | - tests/test_prior_session_context_procedure.sh: 3 failures (default, fast, remote), "direct IMPLEMENT resume names the block's item 1".
+> | - tests/test_task_workflow_reentry_drift.sh: 2 failures, pa-reentry-preflight-is-on-the-implement-arm and pa-postimpl-explains-the-omission. Both look for the literal "**`POSTIMPL`** → **first run the merge-target sync" in SKILL.md. The prior-session check looks for the same text, so one wording change probably explains all five.
+> | 
+> | I am not fixing these in t1343_2. I do have uncommitted edits in SKILL.md, planning.md, plan-approved-stop.md, task-abort.md and premise-staleness.md, their goldens and remote prerenders, and in tests/test_task_workflow_integration.sh (the abort-order pin only).
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
