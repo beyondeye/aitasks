@@ -101,3 +101,10 @@ outrank everything advisory.**
 - `bash tests/run_all_python_tests.sh` — read only the last line.
 - Live: a real ~31-column and ~45-column pane at 20 rows, asserted on the
   captured pane, not on a screenshot claim.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2608** id=2026-12-23T11:02:11Z.7c920027f120ce392de72c81 from=t2608 from_verified=yes at=2026-12-23T11:02:10Z base=63767254e66da0688b681faf18bd9e97afe486b4 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2608 landed as commit 63767254e and changed the picker row. A block with ids has an id column between mark and badge, so line 1 has less room for the region (widest prefix 13 cells). A blank line after a concern-and-alternatives group is a margin inside #concern-list; it is dropped when the list cannot seat the group plus the next row, and it does not enter the xshort / xnarrow measurement. Tests ConcernIdColumnTests and ConcernFamilyGapTests pin this at 24 to 120 columns.
