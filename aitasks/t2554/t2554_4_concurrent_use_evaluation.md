@@ -93,3 +93,5 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - Live scenarios refuse to start, before a turn is spent, when the scratch folder lies inside the home folder or when `~/.claude` has no `backups` folder.
 > | - Covers on single files (`settings.json`, `settings.local.json`, `config.toml`, `hooks.json`) can still be lost through a rename. The harness detects this on a best-effort basis, stops all trials and leaves a `guard_stop` file. It does the same when it cannot read a running trial's mounts.
 > | - The changes made during review were tested offline only; no live run has used the committed version. Each live run needs the user's consent for its turns.
+
+> **👁 note:read** id=2026-12-23T15:46:47Z.34549d8b06e8052c53a8cf5d by=t2554_4 at=2026-12-23T15:46:47Z mode=explicit ids=2026-12-17T10:02:26Z.f8863ee56751d6e247e35821,2026-12-22T08:04:43Z.6c290727cf978caec6fdbc07,2026-12-22T20:57:13Z.bff24bf00b78f2e2ed295675
