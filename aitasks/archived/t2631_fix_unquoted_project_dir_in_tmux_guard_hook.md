@@ -59,3 +59,7 @@ Use `"\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_live_tmux.py"`. Test the comma
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2631/risk_evaluated_2026-12-23T17:06:11Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T17:06:36Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_a4bd6ec34a463472
