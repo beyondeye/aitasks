@@ -3,16 +3,17 @@ priority: medium
 effort: medium
 depends: []
 issue_type: feature
-status: Ready
+status: Done
 labels: [shadow, minimonitor, board, trails, task_metadata]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t2524_5]
 created_at: 2026-12-14 10:34
-updated_at: 2026-12-23 08:43
+updated_at: 2026-12-23 11:40
+completed_at: 2026-12-23 11:40
+archival_id: arc_32c34eda8a8f2440
 ---
 
 ## Goal
