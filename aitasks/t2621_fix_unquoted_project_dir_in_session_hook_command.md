@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [codeagent]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-23 09:44
-updated_at: 2026-12-23 09:44
+updated_at: 2026-12-23 13:24
 ---
 
 ## Origin
