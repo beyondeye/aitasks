@@ -47,3 +47,11 @@ Refuse a record whose state is not `frozen` in the bare drop too
 `k` in both monitors (`_drop_frozen`), sitrep harvest-and-close
 (`sitrep_close.py`), and reconcile — relies on dropping a non-frozen record.
 Reuse `_bound_store_check`'s state check in `agent_freeze.py`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_2** id=2026-12-23T17:13:38Z.ddf055cdcc5c76bf4312454b from=t2584_2 from_verified=yes at=2026-12-23T17:13:38Z base=f32d9debacff60e5b7ce2c1303a93649027455aa base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2584_2 (landed on main): `ait frozen drop <id>` now accepts an optional pair, `--expect-instance TOKEN --expect-digest SHA256`. Under the lease and before the harvest, `agent_freeze._capture_mismatch` refuses a record that is not frozen any more, was frozen again, or whose capture changed.
+> | Only the sitrep TUI passes the pair. A bare drop without it behaves as before, so refusing live records there is still this task's work. Tests: `tests/test_frozen_capture_bound_drop.py`; one of them pins that a drop without the pair does not run the new check.
