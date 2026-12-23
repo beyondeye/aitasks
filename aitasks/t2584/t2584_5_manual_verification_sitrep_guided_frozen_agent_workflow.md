@@ -36,3 +36,11 @@ archived; Defer is allowed but creates a carry-over task.
 - [ ] monitor h opens its harvest dialog without waiting and shows the processing line, never safe to drop beside an open triage
 - [ ] monitor F fleet detail on a taskless frozen agent shows the Processing field and closes with Enter, q or Escape
 - [ ] A frozen agent whose capture file is missing reads Drop eligible but never Finished: yes
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_2** id=2026-12-23T17:13:43Z.0bd7cb0978c15ded77631203 from=t2584_2 from_verified=yes at=2026-12-23T17:13:43Z base=f32d9debacff60e5b7ce2c1303a93649027455aa base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2584_2 (landed on main): please add a real drop from the sitrep TUI to the manual check. `k` on a finished agent was tested against the real engine only with closed viewers. An agent whose viewer is still open has not been dropped from the TUI.
+> | Also worth a look: the drop dialog on a small terminal (the deletion warning should be visible first), and `k` on an unfinished agent, which should refuse and say why.
