@@ -365,6 +365,8 @@ def batch(name, scenario, guards, runs=("one:claude", "two:claude", "one:codex")
     out.mkdir(exist_ok=True)
 
     class FakeLab:
+        dir = tmp / "fake_lab"
+
         def __init__(self, *_args, **_kw):
             pass
 
@@ -397,6 +399,8 @@ def raises(exc):
     return body
 
 
+caller_home = os.environ.get("HOME")
+os.environ["HOME"] = str(tmp / "batch_home")  # the lab must lie outside the home
 started, status, _ = batch("clean", lambda: None, ["a"])
 check("an unchanged guard lets every scenario run", (len(started), status) == (3, 0), started)
 started, status, _ = batch("skip", raises(live.Skip("x")), ["a"])
@@ -411,6 +415,7 @@ check("a later batch stays stopped until the change was looked at",
 started, status, _ = batch("unsaved", raises(RuntimeError("no trial saved")), ["a", "b"])
 check("a guard change in a trial that never saved ends the batch",
       (started, status) == (["one:claude"], 1), started)
+os.environ.pop("HOME") if caller_home is None else os.environ.update(HOME=caller_home)
 
 # --- a real scratch project: locks, replays, destinations ---
 lab = live.Lab(None, tmp / "replay", tmux=False)
@@ -508,17 +513,407 @@ finally:
 print("done\t")
 PY
 
-while IFS=$'\t' read -r verdict name detail; do
-    case "$verdict" in
-        ok) assert_record_pass ;;
-        "not ok") assert_record_fail; echo "FAIL: $name ($detail)" ;;
-        skip) echo "SKIP: $name" ;;
-    esac
-done <"$OFFLINE_OUT"
-# A crash part-way would otherwise read as "everything that ran passed".
-assert_eq "the offline checks ran to the end" "done" \
-    "$(tail -n 1 "$OFFLINE_OUT" | cut -f1)"
-[[ "$(tail -n 1 "$OFFLINE_OUT" | cut -f1)" == "done" ]] || tail -n 15 "$OFFLINE_OUT"
+count_checks() {  # <label> <output file>
+    local verdict name detail last
+    while IFS=$'\t' read -r verdict name detail; do
+        case "$verdict" in
+            ok) assert_record_pass ;;
+            "not ok") assert_record_fail; echo "FAIL: $name ($detail)" ;;
+            skip) echo "SKIP: $name" ;;
+        esac
+    done <"$2"
+    # A crash part-way would otherwise read as "everything that ran passed".
+    last="$(tail -n 1 "$2" | cut -f1)"
+    assert_eq "the $1 checks ran to the end" "done" "$last"
+    [[ "$last" == "done" ]] || tail -n 15 "$2"
+}
+count_checks offline "$OFFLINE_OUT"
+
+# --- a trial's own home: what a rename outside can and cannot take away ---
+HOME_OUT="$RUN_TMPDIR/home.log"
+timeout 300 python3 - "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR/n s" >"$HOME_OUT" 2>&1 <<'PY'
+import contextlib, io, json, os, shlex, shutil, subprocess, sys, threading, time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import edit_hook_live as live
+import edit_hook_probe as p
+
+top = Path(sys.argv[2])
+home, lab = top / "home", top / "lab"
+os.environ["HOME"] = str(home)  # only now: python3 itself may be a wrapper in the real one
+config, claude_json = home / ".codex/config.toml", home / ".claude.json"
+
+
+def check(name, ok, detail=""):
+    print(f"{'ok' if ok else 'not ok'}\t{name}" + ("" if ok else f"\t{detail!r}"), flush=True)
+
+
+def replace(path, text):
+    """What another live session does: write a new file, rename it into place."""
+    new = path.with_name(path.name + ".new")
+    new.write_text(text)
+    new.rename(path)
+
+
+def until(ready, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not ready():
+        if time.monotonic() > deadline:
+            raise SystemExit("timed out")
+        time.sleep(0.02)
+
+
+for d in (".claude/backups", ".codex/app-server-daemon", ".config/opencode"):
+    (home / d).mkdir(parents=True)
+lab.mkdir()
+(lab / "ns.sh").write_text(live.NAMESPACE)
+(lab / "empty_hooks.json").write_text("{}")
+(lab / "codex.toml").write_text("synthetic = 1\n")
+(home / ".claude/settings.json").write_text("{}")
+(home / ".claude/.credentials.json").write_text("login one")
+config.write_text("real = 1\n")
+claude_json.write_text("real one")
+
+
+# --- what a refused layout costs; no namespace needed ---
+class StubLab(live.Lab):
+    """A lab that starts nothing."""
+    folder, launched = lab, []
+
+    def __init__(self, ledger, out, wave=1, tmux=True):
+        self.ledger, self.out, self.wave = ledger, out, wave
+        self.dir = self.shared = self.folder
+        self.roots, self.panes, self.handles = {str(self.dir): "$SHARED"}, [], []
+
+    def guard(self):
+        return {}
+
+    def close(self, keep=False):
+        pass
+
+    def tmux(self, *args, **kw):
+        return ""
+
+    def start(self, agent, trial, *args, **kw):
+        self.launched.append(agent)
+        raise live.Skip("nothing is launched here")
+
+
+saved = live.Lab, live.BINARIES, live.version_of, live.SCENARIOS
+live.Lab, live.version_of = StubLab, lambda _agent: "0"
+live.BINARIES = dict.fromkeys(p.AGENT_EXE, "/bin/true")
+ledger = top / "refused.jsonl"
+p.ledger_init(ledger)
+empty = ledger.read_text()
+StubLab.folder = home / "lab"
+StubLab.folder.mkdir()
+for name in ("canary:claude", "nested_other:claude"):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        rc = live.run_batch([name], ledger, top)
+    check(f"{name} with a lab inside the home folder is refused and costs no turn",
+          (rc, ledger.read_text(), StubLab.launched) == (1, empty, [])
+          and "inside the home folder" in said.getvalue(), said.getvalue())
+StubLab.folder = lab
+(home / ".claude/backups").rmdir()
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    rc = live.run_batch(["nested_other:claude"], ledger, top)
+check("a home without a backups folder is refused, costs no turn and gets no folder",
+      (rc, ledger.read_text(), StubLab.launched) == (1, empty, [])
+      and "backups does not exist" in said.getvalue()
+      and not (home / ".claude/backups").exists(), said.getvalue())
+(home / ".claude/backups").mkdir()
+try:
+    live.nested_other(StubLab(ledger, top), "claude")
+except live.Skip:
+    pass
+rows = [json.loads(line) for line in ledger.read_text()[len(empty):].splitlines()]
+check("without that check, nested_other pays for the inner agent first",
+      [(r["agent"], r["turns"]) for r in rows] == [("codex", 1)]
+      and StubLab.launched == ["claude"], (rows, StubLab.launched))
+
+
+# --- a refused start that shows up between the check and the exit status ---
+class LateLab(StubLab):
+    folder = lab
+
+    def pane_dead(self, pane):
+        Path(f"{lab}/late.lost").write_text("/h/config.toml\n")
+        return 98
+
+
+started = []
+
+
+def late(x, agent):
+    started.append(agent)
+    x.handles.append({"trial": "late", "agent": agent, "pane": "%0", "pid": 2 ** 30,
+                      "start": "", "view": lab / "late", "interactive": False})
+    x.wait(x.handles[0], 5)
+
+
+live.Lab, live.SCENARIOS = LateLab, {"late": late}
+out = top / "late"
+out.mkdir()
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    rc = live.run_batch(["late:claude", "late:codex"], ledger, out)
+stop = out / "guard_stop"
+check("a start refused after the first check still ends the batch",
+      (rc, started) == (1, ["claude"]) and stop.exists()
+      and "cover lost: /h/config.toml" in stop.read_text(), said.getvalue())
+live.Lab, live.BINARIES, live.version_of, live.SCENARIOS = saved
+
+NS = ["unshare", "--user", "--map-current-user", "--keep-caps", "--mount",
+      "--propagation", "private"]
+if subprocess.run([*NS, "setpriv", "--ambient-caps=-all", "--inh-caps=-all", "true"],
+                  capture_output=True).returncode:
+    print("skip\tthe trial home needs private mount namespaces")
+    print("done\t")
+    raise SystemExit
+
+
+class Inside:
+    """A shell inside a namespace that runs one command at a time."""
+
+    def __init__(self, argv):
+        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True)
+
+    def __call__(self, command):
+        self.proc.stdin.write(f"{command}\necho; echo @@\n")
+        self.proc.stdin.flush()
+        lines = []
+        for line in self.proc.stdout:
+            if line == "@@\n":
+                return "".join(lines).strip()
+            lines.append(line)
+        raise SystemExit(f"the shell inside ended: {''.join(lines)}")
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(20)
+
+
+def view_for(name):
+    view = lab / f"home_{name}"
+    view.mkdir()
+    (view / ".claude.json").write_text("synthetic")
+    return view
+
+
+# Control: a mount on the file itself. This is the fault the trial home prevents.
+(lab / "plain.json").write_text("synthetic")
+sh = Inside([*NS, "bash", "-c", 'mount --bind "$1" "$HOME/.claude.json" && exec bash',
+             "-", str(lab / "plain.json")])
+before = sh("cat ~/.claude.json")
+replace(claude_json, "real two")
+after = sh("cat ~/.claude.json")
+sh("printf ' and a trial record' >>~/.claude.json")
+sh.close()
+check("control: a mount on the file is lost, and the trial writes the real file",
+      (before, after, claude_json.read_text())
+      == ("synthetic", "real two", "real two and a trial record"),
+      (before, after, claude_json.read_text()))
+
+view = view_for("fix")
+sh = Inside(live.namespace_argv(lab, view, ["bash"]))
+handle = {"view": view, "pid": sh.proc.pid, "start": p.proc_stat(sh.proc.pid)[1]}
+before = sh("cat ~/.claude.json")
+replace(claude_json, "real three")
+after = sh("cat ~/.claude.json")
+sh("printf ' plus' >>~/.claude.json")
+in_place = (view / ".claude.json").read_text()
+sh("echo renamed >~/.claude.json.new && mv ~/.claude.json.new ~/.claude.json")
+check("a trial keeps its own .claude.json when the real one is replaced",
+      (before, after) == ("synthetic", "synthetic"), (before, after))
+check("a trial's writes, in place and by rename, never reach the real file",
+      (in_place, (view / ".claude.json").read_text(), claude_json.read_text())
+      == ("synthetic plus", "renamed\n", "real three"),
+      (in_place, claude_json.read_text()))
+
+login = home / ".claude/.credentials.json"
+replace(login, "login two")
+seen = sh("cat ~/.claude/.credentials.json")
+sh("printf 'login three' >~/.claude/.credentials.json")
+copies = [str(f) for f in lab.rglob("*") if f.is_file() and "login" in f.read_text()]
+check("credentials are read and refreshed in place, and never copied",
+      (seen, login.read_text(), copies) == ("login two", "login three", []),
+      (seen, login.read_text(), copies))
+sh("echo x >~/.claude/backups/trial")
+check("a trial leaves no backup in the real folder",
+      sh("cat ~/.claude/backups/trial") == "x" and not list((home / ".claude/backups").iterdir()))
+refused = sh("echo '{\"a\": 1}' >~/.claude/settings.json || echo refused")
+check("the real settings are read-only", "refused" in refused
+      and (home / ".claude/settings.json").read_text() == "{}", refused)
+check("Codex reads the synthetic configuration", sh("cat ~/.codex/config.toml") == "synthetic = 1")
+check("no cover is missing while nothing was replaced, and an absent file is not expected",
+      live.lost_covers(handle) == [] and "hooks.json" not in Path(f"{view}.covers").read_text(),
+      live.lost_covers(handle))
+replace(config, "real = 2\n")
+check("a cover lost to a rename outside is named",
+      live.lost_covers(handle) == [str(config.resolve())], live.lost_covers(handle))
+
+
+class Unreadable(type(Path())):
+    """Every path as it is, except that some process files cannot be read."""
+    names = ()
+
+    def read_text(self, *args, **kw):
+        if self.name in self.names:
+            raise PermissionError(13, "Permission denied")
+        return super().read_text(*args, **kw)
+
+
+x = StubLab(ledger, top)
+x.handles.append({**handle, "trial": "blind", "pane": "%0"})
+for names in (("mountinfo",), ("stat",), ("mountinfo", "stat")):
+    live.Path, Unreadable.names = Unreadable, names
+    try:
+        x.check_covers()
+        said = "nothing raised"
+    except live.GuardChanged as exc:
+        said = str(exc)
+    finally:
+        live.Path = Path
+    check(f"a running trial with unreadable {' and '.join(names)} stops the batch and says so",
+          said == "blind: covers cannot be checked: Permission denied", said)
+check("another process with the same pid is not the trial",
+      live.lost_covers({**handle, "start": "0"}) == [])
+sh.proc.stdin.close()
+os.waitid(os.P_PID, sh.proc.pid, os.WEXITED | os.WNOWAIT)  # ended, not reaped yet
+kept = p.proc_stat(sh.proc.pid)
+check("a trial that has ended but was not reaped reports no lost cover",
+      (kept and kept[1], live.lost_covers(handle)) == (handle["start"], []),
+      (kept, live.lost_covers(handle)))
+sh.close()
+check("a trial that is gone reports no lost cover", live.lost_covers(handle) == [])
+
+# The same refusal inside the namespace, for a folder that goes away later.
+backups = home / ".claude/backups"
+backups.rmdir()
+view = view_for("nobackups")
+status = subprocess.run(live.namespace_argv(lab, view, ["mkdir", "-p", str(backups)])).returncode
+lost = live.lost_covers({"view": view, "pid": 2 ** 30, "start": ""})
+check("a trial never creates the real backups folder",
+      (status, lost, backups.exists()) == (98, [str(backups.resolve())], False), (status, lost))
+backups.mkdir()
+
+# A cover lost while the later mounts are still being made.
+shim = top / "shim"
+shim.mkdir()
+(shim / "mount").write_text(f"""#!/bin/bash
+if [[ "$*" == *app-server-daemon* ]]; then
+    touch {shlex.quote(str(shim / "reached"))}
+    for _ in {{1..400}}; do [ -e {shlex.quote(str(shim / "go"))} ] && break; sleep 0.05; done
+fi
+exec {shlex.quote(shutil.which("mount"))} "$@"
+""")
+(shim / "mount").chmod(0o755)
+view = view_for("setup")
+proc = subprocess.Popen(live.namespace_argv(lab, view, ["touch", str(top / "ran")]),
+                        env={**os.environ, "PATH": f"{shim}:{os.environ['PATH']}"})
+until((shim / "reached").exists)
+replace(config, "real = 3\n")
+(shim / "go").touch()
+status = proc.wait(30)
+handle = {"view": view, "pid": proc.pid, "start": ""}
+check("a cover lost during setup refuses the start",
+      (status, live.lost_covers(handle), (top / "ran").exists())
+      == (98, [str(config.resolve())], False), (status, live.lost_covers(handle)))
+
+# --- the same through Lab.start and Lab.wait, with shells as agents ---
+if not shutil.which("tmux"):
+    print("skip\tthe waits need tmux")
+    print("done\t")
+    raise SystemExit
+
+
+class ShellLab(live.Lab):
+    def agent_argv(self, agent, trial, cwd, prompt, opts):
+        return ["bash", "-c", f"touch {shlex.quote(str(self.dir / trial))}.up; {prompt}"]
+
+    def shell(self, trial, command):
+        handle = self.start("claude", trial, trial, command)
+        until((self.dir / f"{trial}.up").exists)
+        return handle
+
+    def report(self, trial):
+        (self.dir / "events" / trial / "1.json").write_text("{}")
+
+    def released(self, trial):
+        return (self.dir / "events" / trial / "1.go").exists()
+
+
+socket = f"{top}/ehp_12345678/t/tmux-{os.getuid()}/{live.SOCKET}"
+if len(os.fsencode(socket)) > 107:  # the limit counts bytes
+    print("skip\tthe waits need a shorter TMPDIR: the tmux socket path is too long")
+    print("done\t")
+    raise SystemExit
+os.environ["TMPDIR"] = str(top)  # where the lab is made: a path with a space
+live.tempfile.tempdir = None
+ledger = top / "waits.jsonl"
+p.ledger_init(ledger)
+x = ShellLab(ledger, top)
+try:
+    x.report_seen = []
+    go = shlex.quote(str(x.dir / "events/calm/1.go"))
+    a = x.shell("calm", f"until [ -e {go} ]; do sleep 0.05; done; exit 3")
+    x.report("calm")
+    status = x.wait(a, 20, x.report_seen.append)
+    check("a trial that keeps its covers runs to its own exit status",
+          (status, len(x.report_seen), x.released("calm")) == (3, 1, True), status)
+
+    # The process is there, but its identity could not be read at the launch.
+    real_stat, p.proc_stat = p.proc_stat, lambda _pid: None
+    try:
+        a = x.shell("nameless", "sleep 100")
+    finally:
+        p.proc_stat = real_stat
+    try:
+        x.wait(a, 20)
+        said = "nothing raised"
+    except live.GuardChanged as exc:
+        said = str(exc)
+    check("a trial whose start time was not recorded stops the batch and says so",
+          said == "nameless: covers cannot be checked: its start time was not recorded", said)
+
+    def lose_in_callback(_record):
+        replace(config, "real = 4\n")
+        time.sleep(0.5)
+
+    def lose_in_inner_wait(_record):
+        b = x.shell("inner", "sleep 100")
+        # Only the outer trial has this cover to lose.
+        covers = Path(f"{b['view']}.covers")
+        covers.write_text("".join(c for c in covers.read_text().splitlines(True)
+                                  if "config.toml" not in c))
+        threading.Timer(0.6, replace, (config, "real = 5\n")).start()
+        x.wait(b, 30)
+        raise SystemExit("the inner wait ran out")
+
+    for trial, callback in (("blocked", lose_in_callback), ("outer", lose_in_inner_wait)):
+        x.handles.clear()
+        a = x.shell(trial, "sleep 100")
+        x.report(trial)
+        begin, said = time.monotonic(), "nothing raised"
+        try:
+            x.wait(a, 60, callback)
+        except live.GuardChanged as exc:
+            said = str(exc)
+        panes = x.tmux("list-panes", "-s", "-t", live.SESSION, "-F", "#{pane_id}").split()
+        check(f"{trial}: a cover lost inside the callback stops every trial, still held",
+              said == f"{trial}: cover lost: {config.resolve()}" and not x.released(trial)
+              and time.monotonic() - begin < 20
+              and not {h["pane"] for h in x.handles} & set(panes), (said, panes))
+    check("the inner wait ran beside the outer trial", len(x.handles) == 2)
+finally:
+    x.close()
+print("done\t")
+PY
+count_checks "trial home" "$HOME_OUT"
 
 # --- a hidden agent skips its own live lane before any project or turn ---
 bin="$RUN_TMPDIR/agents"
@@ -630,9 +1025,9 @@ assert_eq "no name is not wrong, a missing row is not expected, a third session 
 assert_eq "a parent task's number is judged too, as an extra row or in place of a child" \
     "False:1 False:1" "$(sed -n 6p <<<"$got")"
 
-echo "=== Setup never sees the caller's home; the unsafe scenario never starts ==="
+echo "=== Setup never sees the caller's home ==="
 got="$(python3 - "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR/iso" <<'PY'
-import contextlib, io, json, os, shutil, sys
+import json, os, shutil, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import edit_hook_live as live
@@ -662,19 +1057,10 @@ for rel in ("ait", ".aitask-scripts/aitask_edit_hook.sh", ".aitask-scripts/aitas
 live.REPO, x = fake, lab("fake")
 live.install_edit_hook(x)
 print((x.dir / "setup_home/seen").read_text().strip(), left())
-class Never:
-    def __init__(self, *a, **k):
-        raise SystemExit("a lab was built")
-live.Lab = Never
-out = io.StringIO()
-with contextlib.redirect_stdout(out):
-    rc = live.run_batch(["who_edits:claude"], top / "none.jsonl", top)
-print(rc, (top / "none.jsonl").exists(), out.getvalue().strip())
 PY
 )"
 assert_eq "the real setup installs and leaves the caller's home alone" "True []" "$(sed -n 1p <<<"$got")"
 assert_eq "setup gets a scratch home and no framework root" "[unset] []" "$(sed -n 2p <<<"$got")"
-assert_contains "who_edits is skipped before anything starts" "0 False SKIP:who_edits:claude: its last run wrote" "$got"
 
 echo
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

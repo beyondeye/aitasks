@@ -220,18 +220,28 @@ Limits of this evidence:
 
 - It says nothing about rarer faults, other versions or larger models.
 - The hook entry then had no quotes around `$CLAUDE_PROJECT_DIR`, so it could not
-  run in a project whose path has a space. The entry with quotes is tested
-  through a shell, not in a live session.
+  run in a project whose path has a space. The entry with quotes has since passed
+  one live run, in a path without a space. A path with a space is tested through a
+  shell only.
 - The harness ran `ait setup` with the real home folder, before its guard took
   the first snapshot. It now uses a scratch home and runs inside the guard.
 
 The check stopped at 6 of 10 planned turns, because the harness's guard found
 that the third run had written a record of its scratch project into the real
-`~/.claude.json`. No trust grant was added. The likely cause: the private mount
-that covers this file disappears when another live session replaces the file by
-rename. A small experiment outside the harness showed that effect, but the third
-run itself was not traced. The `who_edits` scenario is switched off until that
-cover is repaired.
+`~/.claude.json`. No trust grant was added. The likely cause: the harness then
+covered this file with a private mount on the file itself, and such a mount
+disappears when another live session replaces the file by rename. An offline run
+of that mount script shows the effect, but the third live run itself was not
+traced.
+
+Each trial now has a home folder of its own, with a synthetic `.claude.json`, so
+a rename in the real home does not affect it. `tests/test_edit_hook_probe.sh`
+checks this offline, beside a control that reproduces the loss. One live
+`who_edits` run (Claude Code 2.1.354) and one canary each for Codex and OpenCode
+passed with this setup, and the guard found no change. No other session replaced
+`~/.claude.json` during the `who_edits` run, so only the offline test covers the
+rename itself. `tests/data/edit_hooks/README.md` lists the covers that can still
+be lost.
 
 Hook cost per edit, 200 replays each against a copy of this repository's lock
 branch: p50 156 ms and p95 175 ms in the main checkout, p50 204 ms and p95 243 ms

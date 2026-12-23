@@ -70,24 +70,38 @@ the first 15 turns per agent. The ledger refuses turn 121.
 
 Each agent runs on a private tmux server, in a private mount namespace:
 
-- `~/.claude.json` and `~/.codex/config.toml` are covered by synthetic files
-  that trust only the scratch folders. `~/.codex/hooks.json` is covered by an
-  empty one. Claude settings, `~/.config/opencode` and `~/.config/aitasks` are
-  read-only.
-- The Codex daemon directories are hidden, and OpenCode always runs
-  `--standalone`.
+- The trial has a home folder of its own, mounted over the real one. It holds a
+  synthetic `.claude.json` that trusts only the scratch folders, and the real
+  `.claude`, `.codex`, `.opencode`, `.config`, `.local`, `.cache` and (read-only)
+  `.aitask` and `.aitasks`. Nothing else from the real home is visible, so no
+  trial can reach the real `~/.claude.json`.
+- `~/.codex/config.toml` is covered by a synthetic file that trusts only the
+  scratch folders, and `~/.codex/hooks.json` by an empty one. Claude settings,
+  `~/.config/opencode` and `~/.config/aitasks` are read-only.
+- `~/.claude/backups` and the Codex daemon directories are hidden, and OpenCode
+  always runs `--standalone`.
 - Credentials are read in place and never copied.
 - Hashes of the protected files, trust grants and the pids of shared services
   are compared before and after each trial. A difference ends the whole batch and
   leaves a `guard_stop` file in the output folder. No live trial starts with that
   folder until someone has checked the change and removed the file.
 
-**Known gap:** the cover over `~/.claude.json` is lost when any other live
-session replaces that file by rename. The trial then writes a record of its
-scratch project into the real file. The guard reports it afterwards as
-`claude scratch records`. Close other Claude Code sessions before a live run.
-`who_edits`, where this happened, prints `SKIP` and starts nothing until the
-cover is repaired (`UNSAFE` in `edit_hook_live.py`).
+**Covers that can be lost:** a cover or read-only mount on a single file
+(`config.toml`, `hooks.json`, `settings.json`, `settings.local.json`) disappears
+when a program outside the trial replaces that file by rename. The harness cannot
+prevent this. A cover lost before the agent starts refuses the start. Later, every
+poll of the harness (five per second) looks for a lost cover. When it finds one,
+or cannot read the mounts of a running trial, it stops all running trials and ends
+the batch with a `guard_stop` file. The check is best effort: a step of the
+harness that blocks between two polls delays it.
+
+Only files that exist are covered. If an agent creates one that was missing, such
+as `config.toml`, it lands in the real folder, and the guard reports it after the
+trial.
+
+A live scenario stops before it spends a turn when the scratch folder lies inside
+the home folder, or when `~/.claude` exists without a `backups` folder, which a
+trial would otherwise create in the real one.
 
 Agents still write their own session history. Without unprivileged mount
 namespaces (Linux only) the live lanes skip.

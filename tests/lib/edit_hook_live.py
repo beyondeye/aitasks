@@ -2,9 +2,9 @@
 """Live trials for the edit-hook probe. Started by tests/test_edit_hook_probe.sh.
 
 Runs real agents with the user's own account in a disposable project, inside a
-private mount namespace where personal configuration is read-only and the Claude
-project list is a synthetic file. Every prompt is reserved in a turn ledger
-before the launch. See tests/data/edit_hooks/README.md.
+private mount namespace where personal configuration is read-only and the home
+folder is a view of its own, with a synthetic Claude project list. Every prompt
+is reserved in a turn ledger before the launch. See tests/data/edit_hooks/README.md.
 
   edit_hook_live.py --ledger FILE --out DIR [--wave N] [--keep] SCENARIO:AGENT...
 """
@@ -42,21 +42,49 @@ STRINGS = {"claude": "claudecode/haiku5_5", "codex": "codex/gpt6_luna",
 KEEP_ENV = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL")
 
 # Runs in the pane and then becomes the agent, so the pane pid IS the agent.
+# A mount on a file is dropped when any program outside replaces that file by
+# rename. So the trial gets a home of its own: $view, which holds the synthetic
+# .claude.json and the real folders the agents need, mounted over $HOME. The
+# mounts on files inside those folders can still be lost: $view.covers lists
+# them for lost_covers(), and one lost before the start refuses the trial.
 NAMESPACE = r"""
 set -eu
-lab=$1; shift
-ro() { [ -e "$1" ] || return 0; mount --bind "$1" "$1"; mount -o remount,bind,ro "$1"; }
-cover() { [ -e "$2" ] || return 0; mount --bind "$1" "$2"; mount -o remount,bind,ro "$2"; }
+lab=$1 view=$2; shift 2
+expect() { readlink -f "$1" >>"$view.covers"; }
+ro() {
+    [ -e "$1" ] || return 0
+    mount --bind "$1" "$1"; mount -o remount,bind,ro "$1"; expect "$1"
+}
+cover() {
+    [ -e "$2" ] || return 0
+    mount --bind "$1" "$2"; mount -o remount,bind,ro "$2"; expect "$2"
+}
+for d in .claude .codex .opencode .config .local .cache .aitask .aitasks; do
+    [ -d "$HOME/$d" ] || continue
+    mkdir "$view/$d"; mount --bind "$HOME/$d" "$view/$d"
+done
+ro "$view/.aitask"; ro "$view/.aitasks"
+mount --rbind "$view" "$HOME"; expect "$HOME"
 ro "$HOME/.claude/settings.json"; ro "$HOME/.claude/settings.local.json"
 ro "$HOME/.config/opencode"; ro "$HOME/.config/aitasks"
 cover "$lab/empty_hooks.json" "$HOME/.codex/hooks.json"
 # The Codex TUI ignores a trust override on the command line and asks to save
 # one, so it reads a synthetic file that trusts the scratch folders only.
 cover "$lab/codex.toml" "$HOME/.codex/config.toml"
-mount --bind "$lab/claude.json" "$HOME/.claude.json"
-for d in app-server-daemon app-server-control; do
-    [ -d "$HOME/.codex/$d" ] && mount -t tmpfs -o size=1m,mode=700 tmpfs "$HOME/.codex/$d"
+# Claude keeps a few copies of .claude.json in backups and deletes older ones.
+for d in .claude/backups .codex/app-server-daemon .codex/app-server-control; do
+    [ -d "$HOME/$d" ] || continue
+    mount -t tmpfs -o size=8m,mode=700 tmpfs "$HOME/$d"; expect "$HOME/$d"
 done
+# Without a real backups folder the trial would create one there: refuse.
+[ ! -d "$HOME/.claude" ] || [ -d "$HOME/.claude/backups" ] || expect "$HOME/.claude/backups"
+mounted=$(while read -r _ _ _ _ at _; do printf '%b\n' "$at"; done </proc/self/mountinfo)
+lost=$(grep -vxFf <(printf '%s\n' "$mounted") "$view.covers" || true)
+[ "$HOME/.claude.json" -ef "$view/.claude.json" ] || lost="$lost $HOME/.claude.json"
+if [ -n "$lost" ]; then
+    printf '%s\n' "$lost" >"$view.lost"
+    exit 98
+fi
 exec setpriv --ambient-caps=-all --inh-caps=-all "$@"
 """
 
@@ -69,6 +97,10 @@ class Untested(Exception):
     """The evidence cannot decide the comparison."""
 
 
+class Unchecked(Exception):
+    """Whether a trial still has its mounts cannot be read."""
+
+
 class GuardChanged(Exception):
     """Personal configuration or a shared service changed during a trial."""
 
@@ -79,6 +111,62 @@ def run(*argv, cwd=None, env=None, check=True, stdin=None):
     if check and res.returncode:
         raise RuntimeError(f"{argv[:4]} failed: {res.stderr.strip()[-300:]}")
     return res
+
+
+PF_EXITING = 0x4  # include/linux/sched.h
+
+
+def namespace_argv(lab_dir, view, argv) -> list:
+    """The command that runs `argv` with `view` in place of the home folder."""
+    return ["unshare", "--user", "--map-current-user", "--keep-caps", "--mount",
+            "--propagation", "private", "bash", f"{lab_dir}/ns.sh", str(lab_dir),
+            str(view), *argv]
+
+
+def check_layout(lab_dir, home):
+    """Refuse what the trial's own home cannot protect, before a turn is spent:
+    a lab inside the real home, which the view would hide, and a missing backups
+    folder, which a trial would create in the real one."""
+    if Path(lab_dir).resolve().is_relative_to(Path(home).resolve()):
+        raise Skip("the scratch folder is inside the home folder; set TMPDIR elsewhere")
+    if (Path(home) / ".claude").is_dir() and not (Path(home) / ".claude/backups").is_dir():
+        raise Skip("~/.claude/backups does not exist, so it cannot be covered; Claude Code "
+                   "creates it when it saves its settings")
+
+
+def lost_covers(handle) -> list:
+    """Protected paths of a running trial whose mount is gone. Raises Unchecked
+    when that cannot be read, unless the trial has ended, which gives []."""
+    view, pid = handle["view"], handle["pid"]
+    lost, covers = Path(f"{view}.lost"), Path(f"{view}.covers")
+    if lost.exists():  # refused at the start; the process may be gone already
+        return lost.read_text().split("\n")[:-1] or ["unknown"]
+    if not covers.exists():
+        return []
+    expected = covers.read_text().splitlines()
+    try:
+        rows, why = Path(f"/proc/{pid}/mountinfo").read_text().splitlines(), "no mounts listed"
+    except OSError as exc:
+        rows, why = [], exc.strerror
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return []
+    except OSError as exc:
+        raise Unchecked(exc.strerror) from exc
+    if not handle["start"]:  # Lab.start could not read it
+        raise Unchecked("its start time was not recorded")
+    if stat[19] != handle["start"]:  # another process has this pid now
+        return []
+    if not rows:
+        # A process that is ending, or waits to be reaped, keeps its pid and
+        # start time but has no mounts. The kernel marks it as exiting first.
+        if int(stat[6]) & PF_EXITING:
+            return []
+        raise Unchecked(why)
+    mounted = {re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), row.split()[4])
+               for row in rows}
+    return [path for path in expected if path not in mounted]
 
 
 def content_hash(path: Path) -> str:
@@ -104,6 +192,7 @@ class Lab:
         self.store = self.dir / "store" / "sessions.json"
         self.roots = {str(self.shared): "$SHARED"}
         self.panes: list = []
+        self.handles: list = []
         self.env = {k: os.environ[k] for k in KEEP_ENV if k in os.environ}
         self.env.update({
             "PATH": "/usr/bin:/bin", "TERM": "xterm-256color",
@@ -320,7 +409,9 @@ class Lab:
             "tmux_socket": self.socket_path, "cwd": str(cwd), **(ctx or {})}))
         self._prove_capture(agent, trial)
         trust = {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}
-        (self.dir / "claude.json").write_text(json.dumps({
+        view = self.dir / f"home_{trial}"
+        view.mkdir(mode=0o700)
+        (view / ".claude.json").write_text(json.dumps({
             "hasCompletedOnboarding": True, "theme": "dark",
             "projects": {r: trust for r in self.roots}}))
         (self.dir / "codex.toml").write_text("".join(
@@ -342,20 +433,36 @@ class Lab:
         io = "" if opts.get("interactive") else (
             f" 9>&1 </dev/null >{shlex.quote(str(self.dir / (trial + '.out')))}"
             f" 2>{shlex.quote(str(self.dir / (trial + '.err')))}")
-        lines.append("exec unshare --user --map-current-user --keep-caps --mount "
-                     f"--propagation private bash {self.dir}/ns.sh {self.dir} "
-                     + shlex.join(argv) + io)
+        lines.append("exec " + shlex.join(namespace_argv(self.dir, view, argv)) + io)
         launcher = self.dir / f"{trial}.launch.sh"
         launcher.write_text("\n".join(lines) + "\n")
         launcher.chmod(0o700)
         probe.ledger_reserve(self.ledger, agent, turns, self.wave, trial)
         pane, pid = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}",
-                              "-t", f"{SESSION}:", "-n", window, str(launcher)).split()
+                              "-t", f"{SESSION}:", "-n", window,
+                              shlex.quote(str(launcher))).split()
         self.panes.append(pane)
         stat = probe.proc_stat(int(pid))
-        return {"pane": pane, "pid": int(pid), "start": stat[1] if stat else "",
-                "trial": trial, "agent": agent, "interactive": bool(opts.get("interactive")),
-                "persist": bool(opts.get("persist") or opts.get("interactive"))}
+        handle = {"pane": pane, "pid": int(pid), "start": stat[1] if stat else "",
+                  "trial": trial, "agent": agent, "view": view,
+                  "interactive": bool(opts.get("interactive")),
+                  "persist": bool(opts.get("persist") or opts.get("interactive"))}
+        self.handles.append(handle)
+        return handle
+
+    def check_covers(self):
+        """Stop every trial when one has lost a cover, or cannot be checked."""
+        lost = []
+        for handle in self.handles:
+            try:
+                if paths := lost_covers(handle):
+                    lost.append(f"{handle['trial']}: cover lost: {', '.join(paths)}")
+            except Unchecked as exc:
+                lost.append(f"{handle['trial']}: covers cannot be checked: {exc}")
+        if lost:
+            for handle in self.handles:
+                self.tmux("kill-pane", "-t", handle["pane"], check=False)
+            raise GuardChanged("; ".join(lost))
 
     def _prove_capture(self, agent, trial):
         """A synthetic event first, so "no event" cannot mean "broken capture"."""
@@ -375,25 +482,34 @@ class Lab:
         return (int(out[1]) if len(out) > 1 else -1) if out and out[0] == "1" else None
 
     def wait(self, handle, seconds=240, on_event=None):
-        """Exit status, 0 at an interactive turn's end, or None on timeout."""
+        """Exit status, 0 at an interactive turn's end, or None on timeout.
+
+        Checks the covers of every trial of this lab, so a wait inside another
+        trial's callback also watches that one. A callback that blocks without
+        waiting delays the check until it returns."""
         ev = self.dir / "events" / handle["trial"]
         seen, deadline = set(), time.monotonic() + seconds
         while time.monotonic() < deadline:
+            self.check_covers()
             for path in sorted(ev.glob("*.json")):
                 if path.name not in seen:
                     seen.add(path.name)
                     record = json.loads(path.read_text())
                     if on_event:
                         on_event(record)
+                        self.check_covers()  # before the held agent goes on
                     path.with_suffix(".go").touch()
             status = self.pane_dead(handle["pane"])
             if status is not None:
+                self.check_covers()  # a refused start writes its record, then exits
                 return status
             if handle["interactive"] and (ev / "stop").exists():
                 time.sleep(0.5)
+                self.check_covers()
                 self.tmux("kill-pane", "-t", handle["pane"], check=False)
                 return 0
             time.sleep(0.2)
+        self.check_covers()
         (self.dir / f"{handle['trial']}.screen").write_text(
             self.tmux("capture-pane", "-p", "-t", handle["pane"], check=False))
         self.tmux("kill-pane", "-t", handle["pane"], check=False)
@@ -1185,10 +1301,6 @@ def version_of(agent):
 #: Scenarios that start no agent.
 OFFLINE = ("replay", "bench", "ownership")
 
-#: Live scenarios that must not start, with the reason.
-UNSAFE = {"who_edits": "its last run wrote a scratch-project record into the real "
-          "~/.claude.json; the cover over that file has to be repaired first"}
-
 
 def setup_env(lab) -> dict:
     """The environment for `ait setup`: never the caller's HOME or framework root."""
@@ -1359,9 +1471,6 @@ def run_batch(runs, ledger, out, wave=1, keep=False) -> int:
     for item in runs:
         name, _, agent = item.partition(":")
         live = name not in OFFLINE
-        if name in UNSAFE:
-            print(f"SKIP:{item}: {UNSAFE[name]}")
-            continue
         if live and stop.exists():
             print(f"GUARD_STOP:{item}: not started. Protected state changed earlier "
                   f"({stop.read_text().strip()}). Check it, then remove {stop}")
@@ -1373,6 +1482,8 @@ def run_batch(runs, ledger, out, wave=1, keep=False) -> int:
         lab = Lab(ledger, out, wave, tmux=live)
         before, changed = lab.guard() if live else {}, ""
         try:
+            if live:  # before the scenario, which may reserve turns on its own
+                check_layout(lab.dir, Path.home())
             SCENARIOS[name](lab, agent)
         except GuardChanged as exc:
             changed = str(exc)
