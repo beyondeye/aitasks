@@ -62,3 +62,7 @@ Make each append writer also hold the other ledger's lock for its read-modify-wr
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2605/risk_evaluated_2026-12-23T10:36:31Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-23T10:37:15Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_9df487962f36b022
