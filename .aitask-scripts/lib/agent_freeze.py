@@ -1699,8 +1699,44 @@ def _standin_preflight(record_id: str, pane_id: str, *, probe=None,
     return must_kill, verdict, facts, None
 
 
+def _capture_mismatch(record_id: str, nonce: str, instance: str,
+                      digest: str) -> str:
+    """Why the record leased with ``nonce`` is not the frozen capture that was
+    approved (a ``DROP_REFUSED`` detail), or ``""``.
+
+    `sitrep_focus`'s own leased read (`snapshot` + `check_bound`): the record is
+    still ``frozen`` under our lease, at the same freeze instance, and its
+    capture has the same bytes. The repository and store are the record's own,
+    canonical. Imported here, so a drop without the expectation needs none of it.
+    """
+    import sitrep_focus
+    import sitrep_harvest
+
+    rec = frozen_ops.store_show(record_id)
+    if not rec:
+        return "record_gone"
+    if rec.get("state", "") != agent_sessions.STATE_FROZEN:
+        return "not_frozen"
+    try:
+        root = sitrep_harvest.canonical_root(rec.get("root") or "")[0]
+        snap = sitrep_focus.snapshot(
+            record_id, root, os.path.join(root, sitrep_harvest.STORE_NAME),
+            nonce=nonce)
+        sitrep_focus.check_bound(snap, instance, digest)
+    except sitrep_harvest.HarvestFailure as exc:
+        return f"unverified:root:{exc}"
+    except sitrep_focus.Stale as exc:
+        return exc.reason
+    except sitrep_focus.Refused as exc:
+        return f"unverified:{exc}"
+    except Exception as exc:  # noqa: BLE001 — unproven is refused, lease freed
+        return f"unverified:{type(exc).__name__}"
+    return ""
+
+
 def drop_record(record_id: str, *, skip_harvest: bool = False,
-                expect_pane: str = "", expect_standin_pid: int = 0) -> str:
+                expect_pane: str = "", expect_standin_pid: int = 0,
+                expect_instance: str = "", expect_digest: str = "") -> str:
     """Remove a frozen record, its capture, and its stand-in pane.
 
     THE ORDER IS THE DESIGN. `drop` deletes the only copy of an agent's output,
@@ -1771,7 +1807,19 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
     ``expect_pane`` + ``expect_standin_pid`` (given together, t2528) make this
     an INSTANCE-BOUND drop: see :func:`_drop_record_bound`. Without them every
     step above is exactly as it always was.
+
+    ``expect_instance`` + ``expect_digest`` (given together, and not with the
+    pane pair) bind the drop to one CAPTURE instead of one viewer, so they also
+    fit a record whose viewer is closed: once the lease is held and before the
+    harvest, `_capture_mismatch` must find the approved freeze and bytes, else
+    ``DROP_REFUSED`` with the lease released. Nothing after that changes: the
+    lease keeps a restore or re-freeze out, and the harvest and the store's own
+    receipt check cover the bytes.
     """
+    if bool(expect_instance) != bool(expect_digest):
+        raise ValueError("expect_instance and expect_digest go together")
+    if expect_instance and expect_pane:
+        raise ValueError("bind a drop to a pane or to a capture, not both")
     if bool(expect_pane) != bool(expect_standin_pid):
         raise ValueError("expect_pane and expect_standin_pid go together")
     if expect_pane:
@@ -1795,6 +1843,12 @@ def drop_record(record_id: str, *, skip_harvest: bool = False,
 
     keep = None
     try:
+        if expect_instance:
+            why = _capture_mismatch(record_id, nonce, expect_instance,
+                                    expect_digest)
+            if why:
+                _release()
+                return f"DROP_REFUSED:{record_id}|{why}"
         if not skip_harvest:
             ok, why = _harvest_record(record_id,
                                       _harvest_timeout(HARVEST_TIMEOUT_DROP))
@@ -1941,6 +1995,36 @@ def _parse_drop_args(rest: list[str]
     if not agent_sessions.valid_id(record_id):
         return None
     return record_id, skip, pane, int(pid_text)
+
+
+def _split_capture_expectation(rest: list[str]
+                               ) -> tuple[list[str], str, str] | None:
+    """Take ``--expect-instance <token> --expect-digest <sha256>`` out of a
+    drop's arguments: ``(the other arguments, instance, digest)``, both ``""``
+    when neither is given, or None for a usage error. The two come together,
+    each once, never with the pane pair; the rest is `_parse_drop_args`'s."""
+    names = ("--expect-instance", "--expect-digest")
+    if not any(arg in names for arg in rest):
+        return rest, "", ""
+    import sitrep_focus
+    found: dict[str, str] = {}
+    others: list[str] = []
+    i = 0
+    while i < len(rest):
+        if rest[i] in names:
+            if rest[i] in found or i + 1 >= len(rest):
+                return None
+            found[rest[i]] = rest[i + 1]
+            i += 2
+            continue
+        others.append(rest[i])
+        i += 1
+    if (set(found) != set(names) or "--expect-pane" in others
+            or not others or not agent_sessions.valid_id(others[0])
+            or not sitrep_focus.INSTANCE_RE.match(found[names[0]])
+            or not sitrep_focus.DIGEST_RE.match(found[names[1]])):
+        return None
+    return others, found[names[0]], found[names[1]]
 
 
 def _bound_store_check(record_id: str, rec: dict | None, expect_pane: str,
@@ -2523,16 +2607,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     if verb == "drop":
-        parsed = _parse_drop_args(rest)
+        split = _split_capture_expectation(rest)
+        parsed = _parse_drop_args(split[0]) if split is not None else None
         if parsed is None:
             print("usage: agent_freeze.py drop <record-id> [--skip-harvest] "
-                  "[--expect-pane %N --expect-standin-pid N]",
+                  "[--expect-pane %N --expect-standin-pid N | "
+                  "--expect-instance TOKEN --expect-digest SHA256]",
                   file=sys.stderr)
             return 2
         record_id, skip, expect_pane, expect_pid = parsed
         line = drop_record(record_id, skip_harvest=skip,
                            expect_pane=expect_pane,
-                           expect_standin_pid=expect_pid)
+                           expect_standin_pid=expect_pid,
+                           expect_instance=split[1], expect_digest=split[2])
         print(line)
         sys.stdout.flush()
         _spawn_context_sweep()          # the last action, never waited for

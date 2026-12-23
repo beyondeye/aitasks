@@ -631,9 +631,9 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   one line, cut with an ellipsis.
 - **Tabs** (t2334). A one-row strip above the column header filters the list
   by item type: All / Triage / Tasks / Recovery / Watches, then Directions
-  (below). The tabs are descriptors, `LIST_TABS` (`ListTab`: id, label, short
+  and Frozen (below). The tabs are descriptors, `LIST_TABS` (`ListTab`: id, label, short
   label, one-character mark, item type; `None` = every item; `kind`: `items`,
-  or `directions` for a tab that holds no item), not an enum. An item's type is `CLASS_ITEM_TYPE[classify(item)]`,
+  or `directions` / `frozen` for a tab that holds no item), not an enum. An item's type is `CLASS_ITEM_TYPE[classify(item)]`,
   the one table keyed by the guidance's own classification, so tabs and "What
   to do" never disagree. The closed, unknown and raw classes map to `BY_KIND`
   and resolve by store kind (`KIND_ITEM_TYPE`; a `recover:` task → Recovery). A
@@ -650,8 +650,8 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   private selector. It posts `ItemTabStrip.Selected`. `strip_segments` picks
   the first layout that fits the measured width (full → short → compact →
   mark + exact count), else mark + a count capped to its equal share of the
-  measured width: all six targets fit at 30 columns whatever the counts (the
-  capped layout needs 23 cells). A row may carry a seventh element, a `flag`
+  measured width: all seven targets fit at 30 columns whatever the counts (the
+  capped layout needs 27 cells; a flagged count may be cut to `D+!`). A row may carry a seventh element, a `flag`
   drawn right after the count in every layout and budgeted in the capped one. `left` / `right` are `priority` bindings
   in `_MAIN_ACTIONS`. The focused list binds those keys too: without `priority`
   the footer resolves `right` to the list's hidden `scroll_right` (no "Next
@@ -660,7 +660,7 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   declines, and the key falls through, so a sub-screen's TextArea keeps the
   arrows.
 - **Directions tab** (t2335_5, `sitrep_tui/sitrep_tui_directions.py`, the
-  model, no Textual). The last tab; its count is `len(known_directions)`, with
+  model, no Textual). Its count is `len(known_directions)`, with
   the flag `!` while any direction is not `current`. Rows follow
   `known_directions` (ranked by rank, then unranked by slug), two lines each,
   cut by the list's CSS ellipsis and never wrapped: line 1 is fixed cells (rank
@@ -680,6 +680,51 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   (`sitrep_tui.direction`): record, summary, drift reasons, situation text,
   then the open members grouped Now / Next / Waiting (Enter → item details)
   and one row per linked trail.
+- **Frozen tab** (`sitrep_tui/sitrep_tui_frozen.py`, no Textual). The last tab:
+  every frozen agent of the repository, linked to an item or not. Statuses,
+  reasons and the next action come from `lib/frozen_processing.py` ("Processing
+  status of a frozen agent" below); the TUI derives nothing itself.
+  `StatusSource` is the one injected seam (`frozen_status=`; `None` = "not
+  checked here"): `scan` (every agent), `fresh` (one agent, for the prechecks)
+  and `count`. The count has its
+  own timer, because the agent poll does not run outside tmux, and re-lists only
+  when the registry file changed. The tab's `!` means an agent is not known
+  to be finished, or the agents could not be listed; that failure never reads
+  as "no agents".
+  Row ids are `frz:<id>`. A row is the agent with its drop and finished facts,
+  then its task's title and status when it has one (`task_text`, read from the
+  task file in each scan, `ScanResult.tasks`), then its needs and next action.
+  `f` / `F` find an agent there (exact
+  window name, task id or record id; `FindAgentDialog`), apart from the label
+  filter, and their footer labels say so; `d`, `s` and the situation pane are
+  hidden. Enter opens `FrozenAgentScreen` (`sitrep_tui.frozen`): one line per
+  status, `Drop` and `Processing` as two separate facts, then the links list,
+  whose first row is **`▶ Next`** (`NEXT_ACTIONS`: review → `v`, triage → `t`,
+  harvest / refresh → `r`; ready to drop → `k`; decide / inspect open the
+  item; the others say why there is nothing to start). An item linked as triage and as review is one row.
+  The screen has `frozen_record_id` and no `item_num`, so item actions stay off.
+- **The decision loop.** An item opened from an agent lies on top of it, so
+  Escape and a successful `x` both come back to the same agent, checked again
+  (cancelling the `x` dialog stays on the item). Nothing in this view restores or
+  re-picks an agent, and a sent request changes no status: only a scan does.
+- **Drop** (`k`, frozen views only; `_drop_flow`) runs `aitask_frozen.sh drop
+  <id>`, the lease-guarded drop the monitor's `k` uses, so it also works for an
+  agent whose viewer is closed. It is the guided drop: only an agent that is
+  `eligible` and finished (`drop_ready`); otherwise `drop_refusal` says why
+  (`harvest first`, `not finished`, `n/a`), and discarding an unfinished agent
+  stays with the monitor and `ait frozenagent`. The dialog starts on Cancel. It
+  passes `--expect-instance` and `--expect-digest` of what it showed: under the
+  record's lease and before the harvest, `agent_freeze._capture_mismatch`
+  (`sitrep_focus.snapshot(nonce=)` + `check_bound`) refuses a restored, re-frozen
+  or changed capture. A fresh status compared with `drop_facts` is only the cheap
+  early refusal. The Next row names the effective key, or Enter alone when a
+  saved shortcut took it. It needs
+  no sitrep agent; one drop runs at a time (`dropping`). A result other than
+  `DROPPED:` opens the result panel. Quitting the TUI can interrupt a running
+  drop; the record and its output go last, so until that step both are kept.
+- **Entry points for other callers**: `SitrepTuiApp(initial_tab="frozen")` and
+  `show_frozen_agent(record_id=None, open_details=False)`, which acts only while
+  the main screen is in front and returns whether it did.
 - **"What to do" / "How".** `classify` + `NEXT_STEPS` in `sitrep_tui_model.py`
   are the single source. The `{k_*}` placeholders resolve to the **effective**
   keys (user overrides included), so a remap is what the text names. A recovery
@@ -697,7 +742,7 @@ polled every `AGENT_POLL_INTERVAL` (3.0 s).
   dates in the local zone (clock seam `AITASK_SITREP_NOW`).
 - **Item details, direction details, source viewer, Q&A log and entry** are
   separate screens with their own shortcut scopes (`sitrep_tui.detail`,
-  `.direction`, `.viewer`, `.qa`, `.qa_entry`; `lib/shortcut_scopes.py`). Details are snapshots. Every action
+  `.direction`, `.frozen`, `.viewer`, `.qa`, `.qa_entry`; `lib/shortcut_scopes.py`). Details are snapshots (a frozen agent's follow the scans). Every action
   re-resolves its item against the current store (see the actions below).
 - **Mouse.** A click only selects, on every list (`SelectOnClickList`,
   `sitrep_tui_widgets.py`); Enter opens.
@@ -809,7 +854,39 @@ How-text keys and the re-export the skill-parity test imports all come from it.
 | `n` | `>n` | store-wide (t2391; it took `n` from Pick advice) |
 | `N` | `>p` | store-wide |
 | `D` | `>d <direction>`, or `>d` | the Directions tab or a direction's details: the highlighted direction, or the store-wide `>d` on the "in no direction" line and the empty state |
-| `v` | `>a <record id>` | an item's details only (`FROZEN_REQUESTS`), while they show a `Frozen` line, `frozen_verify` is wired and the item is a question (t2416_3) |
+| `v` | `>a <record id>` | the agent in a frozen view (below); or an item's details (`FROZEN_REQUESTS`), while they show a `Frozen` line, `frozen_verify` is wired and the item is a question (t2416_3) |
+
+In a frozen view (the Frozen tab, an agent's details) `t` and `v` act on the
+agent, through the same table and delivery (`k` and `r` run scripts):
+
+- **Scans** run one at a time (plus one rerun) every `FROZEN_STATUS_INTERVAL`
+  (5 s), only while a frozen view is in front, and on activation, after a store
+  change, a request result and `r`. Activation, a request result
+  and `r` (`_frozen_facts_moved`) also raise the sequence a result must reach,
+  so an older one is dropped; until one lands the last facts stay under
+  `checking…` and no request starts.
+- **`frozen_availability(action, status, row_id)`** is the one answer to "can
+  this run now", as `(suffix, message)`: `offline`, `busy`, `checking`, `n/a`,
+  and for `r` only `running`, since it types nothing into the agent. The footer
+  label, the Next row, each tab row's key hint and the key press all ask it,
+  each with its **own** agent and row, so what is shown and what a press does
+  agree. The keys are therefore live there even when they cannot run:
+  `check_action` returning False or None would keep Textual from calling the
+  action that explains itself. Outside the frozen views each key follows its own
+  rule: `t` and `v` show only where they can run, `r` also works on the main list
+  and an item's details, and `k` does not exist.
+- **Labels** are written by `_sync_frozen_labels`, run from the app's own
+  `refresh_bindings`. A pushed screen that changes what a key acts on must call
+  the app's, not only its own (`FrozenAgentScreen` does on a highlight move).
+- **`t`** types `>t c<N>` for a `(cid, rev)` pair of
+  `AgentStatus.triage_ready`: on an item row only that row's item, on Next only
+  the recommended one. The store's item
+  must have that rev, then a fresh status must still hold the same pair at the
+  same freeze instance (`changed_since`), before the paste and before each
+  Enter. `classify` gives `triage` and `review` only to items `>t` accepts, so
+  the details of an item opened from here use the same rule.
+- **`v`** sends `>a <record id>` for any reviewable agent, with the same fresh
+  check. A refused target reloads and rescans; nothing is retried.
 
 **Saved shortcuts win their key** (`_settle_displaced_defaults`, t2391). The
 registry applies a saved override with no collision check, and the mixin's
@@ -831,7 +908,8 @@ details' effective keys, unchanged defaults included: a saved `open_item: v`
 frees `enter` in the app's map, but on the details `enter` is the screen's own
 Open (a priority binding), so review is unbound there instead of shadowed.
 
-Review frozen (`v`, t2416_3) acts only on an item's details, where the details screen's own bindings fire first, and
+On an item's details Review frozen (`v`, t2416_3) competes with the details
+screen's own bindings, which fire first, and
 the editor checks collisions within one scope only. So a saved
 `sitrep_tui.detail` shortcut on `v` would shadow it silently there. A second
 step, `_settle_detail_scope`, settles **only** `DETAIL_ONLY_ACTIONS`
@@ -842,6 +920,15 @@ applies the same rule, but its fallback key must be free in the app's live map
 `escape`), else review is unbound with a notice naming `>a`. What now and Pick
 advice never consult the details scope: they are global keys that also act on
 the main list, so a details-only shortcut on `n` moves nothing.
+
+A frozen agent's details are the second screen `v` works on, with their own
+scope. `_settle_frozen_scope` applies the same rule against `FROZEN_SCOPE`, and
+every fallback key must be free on both screens. One case needs Enter instead: a saved
+details `close: v` moves review to `escape`, which is Back on an agent's
+details, so there the key is not shown and a startup notice names Enter on the
+Next row and `>a`. Drop (`k`) is settled too, but it is only ever unbound, never
+moved to the freed key (`UNMOVABLE_ACTIONS`): that key means something else to
+the user, and a drop cannot be undone.
 
 Every other collision is left exactly as the mixin built it: with a saved `shared.tui_switcher: r`, Refresh (whose default
 never moved) stays first on `r` and keeps firing there. `key_for` / `action_keys` read
@@ -2027,7 +2114,9 @@ that set, and that rule, against the rendered skill.
 | `tests/test_sitrep_tui_app.py` | the TUI's read views over a fixture store built through the real writer: snapshots and last-good-parse, the What-to-do / How texts (incl. `test_recovery_guidance_per_category`), columns, pointers and the Markdown viewer, details, the Q&A screens, reload, header, click-selects |
 | `tests/test_sitrep_tui_actions.py` | the actions (`r`, `x`, `R`, `A`, `p`, `b`, `P`) through the real writer: re-resolution against the current store, `STALE` handling, restore `--if-damaged`, the agent state; task metadata, the Created column, the `d` toggle and the label filter; `CrashDetectorStepTests` (the `r` crash step) and `RecoverPickTests` (`p` on recovery items) |
 | `tests/test_sitrep_tui_requests.py` | the request keys, app side: `AGENT_REQUESTS` as the one table, availability, one in flight, re-checks, the ask dialog, the result panel; saved shortcuts against the moved defaults (`SavedShortcutTests`, real key presses) |
-| `tests/test_sitrep_tui_frozen_review.py` | `v` on an item's details: where it shows, one source / the picker / Cancel, a source dropped while the picker covers the details, a valid choice during a gated resume scan, an item rewritten during readiness, a re-frozen record, a missing or busy agent, saved shortcuts on `v` |
+| `tests/test_sitrep_tui_frozen_review.py` | `v` on an item's details: where it shows, one source / the picker / Cancel, a source dropped while the picker covers the details, a valid choice during a gated resume scan, an item rewritten during readiness, a re-frozen record, a missing or busy agent, saved shortcuts on `v` (app, item details and frozen agent details scopes) |
+| `tests/test_frozen_capture_bound_drop.py` | `drop --expect-instance --expect-digest` on real records: a match with the viewer closed; changed bytes, another freeze, a restored record and an unreadable one refused before the harvest with the lease given back; the grammar |
+| `tests/test_sitrep_tui_frozen_tab.py` | the Frozen tab and an agent's details, by real key presses over a fake status source: the list, Find, selection across scans, the Next row and `v` / `t` / `r`, the suffix on labels and rows against the toast, targets that changed before the paste or the Enter, `k` with its dialog, fresh check, bound command and refusals, a late scan with an old rev; `FrozenWorkflowE2E` runs one agent from listed to ready to drop on real records and a real store |
 | `tests/test_sitrep_request_delivery.py`, `tests/sitrep_request_fixtures.py` | delivery without tmux: the readiness table per `shadow_state`, the dispatch ack, the composer-payload proof over real captured composers of claude / codex / opencode, every result code |
 | `tests/test_sitrep_request_delivery_live.sh` | delivery against a real tmux server and a scripted Claude-shaped agent: respawns, freezes, copy-mode and user typing interleaved between the phases |
 | `tests/test_sitrep_tui_trails.py`, `tests/test_sitrep_tui_trails_actions.py` | trail membership (fail-closed `unknown`, partial scans), the trail picker, `z` and the details' trail rows |

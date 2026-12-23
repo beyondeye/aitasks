@@ -237,7 +237,8 @@ NEXT_STEPS = {
     "decide": (
         "Decide: {title}",
         "Press  {k_ask}  to ask the sitrep agent about it "
-        "( >q {cid} <your question or decision> )."),
+        "( >q {cid} <your question or decision> ). When it is decided, press  "
+        "{k_dismiss}  and give the decision as the reason."),
     "pick": (
         "Pick {ref}{status}: {rest}",
         "Press  {k_pick}  to launch  /aitask-pick {pick_id}  in a new agent window, "
@@ -338,10 +339,13 @@ def classify(item: "st.Item", refresh_check: "str | None" = None) -> str:
     if item.state != "open":
         return "raw"
     if item.kind == "question":
-        if item.title.startswith(REVIEW_TITLE_PREFIX):
-            return "review"
-        if sitrep_cli.is_triage(item) and item.title.startswith(_TRIAGE_PREFIX):
-            return "triage"
+        # `>t` takes only a question the harvest wrote; one titled alike by the
+        # agent is a decision like any other.
+        if sitrep_cli.is_triage(item):
+            if item.title.startswith(REVIEW_TITLE_PREFIX):
+                return "review"
+            if item.title.startswith(_TRIAGE_PREFIX):
+                return "triage"
         return "decide"
     if item.kind == "task":
         if st.parse_recover_ref(item.ref or ""):
@@ -480,7 +484,7 @@ class ListTab:
     short: str      # the narrow-pane label ("Tri")
     mark: str       # one distinct character, the narrowest form ("?")
     item_type: "str | None"   # None: every item (an `items` tab)
-    kind: str = "items"       # "items", or "directions" (holds no item)
+    kind: str = "items"       # "items", or "directions" / "frozen" (hold no item)
 
     def holds(self, item: "st.Item", refresh_check: "str | None" = None) -> bool:
         if self.kind != "items":
@@ -490,6 +494,8 @@ class ListTab:
 
 #: The `kind` of the Directions tab (t2335_5).
 DIRECTIONS_KIND = "directions"
+#: The `kind` of the Frozen tab: the repository's frozen agents.
+FROZEN_KIND = "frozen"
 
 LIST_TABS = (ListTab("all", "All", "All", "A", None),
              ListTab("triage", "Triage", "Tri", "?", "triage"),
@@ -497,7 +503,8 @@ LIST_TABS = (ListTab("all", "All", "All", "A", None),
              ListTab("recovery", "Recovery", "Rec", "R", "recovery"),
              ListTab("watches", "Watches", "Wat", "W", "watches"),
              ListTab("directions", "Directions", "Dir", "D", None,
-                     kind=DIRECTIONS_KIND))
+                     kind=DIRECTIONS_KIND),
+             ListTab("frozen", "Frozen", "Frz", "F", None, kind=FROZEN_KIND))
 
 
 def tab_by_id(tab_id: str) -> ListTab:
@@ -509,8 +516,9 @@ def tab_counts(store: "st.TodoStore | None", checks: "dict | None" = None) -> di
     """``{tab id: n}`` -- the items each tab holds whose state is ``open`` (the
     header's "open in Now" rule: ``unknown`` items are listed, not counted).
     The label filter is NOT applied, so a tab's number stays steady. The
-    Directions tab counts directions (``sitrep_todo.known_directions``). A
-    store that never parsed counts 0 everywhere. Never raises."""
+    Directions tab counts directions (``sitrep_todo.known_directions``). The
+    Frozen tab stays 0 here: its agents are not in the store, so the app fills
+    its count in. A store that never parsed counts 0 everywhere. Never raises."""
     counts = {t.id: 0 for t in LIST_TABS}
     if store is None:
         return counts

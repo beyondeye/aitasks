@@ -28,6 +28,12 @@ The deterministic work the sitrep agent used to do for the TUI's user, as keys:
   drain is caught too; `z` opens the direction's trail in ``ait trails`` with
   its tasks highlighted, and a highlight limited by something known before the
   jump is confirmed in a dialog first (``DirectionTrailDialog``).
+* **frozen agents**, on the Frozen tab and an agent's details: `v` types
+  ``>a <record id>``, `t` ``>t c<N>`` for the item the row names, `r` runs the
+  harvest + refresh, and Enter on the details' Next row starts the recommended
+  one. `k` drops the agent (``aitask_frozen.sh drop``) after a confirmation.
+  A key that cannot run now stays live and says why; the same answer
+  (``frozen_availability``) is shown beforehand on the footer label and the row.
 
 Rules: every store write goes through the store's one writer, with
 ``cwd=<root>`` and without ``AITASK_SITREP_DIR`` (the store this TUI reads).
@@ -70,6 +76,7 @@ from monitor.sitrep_close import (
 )
 from monitor import agent_request_delivery as delivery
 from sitrep_tui import sitrep_tui_directions as dirs
+from sitrep_tui import sitrep_tui_frozen as frozen
 from sitrep_tui import sitrep_tui_model as model
 from sitrep_tui import sitrep_tui_requests as reqs
 from sitrep_tui import sitrep_tui_trails as trails_model
@@ -95,6 +102,7 @@ WRITER_SH = model.SCRIPTS_DIR / "aitask_sitrep_todo.sh"
 HARVEST_SH = model.SCRIPTS_DIR / "aitask_sitrep_harvest.sh"
 REFRESH_SH = model.SCRIPTS_DIR / "aitask_sitrep_refresh.sh"
 SITREP_SH = model.SCRIPTS_DIR / "aitask_sitrep.sh"
+FROZEN_SH = model.SCRIPTS_DIR / "aitask_frozen.sh"
 
 #: Hard ceiling on one writer call (it waits for the store mutex itself).
 WRITER_TIMEOUT = 60.0
@@ -107,6 +115,12 @@ AGENT_POLL_INTERVAL = 3.0
 #: registry read, version-cached verdicts); this bounds how long a "still
 #: frozen" line can outlive a drop.
 FROZEN_RESCAN_INTERVAL = 5.0
+
+#: Seconds between scans of the frozen agents' statuses, only while the Frozen
+#: tab or an agent's details are the active screen (a warm scan re-reads only
+#: what changed), and between the cheap counts behind the tab's number.
+FROZEN_STATUS_INTERVAL = 5.0
+FROZEN_COUNT_INTERVAL = 3.0
 
 #: Item actions: shown on the main list and on an item's details.
 ITEM_ACTIONS = frozenset({"pick_task", "open_in_board", "open_in_trails", "show_push",
@@ -136,6 +150,8 @@ ACTION_BINDINGS = (
     ("show_push", "P", "Push cmd"),
     ("restore_store", "R", "Restore"),
     ("respawn_agent", "A", "Respawn agent"),
+    # The key the monitor and `ait frozenagent` drop with.
+    (frozen.DROP, "k", "Drop agent"),
     *((r.action, r.key, r.label) for r in reqs.AGENT_REQUESTS),
 )
 #: The actions whose default key was MOVED or INTRODUCED after users could save
@@ -144,7 +160,10 @@ ACTION_BINDINGS = (
 #: their default key (`_settle_displaced_defaults`); a later default move or a
 #: new default key adds its action.
 CHANGED_DEFAULT_ACTIONS = frozenset({"request_what_now", "request_pick_advice",
-                                     "request_frozen_review"})
+                                     "request_frozen_review", frozen.DROP})
+#: Of those, the one a saved shortcut never MOVES to the key it freed: it cannot
+#: be undone, and that key is one the user knows as something else.
+UNMOVABLE_ACTIONS = frozenset({frozen.DROP})
 #: The name t2391 gave the set (still read by tests and aidocs).
 MOVED_DEFAULT_ACTIONS = CHANGED_DEFAULT_ACTIONS
 #: Changed defaults that act ONLY on an item's details: a saved Item details
@@ -152,6 +171,10 @@ MOVED_DEFAULT_ACTIONS = CHANGED_DEFAULT_ACTIONS
 #: are also settled against that scope. What now / Pick advice act on the main
 #: list too, so a details-only shortcut never moves them.
 DETAIL_ONLY_ACTIONS = frozenset({"request_frozen_review"})
+#: The keys that act on the frozen agent in view. There they are always live:
+#: one that cannot run now explains itself (``frozen_availability``).
+FROZEN_VIEW_ACTIONS = frozenset({frozen.REVIEW, frozen.TRIAGE, frozen.REFRESH,
+                                 frozen.DROP})
 #: NEXT_STEPS placeholder -> action.
 _KEY_PLACEHOLDERS = {"k_pick": "pick_task", "k_board": "open_in_board",
                      "k_push": "show_push", "k_dismiss": "dismiss_item",
@@ -167,6 +190,12 @@ _ACTION_LABEL = {"pick_task": "Pick", "open_in_board": "Open in board",
                  "request_trail_refresh": "Trail refresh",
                  "request_directions": "Summarise",
                  "request_frozen_review": "Review frozen agent"}
+
+
+#: The drop harvests first, for up to 120 s (``agent_freeze.HARVEST_TIMEOUT_DROP``).
+DROP_TIMEOUT = 180.0
+HARVEST_RUNNING = "A harvest + refresh is already running"
+REQUEST_RUNNING = "A request is already being delivered to the sitrep agent"
 
 
 def writer_env() -> dict:
@@ -781,6 +810,51 @@ class AskAgentDialog(GuardedModalScreen):
         self.dismiss(None)
 
 
+class FindAgentDialog(GuardedModalScreen):
+    """Which frozen agent to show on the Frozen tab: a window name, a record id
+    or a task id, matched exactly. Returns the text ("" clears the search), or
+    None on Cancel. The short-pane layout of ``AskAgentDialog``."""
+
+    DEFAULT_CSS = _DIALOG_CSS.format(cls="FindAgentDialog") + """
+    FindAgentDialog > Container { max-height: 100%; padding: 0 1; }
+    FindAgentDialog .dlg-title { margin: 0; height: 1; text-wrap: nowrap;
+                                 text-overflow: ellipsis; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    def __init__(self, text: str = "") -> None:
+        super().__init__()
+        self._text = text
+
+    def compose(self) -> ComposeResult:
+        with Container():
+            yield Static(Content("Find a frozen agent"), classes="dlg-title")
+            yield Input(value=self._text, max_length=200,
+                        placeholder="window name, task (t42) or record id", id="fa-query")
+            with Container(classes="dlg-buttons"):
+                yield Button("Find", variant="primary", id="fa-find")
+                yield Button("Cancel", variant="default", id="fa-cancel")
+
+    def on_mount(self) -> None:
+        self.query_one("#fa-query", Input).focus()
+
+    def _confirm(self) -> None:
+        self.dismiss(self.query_one("#fa-query", Input).value.strip())
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self._confirm()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "fa-find":
+            self._confirm()
+        else:
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 # -- the actions ---------------------------------------------------------------------
 
 class SitrepActionsMixin:
@@ -792,11 +866,36 @@ class SitrepActionsMixin:
     store-wide target, or None), ``open_direction(slug)`` and
     ``_reload_now()`` (the ordered reload; True when that attempt read a
     usable store) and ``_dir_views`` (the directions of the applied store
-    generation)."""
+    generation); for the frozen agents ``_frozen_context()`` (``(status as
+    drawn, row id)`` of the agent in view, or None), ``_frozen_view_active()``
+    and ``_draw_frozen_view()``."""
 
     def _init_actions(self, runner=None, roles_probe=None, own_session=None,
                       startup_harvest: bool = False, trails_scan=None,
-                      deliver=None, frozen_scan=None, frozen_verify=None) -> None:
+                      deliver=None, frozen_scan=None, frozen_verify=None,
+                      frozen_status=None) -> None:
+        #: ``sitrep_tui_frozen.StatusSource``, or None: the Frozen tab checks
+        #: nothing (the test default).
+        self._frozen_status = frozen_status
+        #: The agents' statuses as last applied (None: no scan landed yet), why
+        #: they could not be listed, and the sequence of the scan they are from.
+        self._agents: "dict | None" = None
+        self._agents_problem = ""
+        #: Record id -> what its task is, from the same scan.
+        self._agent_tasks: dict = {}
+        self._agents_seq = 0
+        #: Sequence of the last status scan STARTED, and the one a result must
+        #: reach to count as fresh: raised on every activation of a frozen view.
+        self._agent_scan_seq = 0
+        self._agents_min_seq = 1
+        self._agent_scan_busy = False
+        self._agent_scan_dirty = False
+        #: The record id of the agent being dropped, or "": one at a time.
+        self._dropping = ""
+        #: The tab's number; None: the registry could not be read last time.
+        self._agent_count = 0
+        self._agent_count_ok = True
+        self._agent_count_busy = False
         #: sync (root) -> trails_model.Membership; None: no trail lookup (the
         #: test default -- a real scan spawns an export subprocess).
         self._trails_scan = trails_scan
@@ -859,6 +958,10 @@ class SitrepActionsMixin:
         if self._frozen_scan is not None:
             # A no-op unless a question item's details are the active screen.
             self.set_interval(FROZEN_RESCAN_INTERVAL, self._frozen_tick)
+        if self._frozen_status is not None:
+            self._kick_agent_count()
+            self.set_interval(FROZEN_COUNT_INTERVAL, self._kick_agent_count)
+            self.set_interval(FROZEN_STATUS_INTERVAL, self._agent_scan_tick)
 
     # -- keys ------------------------------------------------------------------
 
@@ -887,7 +990,8 @@ class SitrepActionsMixin:
         texts; an unbound request gets a startup notice naming its typed code.
 
         Then, for ``DETAIL_ONLY_ACTIONS`` alone (t2416_3), the same rule
-        against the Item details scope: see ``_settle_detail_scope``.
+        against the Item details scope: see ``_settle_detail_scope``, and then
+        against the frozen agent details': ``_settle_frozen_scope``.
         """
         self._displaced = {}
         self._displaced_notices = []
@@ -917,24 +1021,27 @@ class SitrepActionsMixin:
             else:
                 mapping.pop(d.key, None)
             target = win_default.key
-            # A details-only action also needs the key free on the details,
-            # where the screen's own bindings fire first -- ALL of them, the
-            # unchanged defaults included (`enter` is the details' Open).
-            if target not in mapping and not (d.action in DETAIL_ONLY_ACTIONS
-                                              and target in self._detail_keys()):
+            # A details-only action also needs the key free on both details
+            # screens it works on, where the screen's own bindings fire first --
+            # ALL of them, the unchanged defaults included (`enter` is Open).
+            if target not in mapping and d.action not in UNMOVABLE_ACTIONS and not (
+                    d.action in DETAIL_ONLY_ACTIONS
+                    and target in self._detail_keys() | self._frozen_screen_keys()):
                 mapping[target] = [dataclasses.replace(e, key=target)]
                 self._displaced[d.action] = target
                 continue
             self._displaced[d.action] = ""
             self._unbound_notice(d, win_effective, target)
         self._settle_detail_scope(mapping, pairs)
+        self._settle_frozen_scope(mapping, pairs)
 
-    def _detail_bindings(self) -> list:
+    def _detail_bindings(self, host_attr: str = "DETAIL_SCOPE") -> list:
         """``[(default binding, effective key), ...]`` of the Item details
-        screen (the host's ``DETAIL_SCOPE``), every binding included: saved
-        overrides resolved through the registry, unchanged defaults as they
-        are. Empty when the host names no details scope."""
-        scope, dbindings = getattr(type(self), "DETAIL_SCOPE", ("", ()))
+        screen (the host's ``DETAIL_SCOPE``) or of the scope ``host_attr``
+        names, every binding included: saved overrides resolved through the
+        registry, unchanged defaults as they are. Empty when the host names no
+        such scope."""
+        scope, dbindings = getattr(type(self), host_attr, ("", ()))
         if not scope:
             return []
         import keybinding_registry
@@ -953,6 +1060,53 @@ class SitrepActionsMixin:
     def _detail_keys(self) -> set:
         return {eff for _b, eff in self._detail_bindings()}
 
+    def _frozen_screen_keys(self) -> set:
+        """The keys a frozen agent's details screen uses itself."""
+        return {eff for _b, eff in self._detail_bindings("FROZEN_SCOPE")}
+
+    def _settle_frozen_scope(self, mapping: dict, pairs: list) -> None:
+        """The same rule against the frozen agent details (``FROZEN_SCOPE``): a
+        saved shortcut there on Review frozen's key wins it, and the review
+        takes the freed key only when it is free everywhere, else it is unbound
+        with the notice.
+
+        One case stays where the item details put it: a saved ``close: v`` there
+        moved the review to `escape`, which is Back on an agent's details. The
+        key then works on the item details only, so say how to review here."""
+        bindings = self._detail_bindings("FROZEN_SCOPE")
+        frozen_keys = {eff for _b, eff in bindings}
+        for d, e in pairs:
+            if d.action not in DETAIL_ONLY_ACTIONS | {frozen.DROP}:
+                continue
+            current = self._displaced.get(d.action, e.key)
+            if not current or current not in frozen_keys:
+                continue
+            own_remap = d.action not in self._displaced and d.key != e.key
+            winner = next((b for b, eff in bindings if eff == current and eff != b.key),
+                          None)
+            if winner is None or own_remap:
+                self._displaced_notices.append(
+                    f"{d.description}: {current} has another use on a frozen agent's "
+                    "details. " + ("Use it on the Frozen tab, or bind another key with ?."
+                                   if d.action == frozen.DROP else
+                                   "Press Enter on its Next row there, or type >a in the "
+                                   "sitrep agent."))
+                continue
+            live = [b for b in mapping.get(current, []) if b.action == d.action]
+            rest = [b for b in mapping.get(current, []) if b.action != d.action]
+            if rest:
+                mapping[current] = rest
+            else:
+                mapping.pop(current, None)
+            target = winner.key
+            if (target not in mapping and d.action not in UNMOVABLE_ACTIONS
+                    and target not in frozen_keys | self._detail_keys()):
+                mapping[target] = [dataclasses.replace(live[0] if live else e, key=target)]
+                self._displaced[d.action] = target
+                continue
+            self._displaced[d.action] = ""
+            self._unbound_notice(dataclasses.replace(d, key=current), winner, target)
+
     def _unbound_notice(self, d, winner, target: str) -> None:
         req = reqs.REQUESTS_BY_ACTION.get(d.action)
         if req is not None:
@@ -962,6 +1116,10 @@ class SitrepActionsMixin:
                 f"shortcut for {winner.description or winner.action}"
                 f", and {target} is in use too. Type {code} in the sitrep agent, "
                 "or bind it with ?.")
+        else:
+            self._displaced_notices.append(
+                f"{d.description}: its key {d.key} is taken by your saved shortcut for "
+                f"{winner.description or winner.action}. Bind it with ?.")
 
     def _settle_detail_scope(self, mapping: dict, pairs: list) -> None:
         """A saved Item details shortcut wins its key over a ``DETAIL_ONLY_ACTIONS``
@@ -1143,10 +1301,11 @@ class SitrepActionsMixin:
 
     def action_harvest_refresh(self) -> None:
         screen = self._top_screen()
-        if not (self._is_main_screen(screen) or getattr(screen, "item_num", None) is not None):
+        if not (self._is_main_screen(screen) or getattr(screen, "item_num", None) is not None
+                or getattr(screen, "frozen_record_id", None) is not None):
             return
         if self.harvest_progress:
-            self.notify("A harvest + refresh is already running", severity="warning")
+            self.notify(HARVEST_RUNNING, severity="warning")
             return
         self.run_worker(self._harvest_refresh(show_panel=True), group="sitrep-harvest",
                         exit_on_error=False)
@@ -1181,6 +1340,7 @@ class SitrepActionsMixin:
         finally:
             self.harvest_progress = ""
             self.refresh_bindings()
+            self._frozen_facts_moved()
         self._render_header()
         verdicts = [h_verdict, c_verdict, report.verdict()]
         lines = h_lines + c_lines + refresh_lines(report)
@@ -1399,6 +1559,11 @@ class SitrepActionsMixin:
         """Re-check everything the binding gate checked, then build and send."""
         req = reqs.REQUESTS_BY_ACTION[action]
         screen = self._top_screen()
+        if action in (frozen.REVIEW, frozen.TRIAGE):
+            in_view = self._frozen_context()
+            if in_view is not None:
+                self._start_frozen_request(action, *in_view)
+                return
         if not (self._is_main_screen(screen) or getattr(screen, "item_num", None) is not None
                 or getattr(screen, "direction_slug", None) is not None):
             return
@@ -1441,8 +1606,7 @@ class SitrepActionsMixin:
                         markup=False)
             return False
         if self._request_inflight:
-            self.notify("A request is already being delivered to the sitrep agent",
-                        severity="warning", markup=False)
+            self.notify(REQUEST_RUNNING, severity="warning", markup=False)
             return False
         return True
 
@@ -1490,7 +1654,11 @@ class SitrepActionsMixin:
                 await on_stale()
             except Exception as e:  # noqa: BLE001 - the refusal is still reported
                 self.log.error(f"sitrep tui: refresh after a stale request failed: {e}")
-        self.report_request(req, result)
+        # Asked, not done: only a fresh check may change what a frozen view says.
+        rechecking = self._frozen_facts_moved()
+        self.report_request(req, result, note=(
+            " — re-checking" if rechecking and result.submitted
+            and req.action in FROZEN_VIEW_ACTIONS else ""))
 
     # -- the direction request (t2335_5) -----------------------------------------
 
@@ -1690,7 +1858,257 @@ class SitrepActionsMixin:
             screen.set_frozen_sources(())
             screen.frozen_min_seq = self.request_frozen_sources()
 
-    def report_request(self, req: "reqs.AgentRequest", result: "delivery.DeliveryResult") -> None:
+    # -- the frozen agent in view -----------------------------------------------------
+    #
+    # The Frozen tab's selected row and an agent's details. What they show comes
+    # from one scan of every agent's status; what a key does is decided from the
+    # status AS DRAWN and proved again, by a fresh status of that one agent,
+    # right before the paste and before every Enter.
+
+    def frozen_fresh(self) -> bool:
+        """Did the statuses shown come from a scan started since the frozen view
+        in front of the user was last activated?"""
+        return self._agents is not None and self._agents_seq >= self._agents_min_seq
+
+    def frozen_availability(self, action: str, status, row_id: str) -> tuple:
+        """``(suffix, message)`` for the first reason ``action`` cannot run on
+        the agent ``status`` from ``row_id`` now, or ``("", "")``. The one
+        answer behind the footer label, the row and the key press; each caller
+        passes its own agent and row, so one never speaks for another."""
+        if action == frozen.REFRESH:
+            # Local scripts: neither the sitrep agent nor a check matters.
+            return ("running", HARVEST_RUNNING) if self.harvest_progress else ("", "")
+        if action == frozen.DROP:
+            # Local too, but it deletes: only on facts checked just now.
+            if self._dropping:
+                return "dropping", "A frozen agent is already being dropped"
+            if not self.frozen_fresh():
+                return "checking", "This agent is being checked again — try once that is done"
+            suffix, why = frozen.drop_refusal(status)
+            if suffix == "harvest first":
+                why += f" with {self.key_for(frozen.REFRESH)}"
+            return suffix, why
+        if not self.request_available():
+            if self._deliver is None:
+                why = "This TUI is not in tmux, so it cannot type into the sitrep agent"
+            else:
+                why = "The sitrep agent is not running"
+                if self.agent_state == "absent":
+                    back = "" if self._is_main_screen(self._top_screen()) else "go back and "
+                    why += f" — {back}press {self.key_for('respawn_agent')} to start it"
+            return "offline", why
+        if self._request_inflight:
+            return "busy", REQUEST_RUNNING
+        if not self.frozen_fresh():
+            return "checking", "This agent is being checked again — try once that is done"
+        why = (frozen.review_refusal(status) if action == frozen.REVIEW
+               else frozen.triage_refusal(status, row_id))
+        return ("n/a", why) if why else ("", "")
+
+    def frozen_next_availability(self, status) -> tuple:
+        """``frozen_availability`` of the recommended action. While a check is
+        due, what it recommends is itself in doubt."""
+        if status is None or not self.frozen_fresh():
+            return "checking", "This agent is being checked again — try once that is done"
+        action = frozen.NEXT_ACTIONS.get(status.next.code)
+        return self.frozen_availability(action, status, frozen.NEXT_ROW) if action else ("", "")
+
+    def start_frozen_next(self, status) -> None:
+        """Enter on an agent's Next row."""
+        suffix, why = self.frozen_next_availability(status)
+        if suffix:
+            self.notify(why, severity="warning", markup=False)
+            return
+        code = status.next.code
+        action = frozen.NEXT_ACTIONS.get(code)
+        if action == frozen.REFRESH:
+            self.action_harvest_refresh()
+        elif action == frozen.DROP:
+            self._start_drop(status)
+        elif action:
+            self._start_frozen_request(action, status, frozen.NEXT_ROW)
+        elif code in frozen.OPENS_ITEM:
+            self.open_item(int(status.next.target[1:]))
+        else:
+            self.notify(f"{status.next.label}: {status.next.reason}", markup=False)
+
+    def _start_frozen_request(self, action: str, status, row_id: str) -> None:
+        """`v` / `t` for the agent ``status`` (as drawn) from ``row_id``."""
+        suffix, why = self.frozen_availability(action, status, row_id)
+        if suffix:
+            self.notify(why, severity="warning", markup=False)
+            return
+        rid, instance = status.record.id, status.record.instance
+        item = pair = None
+        if action == frozen.TRIAGE:
+            pair = frozen.triage_target(status, row_id)
+            cid, rev = pair
+            if self.store is not None and not self.todo_error:
+                item = self.store.items.get(int(cid[1:]))
+            if item is None or item.rev != rev:
+                self.notify(f"{cid} changed since this agent was checked — nothing sent; "
+                            "checking again", severity="warning", markup=False)
+                self.run_worker(self._after_stale_frozen_request(),
+                                group="sitrep-frozen-refresh", exit_on_error=False)
+                return
+        source = self._frozen_status
+
+        async def check() -> str:
+            fresh = await asyncio.to_thread(source.fresh, rid, self.root, self.store_dir)
+            return frozen.changed_since(fresh, instance, pair)
+
+        self._send_request(reqs.REQUESTS_BY_ACTION[action], item, "", record=rid,
+                           precheck=check, on_stale=self._after_stale_frozen_request,
+                           enter_check=check)
+
+    def action_drop_frozen(self) -> None:
+        in_view = self._frozen_context()
+        if in_view is not None:
+            self._start_drop(in_view[0])
+
+    def drop_key(self) -> str:
+        """The key that drops the agent in view, "" when a saved shortcut has it."""
+        key = self.key_for(frozen.DROP)
+        return "" if key in self._frozen_screen_keys() else key
+
+    def _start_drop(self, status) -> None:
+        """Ask, then drop the agent ``status`` (as drawn)."""
+        suffix, why = self.frozen_availability(frozen.DROP, status, frozen.NEXT_ROW)
+        if suffix:
+            self.notify(why, severity="warning", markup=False)
+            return
+        self.run_worker(self._drop_flow(status), group="sitrep-drop", exit_on_error=False)
+
+    async def _drop_flow(self, status) -> None:
+        """The dialog, a fresh look, then ``ait frozen drop``, bound to the
+        freeze and the bytes the dialog was about: the drop proves both again
+        under the record's lease, where nothing can change them, before it
+        harvests, and deletes last. The look here is only the cheap early no."""
+        rid = status.record.id
+        name = status.record.window or rid
+        if not await self.push_screen_wait(ConfirmDialog(
+                "Drop this frozen agent?",
+                frozen.drop_question(status, self.frozen_task_text(rid)), confirm="Drop")):
+            return
+        if self._dropping:
+            self.notify("A frozen agent is already being dropped", severity="warning")
+            return
+        self._dropping = rid
+        self.refresh_bindings()
+        rc, out = 1, ""
+        try:
+            fresh = await asyncio.to_thread(self._frozen_status.fresh, rid, self.root,
+                                            self.store_dir)
+            if frozen.drop_facts(fresh) != frozen.drop_facts(status):
+                self.notify(f"{name} changed since the dialog opened — not dropped; "
+                            "look again", severity="warning", markup=False)
+                return
+            self.notify(f"Dropping {name}…", markup=False)
+            rc, out = await self._runner(
+                [FROZEN_SH, "drop", rid, "--expect-instance", status.record.instance,
+                 "--expect-digest", status.record.digest], DROP_TIMEOUT)
+        finally:
+            self._dropping = ""
+            self._kick_agent_count()
+            self._frozen_facts_moved()
+            self.refresh_bindings()
+        line = _last_line(out, "DROPPED", "DROP_REFUSED", "DROP_FAILED", "DROP_ABORTED")
+        if line == f"DROPPED:{rid}":
+            top = self._top_screen()
+            if getattr(top, "frozen_record_id", None) == rid:
+                top.dismiss()
+            self.notify(f"{name} dropped", markup=False)
+            return
+        # Every other line keeps the record; no line (a timeout) proves nothing.
+        self.push_screen(ResultDialog(
+            "Drop frozen agent",
+            [f"{name} was not dropped: {frozen.drop_failure(line)}." if line else
+             f"The drop of {name} did not report a result; the list shows what is left."],
+            [line] if line else [x for x in out.splitlines()[-5:] if x] or [f"exit {rc}"],
+            failed=True))
+
+    async def _after_stale_frozen_request(self) -> None:
+        await self._reload_now()
+        self._frozen_facts_moved()
+
+    def _frozen_facts_moved(self) -> bool:
+        """Something may have changed an agent: what a frozen view shows counts
+        as old until a scan started from now on lands. False when none is in
+        front of the user (its next activation asks anyway)."""
+        if self._frozen_status is None or not self._frozen_view_active():
+            return False
+        self._agents_min_seq = self._agent_scan_seq + 1
+        self._kick_agent_scan()
+        self._draw_frozen_view()
+        self.refresh_bindings()
+        return True
+
+    def _kick_agent_scan(self) -> None:
+        """Start a status scan, or mark one due when one is in flight."""
+        if self._frozen_status is None:
+            return
+        if self._agent_scan_busy:
+            self._agent_scan_dirty = True
+            return
+        self._agent_scan_busy = True
+        self._agent_scan_dirty = False
+        self._agent_scan_seq += 1
+        self._agent_scan_worker(self._agent_scan_seq)
+
+    def _agent_scan_tick(self) -> None:
+        if self._frozen_view_active():
+            self._kick_agent_scan()
+
+    @work(thread=True, group="sitrep-frozen-status", exit_on_error=False)
+    def _agent_scan_worker(self, seq: int) -> None:
+        try:
+            result = self._frozen_status.scan(self.root)
+        except Exception as e:  # noqa: BLE001 - shown as a problem, never as "none"
+            result = frozen.ScanResult({}, f"error:{type(e).__name__}")
+        self.call_from_thread(self._on_agents_scanned, seq, result)
+
+    def _on_agents_scanned(self, seq: int, result: "frozen.ScanResult") -> None:
+        self._agent_scan_busy = False
+        # A result from before the last activation is dropped, and so is one
+        # that lands with no frozen view in front: neither may be drawn later.
+        if seq >= self._agents_min_seq and self._frozen_view_active():
+            self._agents = dict(result.statuses)
+            self._agents_problem = result.problem
+            self._agent_tasks = dict(result.tasks)
+            self._agents_seq = seq
+            self._agent_count_ok = not result.problem
+            if not result.problem:
+                self._agent_count = len(self._agents)
+            self._draw_frozen_view()
+            self._render_tabs()
+            self.refresh_bindings()
+        if self._agent_scan_dirty and self._frozen_view_active():
+            self._kick_agent_scan()
+
+    def _kick_agent_count(self) -> None:
+        if self._frozen_status is None or self._agent_count_busy:
+            return
+        self._agent_count_busy = True
+        self._agent_count_worker()
+
+    @work(thread=True, group="sitrep-frozen-count", exit_on_error=False)
+    def _agent_count_worker(self) -> None:
+        try:
+            n = self._frozen_status.count(self.root)
+        except Exception:  # noqa: BLE001 - "could not be read", never "none"
+            n = None
+        self.call_from_thread(self._on_agents_counted, n)
+
+    def _on_agents_counted(self, n: "int | None") -> None:
+        self._agent_count_busy = False
+        new = (self._agent_count if n is None else n, n is not None)
+        if new != (self._agent_count, self._agent_count_ok):
+            self._agent_count, self._agent_count_ok = new
+            if self._top_screen() is not None:
+                self._render_tabs()
+
+    def report_request(self, req: "reqs.AgentRequest", result: "delivery.DeliveryResult",
+                       note: str = "") -> None:
         """Toast every outcome; anything but ``submitted`` also opens the result
         panel, so a request left waiting or refused is never missed."""
         if result.submitted:
@@ -1699,7 +2117,7 @@ class SitrepActionsMixin:
             severity = "error"
         else:
             severity = "warning"
-        self.notify(f"{result.message()}: {result.request}", severity=severity,
+        self.notify(f"{result.message()}: {result.request}{note}", severity=severity,
                     markup=False)
         if result.submitted:
             return

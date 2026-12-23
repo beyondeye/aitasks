@@ -53,8 +53,9 @@ ITEM_REQUESTS = frozenset({"request_triage", "request_ask", "request_situation",
 #: The requests that act on the direction in view (the Directions tab or a
 #: direction's details, t2335_5).
 DIRECTION_REQUESTS = frozenset({"request_directions"})
-#: The requests that act on a frozen source agent an item's details show
-#: (t2416_3): on those details only, never the main list.
+#: The requests that act on a frozen agent: a source an item's details show
+#: (t2416_3), or the agent selected on the Frozen tab or open in its details.
+#: Never an item row of the main list.
 FROZEN_REQUESTS = frozenset({"request_frozen_review"})
 
 #: Longest question the ask dialog accepts (a 300-char line was measured to land

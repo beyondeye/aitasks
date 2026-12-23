@@ -207,6 +207,28 @@ class FieldTests(Case):
                 self.assertEqual(s.record.window, "agent-pick-1")
 
 
+class TriageReadyTests(Case):
+
+    def test_the_open_linked_items_triage_accepts_with_their_revs(self):
+        rid = self.make_record(TEXT)
+        both, closed = self.add_link("triage"), self.add_link("review")
+        self.set_state(closed, "done")
+        by_agent = self.add("question", f"{REVIEW_TITLE_PREFIX} of t42")
+        self.certify(rid, "links=1", f"triage={both}", f"review={both}",
+                     f"review={closed}", f"review={by_agent}")
+        rev = lambda: self.store_items().items[int(both[1:])].rev  # noqa: E731
+        t = self.tracker()
+        first = rev()
+        self.assertEqual(self.scan1(t, rid).triage_ready, ((both, first),))
+        self.wr("update", both, "--title", f"{fp.TRIAGE_TITLE_PREFIX}t42 again")
+        self.assertNotEqual(rev(), first)
+        self.assertEqual(self.scan1(t, rid).triage_ready, ((both, rev()),),
+                         "not the cached rev")
+        self.set_state(both, "unknown")
+        self.assertEqual(self.scan1(t, rid).triage_ready, ())
+        self.assertEqual(fp.unknown_status(fp.RecordInfo(rid), "error").triage_ready, ())
+
+
 class ListingTests(Case):
 
     def test_which_records_are_listed(self):

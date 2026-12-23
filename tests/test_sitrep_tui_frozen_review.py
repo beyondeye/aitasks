@@ -454,6 +454,74 @@ class SavedShortcutTests(_ReviewCase):
                 await pilot.pause()
         self.assertEqual(self.deliver.lines, [], "no key sends a review")
 
+    async def test_details_open_on_v_leaves_review_unbound(self):
+        """The details' own Open leaves `enter`, but the app's Details key still
+        holds it: no free key, so review is unbound with a notice."""
+        self.with_overrides({"sitrep_tui.detail": {"open_link": "v"}})
+        app = self.review_app([src()])
+        async with app.run_test(size=SIZE) as pilot:
+            await self.details_with_sources(app, pilot)
+            self.assertEqual(app._displaced, {"request_frozen_review": ""})
+            self.assertTrue(self.toast_with("Type >a in the sitrep agent"), self.toasts)
+        self.assertEqual(self.deliver.lines, [])
+
+    async def test_the_users_own_review_key_is_never_moved(self):
+        self.with_overrides({"sitrep_tui": {"request_frozen_review": "V"},
+                             "sitrep_tui.detail": {"close": "v"}})
+        app = self.review_app([src()])
+        async with app.run_test(size=SIZE) as pilot:
+            await self.details_with_sources(app, pilot)
+            self.assertEqual(app._displaced, {})
+            await self.press_reviews(app, pilot, "V")
+
+    # -- a frozen agent's details (`sitrep_tui.frozen`) -----------------------------
+
+    def test_an_override_that_is_taken_is_unbound(self):
+        """`escape` / `enter` are free on neither details screen."""
+        for action in ("close", "open_link"):
+            with self.subTest(action):
+                self.with_overrides({"sitrep_tui.frozen": {action: "v"}})
+                app = self.review_app([src()])
+                self.assertEqual(app._displaced, {"request_frozen_review": ""})
+                self.assertIn("Type >a in the sitrep agent", app._displaced_notices[0])
+                self.assertEqual(self.actions_on(app, "v"), [])
+
+    def test_the_freed_key_is_taken_when_both_screens_free_it(self):
+        self.with_overrides({"sitrep_tui.frozen": {"close": "v"},
+                             "sitrep_tui.detail": {"close": "v"}})
+        app = self.review_app([src()])
+        self.assertEqual(app._displaced, {"request_frozen_review": "escape"})
+        self.assertEqual(app._displaced_notices, [])
+        self.assertEqual(self.actions_on(app, "escape"), ["request_frozen_review"])
+
+    def test_a_frozen_override_elsewhere_moves_nothing(self):
+        self.with_overrides({"sitrep_tui.frozen": {"close": "n"}})
+        app = self.review_app([src()])
+        self.assertEqual((app._displaced, app._displaced_notices), ({}, []))
+        self.assertEqual(self.actions_on(app, "v"), ["request_frozen_review"])
+
+    async def test_a_details_close_on_v_leaves_enter_for_a_frozen_agent(self):
+        """The item details keep reviewing on `escape` (above); on an agent's
+        details that is Back, so a notice names the other ways and Enter works."""
+        import test_sitrep_tui_frozen_tab as tft
+        self.with_overrides({"sitrep_tui.detail": {"close": "v"}})
+        app = self.review_app([src()], frozen_status=tft.Source(tft.agent(RID_A)))
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertTrue(self.toast_with("Press Enter on its Next row there"), self.toasts)
+            app.show_frozen_agent(RID_A, open_details=True)
+            await self.until(pilot, lambda: isinstance(app.screen, appmod.FrozenAgentScreen)
+                             and app.frozen_fresh(), "the agent")
+            await pilot.pause()
+            self.assertNotIn("request_frozen_review",
+                             [b.binding.action for b in app.screen.active_bindings.values()])
+            await pilot.press("enter")
+            await self.finished(app, pilot)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertNotIsInstance(app.screen, appmod.FrozenAgentScreen)
+        self.assertEqual(self.deliver.submitted, [f">a {RID_A}"])
+
     async def test_a_details_only_override_on_n_moves_nothing(self):
         """Regression (plan review): What now / Pick advice act on the main
         list too -- a details-only shortcut on `n` must not move them."""

@@ -33,7 +33,12 @@
 #                             instance: refused (not_frozen / instance_changed)
 #                             unless the record is still frozen in that pane
 #                             with that stand-in pid, and only that pane is
-#                             killed — never its window
+#                             killed — never its window.
+#                             --expect-instance TOKEN --expect-digest SHA256
+#                             (instead of the pane pair) binds it to one frozen
+#                             capture, viewer open or closed: refused
+#                             (not_frozen / instance_changed / digest_changed /
+#                             unverified:…) before the harvest otherwise
 #   close <id> [--expect-pane %N] | close <id> <id>... | close --root <path>
 #                             close a frozen agent's viewer: its window's
 #                             managed minimonitor, then the viewer pane. The
@@ -118,6 +123,7 @@ Usage: aitask_frozen.sh freeze <pane_id>
        aitask_frozen.sh restore <id> [--repick [--with-context]] [--session NAME]
        aitask_frozen.sh restore --all [--repick] [--session NAME]
        aitask_frozen.sh drop <id> [--skip-harvest] [--expect-pane %N --expect-standin-pid N]
+       aitask_frozen.sh drop <id> [--skip-harvest] --expect-instance TOKEN --expect-digest SHA256
        aitask_frozen.sh close <id> [--expect-pane %N]
        aitask_frozen.sh close <id> <id>...
        aitask_frozen.sh close --root <path>

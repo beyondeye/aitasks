@@ -19,13 +19,21 @@ there are several, re-proved right before it is typed. A one-row tab strip above
 (t2334, ``sitrep_tui_widgets.ItemTabStrip``) shows one item type at a time --
 All / Triage / Tasks / Recovery / Watches (``sitrep_tui_model.LIST_TABS``) --
 switched with left / right or a click; the grouping, ``d`` and the label filter
-compose with it. The last tab, **Directions** (t2335_5,
+compose with it. The **Directions** tab (t2335_5,
 ``sitrep_tui_directions``), lists the store's work directions instead of items:
 two lines per direction (rank, freshness, age, open items, next step, title;
 then the summary or the first drift reason), an "N items in no direction" line
 that opens the All tab filtered to those items, a details screen per direction
 (``DirectionDetailScreen``), ``z`` for its tasks highlighted in ``ait trails``
-and ``D`` to ask the agent for ``>d``.
+and ``D`` to ask the agent for ``>d``. The last tab, **Frozen**
+(``sitrep_tui_frozen``), lists every frozen agent of the repository, linked to
+an item or not: what it is, whether it may be dropped and whether it is
+finished; its task's title and status, when it has one; then what it still
+needs and the next action. Its
+details (``FrozenAgentScreen``) show each status on its own and one Next row
+that Enter starts. Opening an item from there and closing it comes back to the
+same agent, checked again. `k` drops one, after a confirmation, through the
+framework's own guarded drop.
 
 Rules this module keeps:
 
@@ -88,6 +96,7 @@ from shortcuts_mixin import ShortcutsMixin  # noqa: E402
 from sitrep_tui import sitrep_tui_model as model  # noqa: E402
 from sitrep_tui import sitrep_tui_actions as actions  # noqa: E402
 from sitrep_tui import sitrep_tui_directions as dirs  # noqa: E402
+from sitrep_tui import sitrep_tui_frozen as frozen  # noqa: E402
 # The one request table (t2211_4); re-exported so `sitrep_tui_app.AGENT_REQUESTS`
 # names the same object the sitrep skill's parity test reads.
 from sitrep_tui.sitrep_tui_requests import AGENT_REQUESTS  # noqa: E402,F401
@@ -104,6 +113,10 @@ RELOAD_INTERVAL = 2.0
 _ITEM_VIEW_ACTIONS = frozenset({"toggle_closed", "filter_labels", "clear_label_filter",
                                 "toggle_situation"})
 
+#: Of those, the ones that mean nothing on the Frozen tab either; there the
+#: filter keys find an agent and clear that search.
+_LIST_VIEW_ACTIONS = frozenset({"toggle_closed", "toggle_situation"})
+
 #: Main-screen actions; hidden (and inert) while a sub-screen is on top.
 _MAIN_ACTIONS = frozenset({"open_item", "toggle_closed", "qa_log", "toggle_situation",
                            "filter_labels", "clear_label_filter",
@@ -112,6 +125,12 @@ _MAIN_ACTIONS = frozenset({"open_item", "toggle_closed", "qa_log", "toggle_situa
 
 #: The `d` footer label by state (closed groups shown?) -- t2211_9.
 _CLOSED_LABELS = {False: "Show done", True: "Hide done"}
+#: The footer labels of the filter keys, and what they do on the Frozen tab.
+_FILTER_LABELS = {"filter_labels": "Labels", "clear_label_filter": "Clear filter"}
+_FIND_LABELS = {"filter_labels": "Find agent", "clear_label_filter": "Clear find"}
+#: The footer labels of the keys that act on a frozen agent.
+_FROZEN_KEY_LABELS = {action: label for action, _key, label in actions.ACTION_BINDINGS
+                      if action in actions.FROZEN_VIEW_ACTIONS}
 #: The closed groups, in list order: where `d`'s "show" moves the highlight.
 _CLOSED_SLOTS = ("done", "dismissed")
 
@@ -501,6 +520,8 @@ class ItemDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Scre
         if self._frozen_wanted:
             self.set_frozen_sources(())
             self.frozen_min_seq = self.app.request_frozen_sources()
+        # Opened over a frozen agent's details: its key labels end here.
+        self.app.refresh_bindings()
 
     # behaviour -------------------------------------------------------------
 
@@ -672,6 +693,109 @@ class DirectionDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin,
         elif kind == "trail":
             # The selected row's OWN handle, re-validated by the app.
             self.app.open_direction_trail(self, arg)
+
+
+# -- a frozen agent's details ---------------------------------------------------------
+
+class FrozenAgentScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Screen):
+    """One frozen agent: its statuses, each on its own line, then the one Next
+    action and the items that belong, or may belong, to it.
+
+    Unlike an item's details it is live: it shows the last scan, and says
+    ``checking…`` from each activation until a scan started since then lands.
+    It has no ``item_num``: the item keys (dismiss, ask, pick ...) work on an
+    item's own details, which Enter on its row opens."""
+
+    _shortcuts_scope = "sitrep_tui.frozen"
+    _links_id = "fa-links"
+    DEFAULT_CSS = _SPLIT_CSS.format(cls="FrozenAgentScreen")
+    BINDINGS = list(_SPLIT_BINDINGS)
+
+    def __init__(self, record_id: str) -> None:
+        super().__init__()
+        self.frozen_record_id = record_id
+        #: The status as drawn: what the keys act on. None until one is known.
+        self.status = None
+        self._task_text = ""
+        self._rows: list = []
+
+    def compose(self) -> ComposeResult:
+        yield Static(_text(f"Frozen agent: {self.frozen_record_id}"),
+                     classes="sp-title", id="fa-title")
+        yield _RefreshProgress(id="refresh-progress")
+        with VerticalScroll(classes="sp-text", id="fa-text"):
+            yield Static(_text("Checking this agent…"), id="fa-body")
+        yield SelectOnClickList(classes="sp-links", id="fa-links")
+        yield _footer()
+
+    def on_mount(self) -> None:
+        self.set_status(self.app.frozen_status_of(self.frozen_record_id))
+        self.query_one("#fa-links", OptionList).focus()
+
+    def on_screen_resume(self) -> None:
+        self.app.frozen_view_resumed()
+
+    def highlighted_row(self) -> str:
+        """The highlighted row's id; the Next row when none is."""
+        opt = self._links().highlighted_option
+        return opt.id if opt is not None and opt.id else frozen.NEXT_ROW
+
+    def body_text(self) -> str:
+        return self.query_one("#fa-body", Static).content.plain
+
+    def set_status(self, status) -> None:
+        """Draw ``status``; None (not known yet) keeps what is shown."""
+        task = self.app.frozen_task_text(self.frozen_record_id) or self._task_text
+        if status is not None and (status, task) != (self.status, self._task_text):
+            self.status, self._task_text = status, task
+            self.query_one("#fa-title", Static).update(_text(frozen.title_text(status)))
+            self.query_one("#fa-body", Static).update(Content("\n").join(
+                [_field(label, value) for label, value in frozen.body_fields(status, task)]))
+        self.sync_rows()
+
+    def sync_rows(self) -> None:
+        """Redraw the rows that changed, in place while the rows are the same
+        ones: the highlight then never moves. A highlighted item that left the
+        list hands it to the Next row, never to a neighbouring item."""
+        app = self.app
+        suffix, _why = app.frozen_next_availability(self.status)
+        rows = [(frozen.NEXT_ROW, frozen.next_text(self.status, suffix, app.drop_key()),
+                 "dim" if suffix else "bold", False)]
+        if self.status is not None:
+            rows += [(rid, text, "bold" if heading else "", heading) for rid, text, heading
+                     in frozen.link_rows(self.status, app.item_titles())]
+        if rows == self._rows:
+            return
+        ol = self._links()
+        old, self._rows = self._rows, rows
+        if [r[0] for r in old] == [r[0] for r in rows]:
+            for was, row in zip(old, rows):
+                if was != row:
+                    ol.replace_option_prompt(row[0], Text(row[1], style=row[2]))
+            return
+        keep = self.highlighted_row()
+        ol.clear_options()
+        ol.add_options([Option(Text(text, style=style), id=rid, disabled=heading)
+                        for rid, text, style, heading in rows])
+        ids = [r[0] for r in rows]
+        ol.highlighted = ids.index(keep) if keep in ids else 0
+
+    def on_option_list_option_highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        super().on_option_list_option_highlighted(event)
+        # What `t` acts on moved with the highlight, and the labels are the
+        # app's: refreshing this screen alone leaves the previous row's.
+        self.app.refresh_bindings()
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        cid = frozen.row_cid(event.option.id)
+        if cid:
+            self.app.open_item(int(cid[1:]))
+        elif event.option.id == frozen.NEXT_ROW:
+            self.app.start_frozen_next(self.status)
 
 
 # -- the pointer viewer ----------------------------------------------------------
@@ -855,6 +979,9 @@ class _SitrepScreen(Screen):
 
     AUTO_FOCUS = ""
 
+    def on_screen_resume(self) -> None:
+        self.app.frozen_view_resumed()
+
 
 class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin, App):
     """The repository's sitrep store, and the deterministic actions on it."""
@@ -864,6 +991,8 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     #: The Item details scope a DETAIL_ONLY_ACTIONS binding is settled against
     #: (t2416_3, ``_settle_detail_scope``).
     DETAIL_SCOPE = (ItemDetailScreen._shortcuts_scope, tuple(ItemDetailScreen.BINDINGS))
+    #: The other details screen that binding works on (``_settle_frozen_scope``).
+    FROZEN_SCOPE = (FrozenAgentScreen._shortcuts_scope, tuple(FrozenAgentScreen.BINDINGS))
     harvest_progress = reactive("", init=False)
 
     def get_driver_class(self):
@@ -935,8 +1064,9 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         Binding("l", "qa_log", "Q&A log"),
         Binding("s", "toggle_situation", "Situation"),
         # t2211_9: filter the list by task labels; `F` only while filtered.
-        Binding("f", "filter_labels", "Labels"),
-        Binding("F", "clear_label_filter", "Clear filter"),
+        # On the Frozen tab they find an agent, and their labels say so.
+        Binding("f", "filter_labels", _FILTER_LABELS["filter_labels"]),
+        Binding("F", "clear_label_filter", _FILTER_LABELS["clear_label_filter"]),
         # t2334: the item-type tabs. `priority`, because the focused list owns
         # bindings for these keys too: without it the footer resolves `right`
         # to the list's hidden scroll_right (no "Next tab" shown), and a remap
@@ -954,12 +1084,14 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
                  reload_interval: float = RELOAD_INTERVAL, *, runner=None,
                  roles_probe=None, own_session=None,
                  startup_harvest: bool = False, trails_scan=None,
-                 deliver=None, frozen_scan=None, frozen_verify=None) -> None:
+                 deliver=None, frozen_scan=None, frozen_verify=None,
+                 frozen_status=None, initial_tab: str = "") -> None:
         super().__init__()
         self._init_actions(runner=runner, roles_probe=roles_probe,
                            own_session=own_session, startup_harvest=startup_harvest,
                            trails_scan=trails_scan, deliver=deliver,
-                           frozen_scan=frozen_scan, frozen_verify=frozen_verify)
+                           frozen_scan=frozen_scan, frozen_verify=frozen_verify,
+                           frozen_status=frozen_status)
         self.current_tui_name = "sitrep_tui"
         self.root = root
         self.store_dir = store_dir
@@ -974,7 +1106,18 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         #: The label filter (t2211_9): per-session UI state, never written.
         self._label_filter: frozenset = frozenset()
         #: The active item-type tab (t2334): per-session UI state, never written.
-        self._tab = model.LIST_TABS[0].id
+        #: ``initial_tab``: a tab id; an unknown or empty one is All.
+        self._tab = model.tab_by_id(initial_tab).id
+        #: The Frozen tab's search, apart from the label filter; kept while the
+        #: TUI runs. ``_frozen_select``: an agent to highlight once it is listed.
+        self._find_agent = ""
+        self._frozen_select = ""
+        #: The status scan that must have landed before it is given up as absent.
+        self._frozen_select_seq = 0
+        #: What the rows were last drawn from (``_frozen_draw_state``).
+        self._frozen_drawn: "tuple | None" = None
+        #: The Frozen tab's rows as drawn: ``[(option id, text, selectable)]``.
+        self._frozen_rows: list = []
         self._show_situation = True
         self._loaded_at = ""
         #: Visible item cids in list order, and the label each row shows.
@@ -1115,6 +1258,8 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._digest = snap.digest
         # A new store generation may name new tasks: rescan their trails.
         self._kick_trails_scan()
+        # It may also have triaged or decided a frozen agent's item.
+        self._agent_scan_tick()
         self._loaded_at = _dt.datetime.now().strftime("%H:%M:%S")
         self._render_header()
         self._render_banner()
@@ -1191,10 +1336,13 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         # The Directions tab hides it: its rows are the directions, and each
         # direction's details show its situation text (t2335_5).
         pane.set_class(not (lines and self._show_situation)
-                       or self._on_directions_tab(), "hidden")
+                       or self._on_directions_tab() or self._on_frozen_tab(), "hidden")
 
     def _on_directions_tab(self) -> bool:
         return model.tab_by_id(self._tab).kind == model.DIRECTIONS_KIND
+
+    def _on_frozen_tab(self) -> bool:
+        return model.tab_by_id(self._tab).kind == model.FROZEN_KIND
 
     def _selected_row_id(self) -> "str | None":
         """The highlighted main-list row's id (any kind), or None."""
@@ -1250,7 +1398,7 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         hidden, and the active label filter with the items it hides from the
         groups on show. Both count only items of the active tab (t2334)."""
         note = ""
-        if self.store is None:
+        if self.store is None or self._on_frozen_tab():
             return note
         if not self._show_closed:
             parts = []
@@ -1298,9 +1446,15 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         item the new tab does not show hands the highlight to its FIRST row --
         a position in another tab's list means nothing here. A type tab with no
         row shows one disabled empty-state line, and nothing is highlighted.
-        The Directions tab draws its own rows (``_rebuild_directions``)."""
+        The Directions and Frozen tabs draw their own rows
+        (``_rebuild_directions``, ``_rebuild_frozen``)."""
         if self._on_directions_tab():
             self._rebuild_directions(tab_switched)
+            return
+        if self._on_frozen_tab():
+            self._rebuild_frozen(tab_switched)
+            self._render_tabs()
+            self.refresh_bindings()
             return
         ol = self._list()
         prev = self._selected_cid()
@@ -1393,16 +1547,190 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._render_tabs()
         self.refresh_bindings()
 
+    # the Frozen tab ----------------------------------------------------------
+
+    def _rebuild_frozen(self, tab_switched: bool = False) -> None:
+        """The Frozen tab's rows: two or three lines per agent, or one line saying why
+        there is none. Only what changed is redrawn, so a rescan moves neither
+        the highlight nor the scroll position. The highlight is kept by record
+        id, else it goes to the row now nearest. Row ids start with ``frz:``,
+        so no item action ever sees one."""
+        source_on = self._frozen_status is not None
+        scanned = self._agents is not None
+        agents = self._agents or {}
+        shown = frozen.find(agents, self._find_agent)
+        self._frozen_drawn = self._frozen_draw_state()
+        keys = {action: self.key_for(action)
+                for action in {frozen.NEXT_ACTIONS.get(s.next.code) for s in shown} if action}
+        rows = [(frozen.ROW_PREFIX + s.record.id, self._frozen_row_text(s, keys), True)
+                for s in shown]
+        if not rows:
+            text = (frozen.empty_text(scanned, self._agents_problem, self._find_agent,
+                                      self._app_key("clear_label_filter", "F"))
+                    if source_on else "Frozen agents are not checked here.")
+            rows = [("frznone", text, False)]
+        self._main().query_one("#st-columns", Static).update(_text(frozen.column_text(
+            len(agents) if scanned else self._agent_count, len(shown), self._find_agent,
+            source_on and not self.frozen_fresh(), self._agents_problem)))
+        ol = self._list()
+        # The rows really in the list: another tab may have drawn it since.
+        drawn = [ol.get_option_at_index(i).id for i in range(ol.option_count)]
+        old, self._frozen_rows = self._frozen_rows, rows
+        ids = [r[0] for r in rows]
+        if drawn == ids and [r[0] for r in old] == ids and not tab_switched:
+            for was, row in zip(old, rows):
+                if was != row:
+                    ol.replace_option_prompt(row[0], _row(row[1]))
+        else:
+            prev = self._selected_row_id()
+            prev_pos = drawn.index(prev) if prev in drawn else 0
+            ol.clear_options()
+            ol.add_options([Option(Text(text, style="" if ok else "dim"), id=rid,
+                                   disabled=not ok) for rid, text, ok in rows])
+            self._order, self._row_labels = [], {}
+            if rows[0][2]:
+                if prev in ids and not tab_switched:
+                    ol.highlighted = ids.index(prev)
+                else:
+                    ol.highlighted = 0 if tab_switched else min(prev_pos, len(ids) - 1)
+        want = frozen.ROW_PREFIX + self._frozen_select
+        if self._frozen_select and want in ids:
+            ol.highlighted = ids.index(want)
+            self._frozen_select = ""
+        elif self._agents_seq >= self._frozen_select_seq:
+            self._frozen_select = ""        # a scan since the request has no such agent
+
+    def _frozen_draw_state(self) -> tuple:
+        """All that the rows depend on besides the search: while it is the same,
+        moving the highlight redraws none of them."""
+        return (self._agents_seq, self.frozen_fresh(), self.request_available(),
+                self._request_inflight, bool(self.harvest_progress), self._dropping)
+
+    def _frozen_row_text(self, status, keys: dict) -> str:
+        """One agent's row; its key hint speaks for ITS next action. ``keys``:
+        the effective key of each action the drawn rows recommend."""
+        suffix, _why = self.frozen_next_availability(status)
+        action = frozen.NEXT_ACTIONS.get(status.next.code)
+        key = keys.get(action, "")
+        return frozen.agent_row(status, frozen.key_hint(key, suffix),
+                                self.frozen_task_text(status.record.id))
+
+    def frozen_task_text(self, record_id: str) -> str:
+        """What the agent's task is, or "" when it has none (or is not listed)."""
+        return self._agent_tasks.get(record_id, "")
+
+    def _frozen_view_active(self) -> bool:
+        """Is a frozen view in front of the user?"""
+        top = self._top_screen()
+        return (isinstance(top, FrozenAgentScreen)
+                or (isinstance(top, _SitrepScreen) and self._on_frozen_tab()))
+
+    def _frozen_context(self) -> "tuple | None":
+        """``(the status as drawn, the row the keys act from)``: the open
+        agent's highlighted row, or the tab's selected agent and its next
+        action. None when no agent is in view."""
+        top = self._top_screen()
+        if isinstance(top, FrozenAgentScreen):
+            return (top.status, top.highlighted_row()) if top.status is not None else None
+        if isinstance(top, _SitrepScreen) and self._on_frozen_tab():
+            oid = self._selected_row_id() or ""
+            if oid.startswith(frozen.ROW_PREFIX):
+                status = (self._agents or {}).get(oid[len(frozen.ROW_PREFIX):])
+                return (status, frozen.NEXT_ROW) if status is not None else None
+        return None
+
+    def frozen_status_of(self, record_id: str):
+        """What the last scan says about an agent; None while that is not known
+        (no scan yet, or it is missing from one that is too old to say so)."""
+        got = (self._agents or {}).get(record_id)
+        if got is not None or not self.frozen_fresh():
+            return got
+        top = self._top_screen()
+        known = getattr(top, "status", None)
+        record = (known.record if known is not None
+                  else frozen.fp.RecordInfo(record_id))
+        return frozen.fp.unknown_status(record, self._agents_problem or "record_gone")
+
+    def item_titles(self) -> dict:
+        items = self.store.items.values() if self.store is not None else ()
+        return {it.cid: it.title for it in items}
+
+    def _draw_frozen_view(self) -> None:
+        """Draw the last scan in the frozen view in front of the user."""
+        top = self._top_screen()
+        if isinstance(top, FrozenAgentScreen):
+            top.set_status(self.frozen_status_of(top.frozen_record_id))
+        elif isinstance(top, _SitrepScreen) and self._on_frozen_tab():
+            self._rebuild_frozen()
+
+    def frozen_view_resumed(self) -> None:
+        """A screen came to the front (Textual also says so when it is first
+        shown). In a frozen view everything may have changed meanwhile: check
+        again before any action is offered."""
+        if self._frozen_view_active():
+            if not self._frozen_facts_moved():
+                self._draw_frozen_view()
+        self.refresh_bindings()
+
+    def open_frozen_agent(self, record_id: str) -> None:
+        self.push_screen(FrozenAgentScreen(record_id))
+
+    def show_frozen_agent(self, record_id: "str | None" = None,
+                          open_details: bool = False) -> bool:
+        """Show the Frozen tab, with ``record_id`` highlighted and, when asked,
+        its details open. For callers outside this TUI's own keys: it acts only
+        while the main screen is in front (True), so it never takes the user
+        out of a dialog or details (False)."""
+        if not isinstance(self._top_screen(), _SitrepScreen):
+            return False
+        if record_id:
+            self._find_agent = ""
+            self._frozen_select = record_id
+            self._frozen_select_seq = self._agent_scan_seq + 1
+        self._select_tab("frozen")
+        if record_id and open_details:
+            self.open_frozen_agent(record_id)
+        return True
+
+    def refresh_bindings(self) -> None:
+        self._sync_frozen_labels()
+        super().refresh_bindings()
+
+    def _sync_frozen_labels(self) -> None:
+        """Bring every label that depends on the frozen view up to date: the
+        key labels carry why a key cannot run now, the Next row and the tab's
+        rows likewise. Everywhere else the keys have their plain labels."""
+        top = self._top_screen()
+        if top is None or not self.is_running:
+            return
+        on_tab = isinstance(top, _SitrepScreen) and self._on_frozen_tab()
+        for action, label in (_FIND_LABELS if on_tab else _FILTER_LABELS).items():
+            self._write_binding_label(action, label)
+        in_view = self._frozen_context()
+        for action, label in _FROZEN_KEY_LABELS.items():
+            suffix = self.frozen_availability(action, *in_view)[0] if in_view else ""
+            self._write_binding_label(action, f"{label} ({suffix})" if suffix else label)
+        if in_view is None or not top.is_mounted:
+            return
+        if not on_tab:
+            top.sync_rows()
+        elif self._frozen_drawn != self._frozen_draw_state():
+            self._rebuild_frozen()
+
     def _render_tabs(self) -> None:
         """Redraw the tab strip: each tab's open count (the label filter NOT
         applied) and the active one; the Directions tab counts directions and
-        carries ``!`` while one is not current. A store that never parsed
-        counts 0."""
+        carries ``!`` while one is not current. The Frozen tab counts agents
+        and carries ``!`` while one is not finished, or they cannot be listed.
+        A store that never parsed counts 0."""
         counts = model.tab_counts(self.store, self._checks)
-        flag = "!" if dirs.needs_attention(self._dir_views) else ""
+        flags = {model.DIRECTIONS_KIND: dirs.needs_attention(self._dir_views),
+                 model.FROZEN_KIND: (not self._agent_count_ok or frozen.needs_attention(
+                     self._agents or {}, self._agents_problem))}
+        counts["frozen"] = self._agent_count
         self._main().query_one("#st-tabs", ItemTabStrip).set_tabs(
             [(t.id, t.label, t.short, t.mark, counts.get(t.id, 0), t.id == self._tab,
-              flag if t.kind == model.DIRECTIONS_KIND else "")
+              "!" if flags.get(t.kind) else "")
              for t in model.LIST_TABS])
 
     def _refresh_ages(self) -> None:
@@ -1484,6 +1812,8 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         direction" line (the All tab, filtered to those items)."""
         if oid.startswith("dir:"):
             self.open_direction(oid[len("dir:"):])
+        elif oid.startswith(frozen.ROW_PREFIX):
+            self.open_frozen_agent(oid[len(frozen.ROW_PREFIX):])
         elif oid == "unassigned":
             self._tab = model.LIST_TABS[0].id
             self._unassigned_only = True
@@ -1520,12 +1850,22 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             return False
         if action == "open_item":
             oid = self._selected_row_id() if isinstance(top, _SitrepScreen) else None
-            if not oid or not (oid.startswith(("c", "dir:")) or oid == "unassigned"):
+            if not oid or not (oid.startswith(("c", "dir:", frozen.ROW_PREFIX))
+                               or oid == "unassigned"):
                 return False
         if (action in _ITEM_VIEW_ACTIONS and isinstance(top, _SitrepScreen)
                 and self._on_directions_tab()):
             # The Directions tab lists no items: these do nothing there.
             return False
+        if (action in _LIST_VIEW_ACTIONS and isinstance(top, _SitrepScreen)
+                and self._on_frozen_tab()):
+            return False
+        if action in actions.FROZEN_VIEW_ACTIONS and self._frozen_context() is not None:
+            # Live even when it cannot run: a disabled key could not say why.
+            # Its label already does (`_sync_frozen_labels`).
+            return True
+        if action == frozen.DROP:
+            return False                # nothing but a frozen agent to drop
         if action in actions.REQUEST_ACTIONS:
             # t2211_4: only where an item or the store is in view, only while
             # the agent runs, only for an item the request fits; disabled while
@@ -1591,6 +1931,10 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._render_header()
 
     def _set_binding_label(self, action: str, text: str) -> None:
+        self._write_binding_label(action, text)
+        self.refresh_bindings()
+
+    def _write_binding_label(self, action: str, text: str) -> None:
         """Give ``action``'s binding a new footer label in the LIVE keymap.
 
         Matched by action, so a remapped key keeps working. Every touched key
@@ -1602,11 +1946,11 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
             return
         mapping = live.key_to_bindings
         for key, bucket in list(mapping.items()):
-            if any(getattr(b, "action", None) == action for b in bucket):
+            if any(getattr(b, "action", None) == action and b.description != text
+                   for b in bucket):
                 mapping[key] = [dataclasses.replace(b, description=text)
                                 if getattr(b, "action", None) == action else b
                                 for b in bucket]
-        self.refresh_bindings()
 
     # the item-type tabs (t2334) -----------------------------------------------
 
@@ -1621,6 +1965,7 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._render_situation()
         self._rebuild_list(tab_switched=True)
         self._render_header()
+        self._frozen_facts_moved()
 
     def _step_tab(self, step: int) -> None:
         ids = [t.id for t in model.LIST_TABS]
@@ -1640,13 +1985,20 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
     # the label filter (t2211_9) ------------------------------------------------
 
     def _can_filter(self) -> bool:
+        if self._on_frozen_tab():
+            return self._frozen_status is not None
         return bool(self._label_filter) or bool(model.label_counts(self.store, self._metas))
 
     def _any_filter(self) -> bool:
+        if self._on_frozen_tab():
+            return bool(self._find_agent)
         return bool(self._label_filter) or self._unassigned_only
 
     def action_filter_labels(self) -> None:
         if not isinstance(self.screen, _SitrepScreen) or not self._can_filter():
+            return
+        if self._on_frozen_tab():
+            self.push_screen(actions.FindAgentDialog(self._find_agent), self._apply_find)
             return
         self.push_screen(actions.LabelFilterDialog(
             model.label_counts(self.store, self._metas), self._label_filter),
@@ -1659,10 +2011,19 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
         self._rebuild_list()
         self._render_header()
 
+    def _apply_find(self, query: "str | None") -> None:
+        if query is None:
+            return
+        self._find_agent = query
+        self._rebuild_list()
+
     def action_clear_label_filter(self) -> None:
         """Clear every list filter: the label filter and the "in no
-        direction" view (t2335_5)."""
+        direction" view (t2335_5). On the Frozen tab, clear its search."""
         if not self._any_filter():
+            return
+        if self._on_frozen_tab():
+            self._apply_find("")
             return
         self._unassigned_only = False
         self._apply_label_filter([])
@@ -1699,7 +2060,8 @@ def main(argv: "list | None" = None) -> int:
                  own_session=own_session, startup_harvest=True,
                  trails_scan=trails_model.scan_membership, deliver=deliver,
                  frozen_scan=frozen_sitrep.FrozenSourceIndex().scan,
-                 frozen_verify=frozen_sitrep.verify_source).run()
+                 frozen_verify=frozen_sitrep.verify_source,
+                 frozen_status=frozen.StatusSource()).run()
     return 0
 
 

@@ -1378,7 +1378,7 @@ class ReloadTests(_AppCase):
             self.assertIn("store unusable", header)
             self.assertEqual(app.screen_stack[0].query_one("#st-tabs").drawn_text,
                              " All 0 │ Triage 0 │ Tasks 0 │ Recovery 0 │ Watches 0 "
-                             "│ Directions 0 ")
+                             "│ Directions 0 │ Frozen 0 ")
 
 
 class AgeRefreshTests(_AppCase):
@@ -1861,6 +1861,8 @@ TAB_MEMBERS = {
     "watches": {"watch", "baddate", "trailwatch"},
     # t2335_5: the Directions tab holds no item.
     "directions": set(),
+    # Nor does the Frozen tab.
+    "frozen": set(),
 }
 #: The fixture's items whose state is not `open` (not counted on the strip).
 NOT_OPEN = {"question", "dismissed", "done", "unknowntask"}
@@ -1872,15 +1874,15 @@ FIXTURE_DIRECTIONS = 2
 FLAG = "!"
 
 
-def _strip_rows(counts, active: str = "all", flag: str = "") -> list:
-    return [(t.id, t.label, t.short, t.mark, n, t.id == active,
-             flag if t.kind == model.DIRECTIONS_KIND else "")
+def _strip_rows(counts, active: str = "all", flag: str = "", frozen_flag: str = "") -> list:
+    flags = {model.DIRECTIONS_KIND: flag, model.FROZEN_KIND: frozen_flag}
+    return [(t.id, t.label, t.short, t.mark, n, t.id == active, flags.get(t.kind, ""))
             for t, n in zip(model.LIST_TABS, counts)]
 
 
-def _strip_line(counts, width: int, flag: str = "") -> str:
-    return "│".join(text for _id, text, _a in
-                    widgets.strip_segments(_strip_rows(counts, flag=flag), width))
+def _strip_line(counts, width: int, flag: str = "", frozen_flag: str = "") -> str:
+    return "│".join(text for _id, text, _a in widgets.strip_segments(
+        _strip_rows(counts, flag=flag, frozen_flag=frozen_flag), width))
 
 
 def recover_item(root, tid: str, category: str, inc: str) -> int:
@@ -1913,10 +1915,11 @@ class ItemTypeTabTests(_Case, unittest.TestCase):
         item_tabs = [t for t in model.LIST_TABS if t.kind == "items"]
         self.assertEqual([t.item_type for t in item_tabs[1:]], list(model.ITEM_TYPES))
         self.assertIsNone(model.LIST_TABS[0].item_type)
-        # t2335_5: one non-item tab, last.
+        # The non-item tabs come last.
         self.assertEqual([t.id for t in model.LIST_TABS if t.kind != "items"],
-                         ["directions"])
-        self.assertEqual(model.LIST_TABS[-1].kind, model.DIRECTIONS_KIND)
+                         ["directions", "frozen"])
+        self.assertEqual([t.kind for t in model.LIST_TABS[-2:]],
+                         [model.DIRECTIONS_KIND, model.FROZEN_KIND])
 
     def test_marks_and_shorts_are_distinct(self):
         for field in ("id", "label", "short", "mark"):
@@ -1935,6 +1938,7 @@ class ItemTypeTabTests(_Case, unittest.TestCase):
             self.assertEqual(len(holders), 1, name)
             self.assertTrue(model.LIST_TABS[0].holds(item, check), name)
             self.assertFalse(model.tab_by_id("directions").holds(item, check), name)
+            self.assertFalse(model.tab_by_id("frozen").holds(item, check), name)
 
     def test_recovery_items_open_and_closed(self):
         for state in ("open", "done", "dismissed", "unknown"):
@@ -1945,65 +1949,85 @@ class ItemTypeTabTests(_Case, unittest.TestCase):
         self.assertEqual(model.item_type(_item(kind="action", state="done")), "tasks")
         self.assertEqual(model.item_type(_item(kind="nonsense", state="open")), "tasks")
 
+    def test_a_review_title_alone_is_not_a_review(self):
+        """`>t` accepts only what a script wrote; the same title typed by the
+        agent is a question to decide, still on the Triage tab."""
+        title = "Analyze unparsed agent output of t42"
+        by_script = _item(kind="question", title=title, state="open", derived="script")
+        by_agent = _item(kind="question", title=title, state="open", derived="agent")
+        self.assertEqual(model.classify(by_script), "review")
+        self.assertEqual(model.classify(by_agent), "decide")
+        self.assertEqual(model.item_type(by_agent), "triage")
+
     def test_counts_are_open_items_only(self):
         counts = model.tab_counts(self.store, self.checks)
         want = {k: len(names - NOT_OPEN) for k, names in TAB_MEMBERS.items()}
         want["all"] = len(set(self.ids) - NOT_OPEN)
         want["directions"] = FIXTURE_DIRECTIONS
+        want["frozen"] = 0     # the app counts the agents itself
         self.assertEqual(counts, want)
         self.assertEqual(model.tab_counts(None, {}), {t.id: 0 for t in model.LIST_TABS})
 
     def test_layouts_by_width(self):
-        counts = [14, 2, 9, 0, 3, 2]
+        counts = [14, 2, 9, 0, 3, 2, 5]
         self.assertEqual(_strip_line(counts, 100),
-                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 │ Directions 2 ")
+                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 "
+                         "│ Directions 2 │ Frozen 5 ")
         self.assertEqual(_strip_line(counts, 62),
-                         " All 14 │ Tri 2 │ Tsk 9 │ Rec 0 │ Wat 3 │ Dir 2 ")
-        self.assertEqual(_strip_line(counts, 45), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2")
-        self.assertEqual(_strip_line(counts, 30), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2")
+                         " All 14 │ Tri 2 │ Tsk 9 │ Rec 0 │ Wat 3 │ Dir 2 │ Frz 5 ")
+        self.assertEqual(_strip_line(counts, 45), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2│Frz5")
+        self.assertEqual(_strip_line(counts, 35), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2│Frz5")
+        self.assertEqual(_strip_line(counts, 30), "A14│?2│T9│R0│W3│D2│F5")
         self.assertEqual(_strip_line(counts, 0),
-                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 │ Directions 2 ",
+                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 "
+                         "│ Directions 2 │ Frozen 5 ",
                          "an unknown width draws the full labels")
 
     def test_the_flag_follows_the_count_in_every_layout(self):
         # t2335_5: the Directions tab's `!` (a direction is not current).
-        counts = [14, 2, 9, 0, 3, 2]
-        self.assertEqual(_strip_line(counts, 100, FLAG),
-                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 │ Directions 2! ")
-        self.assertEqual(_strip_line(counts, 31, FLAG), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2!")
-        self.assertEqual(_strip_line(counts, 30, FLAG), "A14│?2│T9│R0│W3│D2!")
+        counts = [14, 2, 9, 0, 3, 2, 5]
+        self.assertEqual(_strip_line(counts, 100, FLAG, FLAG),
+                         " All 14 │ Triage 2 │ Tasks 9 │ Recovery 0 │ Watches 3 "
+                         "│ Directions 2! │ Frozen 5! ")
+        self.assertEqual(_strip_line(counts, 36, FLAG), "All14│Tri2│Tsk9│Rec0│Wat3│Dir2!│Frz5")
+        self.assertEqual(_strip_line(counts, 30, FLAG, FLAG), "A14│?2│T9│R0│W3│D2!│F5!")
         # Capped: the flag is budgeted, never cut.
-        line = _strip_line([10000] * 6, 30, FLAG)
-        self.assertEqual(line, "A99+│?99+│T99+│R99+│W99+│D9+!")
+        line = _strip_line([10000] * 7, 30, FLAG, FLAG)
+        self.assertEqual(line, "A9+│?9+│T9+│R9+│W9+│D+!│F+!")
         self.assertLessEqual(widgets.cell_len(line), 30)
         # A six-tuple row (no flag element) draws as before.
         rows6 = [r[:6] for r in _strip_rows(counts)]
         self.assertEqual(widgets.strip_segments(rows6, 100),
                          widgets.strip_segments(_strip_rows(counts), 100))
 
-    def test_mnemonic_layouts_keep_six_distinct_targets_at_30(self):
+    def test_mnemonic_layouts_keep_seven_distinct_targets_at_30(self):
         cases = [
-            ([300, 100, 100, 100, 100, 7], "", "A300│?100│T100│R100│W100│D7"),   # exact 3-digit
-            ([300, 100, 100, 100, 100, 7], FLAG, "A300│?100│T100│R100│W100│D7!"),
-            ([2000, 1000, 1000, 0, 0, 3], "", "A2000│?1000│T1000│R0│W0│D3"),     # equal 4-digit
-            ([10000, 1000, 1000, 100, 7900, 12], "", "A99+│?99+│T99+│R100│W99+│D12"),  # mixed
-            ([10000] * 6, "", "A99+│?99+│T99+│R99+│W99+│D99+"),                   # overflow
-            ([10000] * 6, FLAG, "A99+│?99+│T99+│R99+│W99+│D9+!"),
-            ([30010, 10000, 10000, 10000, 10, 4], "", "A99+│?99+│T99+│R99+│W10│D4"),
-            ([10000, 10000, 10000, 10000, 5, 1], "", "A99+│?99+│T99+│R99+│W5│D1"),
+            ([300, 100, 100, 100, 100, 7, 3], "", "",
+             "A300│?100│T100│R100│W100│D7│F3"),                     # exact 3-digit
+            ([300, 100, 100, 100, 100, 7, 3], FLAG, FLAG,
+             "A9+│?9+│T9+│R9+│W9+│D7!│F3!"),
+            ([2000, 1000, 1000, 0, 0, 3, 0], FLAG, "",
+             "A2000│?1000│T1000│R0│W0│D3!│F0"),                     # equal 4-digit
+            ([10000, 1000, 1000, 100, 7900, 12, 40], "", "",
+             "A9+│?9+│T9+│R9+│W9+│D12│F40"),                        # mixed
+            ([10000] * 7, "", "", "A9+│?9+│T9+│R9+│W9+│D9+│F9+"),   # overflow
+            ([10000] * 7, FLAG, FLAG, "A9+│?9+│T9+│R9+│W9+│D+!│F+!"),
+            ([30010, 10000, 10000, 10000, 10, 4, 2], "", FLAG,
+             "A9+│?9+│T9+│R9+│W10│D4│F2!"),
         ]
-        for counts, flag, want in cases:
-            with self.subTest(counts=counts, flag=flag):
-                segs = widgets.strip_segments(_strip_rows(counts, flag=flag), 30)
+        for counts, flag, frozen_flag, want in cases:
+            with self.subTest(counts=counts, flag=flag, frozen_flag=frozen_flag):
+                segs = widgets.strip_segments(
+                    _strip_rows(counts, flag=flag, frozen_flag=frozen_flag), 30)
                 line = "│".join(text for _i, text, _a in segs)
                 self.assertEqual(line, want)
                 self.assertLessEqual(widgets.cell_len(line), 30)
                 self.assertEqual([i for i, _t, _a in segs], [t.id for t in model.LIST_TABS])
                 texts = [t for _i, t, _a in segs]
-                self.assertEqual(len(set(texts)), 6, "distinguishable")
-        # Six tabs fit the capped layout from 23 cells (6 x 3 + 5 separators).
-        self.assertEqual(widgets.cell_len(_strip_line([10000] * 6, 23)), 23)
-        self.assertEqual(_strip_line([10000] * 6, 23), "A9+│?9+│T9+│R9+│W9+│D9+")
+                self.assertEqual(len(set(texts)), 7, "distinguishable")
+        # Seven tabs fit the capped layout from 27 cells (7 x 3 + 6 separators).
+        self.assertEqual(widgets.cell_len(_strip_line([10000] * 7, 27)), 27)
+        self.assertEqual(_strip_line([10000] * 7, 27), "A9+│?9+│T9+│R9+│W9+│D9+│F9+")
 
 
 #: A 30-column pane tall enough that the screen does not scroll: at 30x16 the
@@ -2093,7 +2117,7 @@ class TabTests(_AppCase):
             self.assertEqual(app._tab, "all", "right wraps")
             await pilot.press("left")
             await pilot.pause()
-            self.assertEqual(app._tab, "directions", "left wraps to the last tab")
+            self.assertEqual(app._tab, "frozen", "left wraps to the last tab")
             await self.assert_no_workers(app)
 
     async def test_an_empty_tab_is_selectable_and_highlights_nothing(self):
@@ -2167,8 +2191,8 @@ class TabTests(_AppCase):
             strip = self.strip(app)
             await self.settle(pilot, strip)
             self.assertEqual(strip.size.width, 30)
-            # Six tabs and the Directions mark: the mnemonic layout at 30.
-            self.assertEqual(strip.drawn_text, "A14│?2│T9│R0│W3│D2!")
+            # Seven tabs and the Directions mark: the mnemonic layout at 30.
+            self.assertEqual(strip.drawn_text, "A14│?2│T9│R0│W3│D2!│F0")
             self.assert_rendered_whole(strip)
             self.assertEqual(self.active_segment(strip), "A14")
             for tab in reversed(model.LIST_TABS):
@@ -2183,10 +2207,10 @@ class TabTests(_AppCase):
     async def test_large_counts_rendered_and_clicked_at_30(self):
         cases = [
             ({"all": 300, "triage": 100, "tasks": 100, "recovery": 100,
-              "watches": 100, "directions": 7}, "A300│?100│T100│R100│W100│D7!"),
+              "watches": 100, "directions": 7}, "A9+│?9+│T9+│R9+│W9+│D7!│F0"),
             ({"all": 10000, "triage": 1000, "tasks": 1000, "recovery": 100,
-              "watches": 7900, "directions": 12}, "A99+│?99+│T99+│R100│W99+│D12!"),
-            ({t.id: 10000 for t in model.LIST_TABS}, "A99+│?99+│T99+│R99+│W99+│D9+!"),
+              "watches": 7900, "directions": 12}, "A9+│?9+│T9+│R9+│W9+│D+!│F0"),
+            ({t.id: 10000 for t in model.LIST_TABS}, "A9+│?9+│T9+│R9+│W9+│D+!│F0"),
         ]
         for counts, want in cases:
             with self.subTest(want=want), \
@@ -2225,6 +2249,7 @@ class TabTests(_AppCase):
                 self.assertGreater(screen.max_scroll_y, 0, "the main screen overflows")
                 self.assertTrue(screen.show_vertical_scrollbar)
                 self.assertLess(strip.size.width, 30, "the screen scrollbar takes cells")
+                counts["frozen"] = 0     # the app's own count
                 self.assertEqual(strip.drawn_text, "".join(
                     t if i == 0 else "│" + t for i, (_id, t, _a) in enumerate(
                         widgets.strip_segments(
@@ -2606,16 +2631,16 @@ class _DirAppCase(_AppCase):
 
 
 class DirectionsTabTests(_DirAppCase):
-    async def test_the_tab_is_last_and_counts_directions_with_a_mark(self):
+    async def test_the_tab_counts_directions_with_a_mark(self):
         app = self.make_app()
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             strip = app.screen_stack[0].query_one("#st-tabs", widgets.ItemTabStrip)
-            self.assertEqual(strip.spans[-1][2], "directions")
-            self.assertTrue(strip.drawn_text.endswith(" Directions 5! "), strip.drawn_text)
+            self.assertEqual(strip.spans[-2][2], "directions")
+            self.assertIn("│ Directions 5! │", strip.drawn_text)
             with mock.patch.object(appmod.dirs, "needs_attention", return_value=False):
                 app._render_tabs()
-            self.assertTrue(strip.drawn_text.endswith(" Directions 5 "), strip.drawn_text)
+            self.assertIn("│ Directions 5 │", strip.drawn_text)
 
     async def test_rows_in_order_then_the_no_direction_line(self):
         app = self.make_app()

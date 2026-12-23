@@ -220,8 +220,7 @@ _NEXT_REASONS = {
                     "case from the harvest, so it cannot be triaged; open it to "
                     "check its sources, ask the sitrep agent, or dismiss it with "
                     "a reason",
-    "drop_ready": "everything is reviewed, decided or handed off; drop it with  "
-                  "h  in the monitor or  k  in ait frozenagent",
+    "drop_ready": "everything is reviewed, decided or handed off",
 }
 
 _REVIEW_NEXT = {"not_started": "review_start", "partial": "review_resume",
@@ -312,6 +311,9 @@ class AgentStatus:
     outstanding: tuple = ()        # confirmed, undecided questions / actions
     candidates: tuple = ()         # unconfirmed, undecided questions / actions
     tracked: tuple = ()            # attributed task and watch items
+    #: ``((c<N>, rev), ...)``: the open linked items `>t` accepts, each once, at
+    #: the rev this status was derived from.
+    triage_ready: tuple = ()
 
     @property
     def has_unknown(self) -> bool:
@@ -693,10 +695,15 @@ def _derive(rec, root: str, store_dir: str, tokens: _Tokens, memo, seam) -> tupl
                        ss.links, triageable, found.outstanding, found.candidates)
     nxt = _next(record, drop, harvest, review, triage, decisions, ss.links,
                 triageable, found.outstanding, finished)
+    ready = () if store is None else tuple(
+        (cid, store.items[_num(cid)].rev)
+        for cid in dict.fromkeys(cid for _link, cid, _state in ss.links)
+        if cid in triageable and store.items[_num(cid)].state == "open")
     return AgentStatus(
         record, Field(ss.kind), harvest, review, triage, decisions, drop, finished,
         nxt, links=ss.links, outstanding=tuple(found.outstanding),
-        candidates=tuple(found.candidates), tracked=tuple(found.tracked)), found.evidence
+        candidates=tuple(found.candidates), tracked=tuple(found.tracked),
+        triage_ready=ready), found.evidence
 
 
 def _guarded(rec, root: str, store_dir: str, *, memo=None, seam=None) -> tuple:
