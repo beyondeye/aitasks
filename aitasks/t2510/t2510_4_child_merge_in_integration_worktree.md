@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-23 13:24
+updated_at: 2026-12-24 10:03
 ---
 
 ## Context
@@ -91,3 +92,8 @@ one slice of it. The rules every slice must respect:
 > | Plans: aiplans/p2542_merge_workspace_publish_without_clean_root.md, aiplans/p2542/p2542_2_merge_workspace_in_worktree.md
 
 > **👁 note:read** id=2026-12-23T11:24:12Z.e05954399ff8e018869887f8 by=t2510_4 at=2026-12-23T11:24:12Z mode=explicit ids=2026-12-17T22:03:20Z.f1ad67079e74cad8d861b664
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T08:03:58Z status=pass attempt=1 type=human
