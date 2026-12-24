@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798132327416-5bbc49ea
+priority_reasons: [edge_case]
+priority_explanation: "Only fails when the suite is started in the background; the tested code is fine."
+priority_verified_at: 2026-12-24 19:12
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-24 19:05
-updated_at: 2026-12-24 19:05
+updated_at: 2026-12-24 19:12
 ---
 
 ## Origin
