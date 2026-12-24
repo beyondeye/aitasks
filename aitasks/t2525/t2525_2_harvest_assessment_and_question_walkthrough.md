@@ -32,11 +32,11 @@ the assessment procedure of t2525_5, which gives:
 - a plain-words description, saved through the writer of t2524 (reuse a fresh
   one if it exists);
 - a **recommended priority** on the five-level scale of t2523, with reason
-  kinds and a short explanation, recorded as an agent recommendation through
-  the writer of child 1;
-- the evidence it used, recorded as the assessment's basis: tasks in flight,
-  recently completed work, directions, and any earlier user reasoning on this
-  task or standing preference that applied (child 3 adds the latter);
+  kinds and a short explanation, stored in the pending item (below) and nowhere
+  else;
+- the evidence it used, named in the reasoning: tasks in flight, recently completed
+  work, directions, and any standing preference that applied (child 3 adds the
+  latter). The task's current level and explanation are not evidence;
 - for each assessment, three sortable facts: does it disagree with the nominal
   priority (and by how many levels), how uncertain is it, and how much does the
   answer depend on the user's own preferences rather than on facts.
@@ -49,15 +49,36 @@ of model calls.
 The result is a **pending question** per follow-up in the sitrep todo list —
 nothing is asked at harvest time.
 
+**Freshness check.** This task owns one inexpensive check, in code, that says
+whether a pending item may still be used. The item stores what the check needs:
+- the task's `priority_changed_at`, or its absence;
+- a digest of the task's own description (`normalize_task` and `sha256_text` in
+  `lib/plain_words_store.py`) and its `depends` value;
+- the id and status of each task the reasoning names (a blocker, work in flight);
+- the standing preferences used, once child 3 exists.
+
+The item is out of date when any of these changed, when a preference it used no
+longer applies, or after a fixed age. `updated_at` is not used: it misses an edit in
+the same minute and one made in a text editor. An unnecessary refresh now and then
+is accepted. An out-of-date item is marked, is never offered as the default answer,
+and its task is assessed again before the question is asked.
+
+Every route runs this check before it shows or reuses an item: the walk-through, a
+sweep, one named task (t2525_4), `/aitask-priority` (t2525_5) and `--trail`
+(t2525_9). t2525_5 lands first and reuses nothing; this task adds the check and the
+reuse of pending items to its procedure.
+
 Tasks with `issue_type: manual_verification` get no assessment and no question,
 whatever their `followup_kind`: the same default as `/aitask-priority` (t2525_5).
 
 **Never ask twice.** Harvest records a run's follow-ups before the user can run
-`/aitask-priority` on them, so both routes see the same tasks. A user decision in
-t2525_1's record settles the question whichever route it came from:
-- no question is created for a task the user decided after it was created;
-- a pending question is closed by sitrep's deterministic refresh once such a
-  decision exists. The skill does not have to touch the pending item itself.
+`/aitask-priority` on them, so both routes see the same tasks. A user decision
+settles the question whichever route it came from:
+- no question is created for a task that already reads `verified` (t2525_1);
+- a pending question is closed by sitrep's deterministic refresh once the task is
+  `verified` **and** its `priority_changed_at` differs from the one stored in the
+  item. Dates are never compared: `priority_verified_at` has minute resolution. The
+  skill does not have to touch the pending item itself.
 
 ## Part 2 — the walk-through shortcut
 
@@ -71,7 +92,8 @@ through the pending priority questions:
   about what matters to the user ("is solving this edge case for <specific
   problem> actually important for you?"), with the recommendation as the
   default answer;
-- the answer is recorded as a user decision (child 1); the task's priority and
+- the answer is saved with the priority flags of `ait update`, including
+  `--priority-verified-at now` (child 1); the task's priority and
   reason kinds change only on that confirmation; the pending item is closed;
 - the user can stop midway; the rest stay pending;
 - follow-ups where recommendation and nominal priority agree and nothing
@@ -82,14 +104,15 @@ through the pending priority questions:
 - Automatic at harvest, questions queued — asking in the harvest turn and
   asking only on disagreement were both rejected.
 - Propose, then apply after confirmation — never automatic, never display-only.
-- Stale assessments are shown marked and refreshed on request.
+- Out-of-date questions are shown marked, and assessed again before they are asked.
+- No history of recommendations or decisions is kept (parent, "Simplified model").
 
 ## Points the plan must settle
 
 - The item kind / shape of a pending priority question in the store, and how
   the sitrep TUI shows it (`sitrep.md` "The sitrep TUI").
-- The staleness basis is defined by t2525_5. Decide only how a stale pending
-  question is shown.
+- The fixed age after which an item is out of date, and how an out-of-date question
+  is shown.
 - The walk-through uses `AskUserQuestion`: the recommendation and reasoning
   must be inside the question text (same-turn prose may not render).
 - Follow-ups in other registered projects: out of scope unless trivial.
@@ -99,13 +122,18 @@ through the pending priority questions:
 
 - After harvesting a run that created follow-ups, each one except
   manual-verification tasks has a saved description,
-  a recorded recommendation and a pending question; no task file changed.
+  and a pending question holding the recommendation; no task file changed.
 - The shortcut presents them in the stated order and applies a priority only
   after a confirmation.
 - A follow-up archived or picked before the walk-through is skipped and its
   item closed.
 - A follow-up decided through `/aitask-priority` is not asked about again, whether
-  that happened before or after its question was created.
+  that happened before or after its question was created. This includes a
+  confirmation in the same minute as the question, and one that keeps the level.
+- An agent's priority change does not close a question; it makes it out of date.
+- A question is not reused when a blocker its reasoning names was finished, or when
+  the task's description or `depends` changed, also in the same minute or in a text
+  editor.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->

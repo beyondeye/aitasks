@@ -44,18 +44,16 @@ through the pending ones, one follow-up at a time:
   apply). Applying automatically and staying display-only were both rejected.
 
 **The reasoning is recorded.** Priority can move for different reasons and
-under different importance considerations, so the level alone is not enough:
+under different importance considerations, so the level alone is not enough. The
+task's frontmatter holds the current reasoning (revised by the user 2026-12-24, see
+"Simplified model" below):
 - several **reason kinds** per task (a small fixed vocabulary — edge case,
   blocks work in flight, correctness risk, cleanup, … — that tools can filter
   and sort on) plus a short plain-language explanation;
-- a **dated history** of priority changes that distinguishes an agent
-  recommendation from a user decision;
-- later reassessments must read the earlier user reasoning.
-- Storage is split: current priority and reason kinds in the task frontmatter;
-  the full history in a separate store.
+- the date of the user's last confirmation.
 
-**Preferences carry over, with limits.** A user's reasoning always stays on
-the task. Sitrep proposes turning it into a standing direction only when the
+**Preferences carry over, with limits.** The reasoning behind the current
+priority stays on the task. Sitrep proposes turning it into a standing direction only when the
 same reasoning shows up repeatedly, and only with the user's agreement; the
 user can also promote a decision to a standing direction immediately. Standing
 directions take an optional scope and an expiry condition, so a temporary
@@ -63,12 +61,12 @@ priority does not become a permanent assumption.
 
 **Coverage.** Automatic for follow-ups at harvest; a shortcut for any task the
 user names; scoped backlog sweeps (by label, task family, age, relevance to
-current work) that show significant priority changes first and reuse an
-existing assessment while the context it was based on is still valid.
+current work) that show significant priority changes first and reuse a
+pending question while the context it was based on is still valid.
 
-**Staleness.** An assessment records what it was based on. When that changed
-it is shown marked out of date and refreshed on request — never silently
-regenerated.
+**Staleness.** A pending question records what it was based on. When that changed
+it is shown marked out of date, and the task is assessed again before the question
+is asked. A verified priority carries no such mark, only the age of its date.
 
 **Scale.** Recommendations use the five-level priority of t2523. Calibration of
 the value written at follow-up creation is deliberately out of scope: the
@@ -91,23 +89,47 @@ priority is settled here, later, with real context.
 - **One decision, whichever route it came from.** The routes are: the skill after a
   workflow run, the skill on named tasks, the skill on a trail (t2525_9), and sitrep
   (harvest walk-through, one named task, sweeps). They differ only in which tasks
-  they take and what they compare them with. They share one assessment procedure, one
-  writer and one record, under these rules:
-  - a valid unanswered recommendation is reused, not written again;
+  they take and what they compare them with. They share one assessment procedure and
+  save an answer the same way, with the priority flags of `ait update` (t2525_1),
+  under these rules:
+  - a pending question that passes the freshness check is reused, not written again;
   - a decision made on one route closes the question on the others;
   - a route that collects tasks by itself (after a run, trail, harvest, sweep) does
-    not ask again about a `verified` task. A verified task whose assessment is out of
-    date is listed separately, as an offer. Naming a task always allows a re-check,
-    and shows the earlier decision first;
-  - a decision that landed on another route in the meantime is never overwritten
-    silently (t2525_1).
+    not ask again about a `verified` task. Verified tasks may be listed separately by
+    the age of their date, as an offer. Naming a task always allows a re-check, which
+    shows the current level and date and then assesses afresh;
+  - a decision that landed on another route in the meantime is noticed by re-reading
+    the task just before saving: when its `priority_changed_at` moved since it was
+    shown, the new value is shown and the question asked again. There is no lock.
 
-Everything decided on 2026-12-14 above still holds.
+## Simplified model (decided with the user, 2026-12-24)
+
+Simplicity and low maintenance cost come first. Where this section differs from the
+two above, it wins; everything else decided on 2026-12-14 still holds.
+
+- **No priority history.** Only the current priority, reason kinds, explanation,
+  verification date and change stamp are kept, in the task frontmatter. Older values
+  are in git. Do not add equivalent infrastructure under another name.
+- **Every assessment is fresh.** A priority is a task's importance under present
+  conditions, so a reassessment weighs those conditions only. The current level and
+  its explanation are shown as what would change, never used as evidence. A
+  preference that should influence later assessments is kept explicitly, as a
+  standing preference (t2525_3).
+- **A pending assessment is not history.** It is an unanswered question, and it lives
+  only as a sitrep todo item (t2525_2). The stand-alone skill keeps its
+  recommendation in the conversation and saves nothing until the user answers.
+- **No pending recommendation is used unchecked.** t2525_2 owns one inexpensive
+  freshness check, and every route runs it before showing or reusing an item.
+- **Only the board infers a user decision**, from a changed priority on Save.
+  `ait update` never does: skills pass `--priority-verified-at` after the user has
+  confirmed.
+- **On sync the latest priority change wins**, whoever made it, and the whole group
+  of fields comes from that side.
 
 ## Children
 
-1. Priority reasoning record — reason kinds, explanation, dated history, the
-   verified date and its shared state reader.
+1. Priority reasoning record — reason kinds, explanation, verified date and change
+   stamp in the frontmatter, and the shared state reader.
 2. Assessment at harvest + the pending-question walk-through shortcut (uses 5).
 3. Standing preferences — scope, expiry, promotion.
 4. Scoped backlog sweeps, and the sitrep shortcut for one named task (uses 5).

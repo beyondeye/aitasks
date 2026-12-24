@@ -24,7 +24,9 @@ verified, because they skew the real task statistics. Requested by the user on
   always visible beside the numbers.
 - **Past weeks use the date, not today's state.** `priority_verified_at` says when
   a task became verified, so a task verified last week still counts as unverified
-  in the weeks before.
+  in the weeks before. Only the latest date is kept: a task verified again counts
+  from that date, and one whose priority an agent changed later counts as not
+  verified. Say so beside the numbers or in the docs.
 - **Completions split by verified / unverified / assumed.** Finished unverified
   tasks are real work, so by default they are shown split rather than hidden. The
   split measures how much effort went to work nobody had ranked.

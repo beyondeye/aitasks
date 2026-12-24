@@ -26,14 +26,17 @@ first 60 `medium` tasks it lists are follow-ups.
 ## What to build
 
 All of it reads the shared state reader of t2525_1 (`verified` / `unverified` /
-`assumed`). No surface derives the state itself.
+`assumed`). No surface derives the state itself. t2525_1 ships that reader in
+Python (`priority_state()` in `lib/priority_state.py`). This task, its first bash
+user, adds the bash version with a test that both agree, malformed dates included.
 
 - **`ait ls`**: a filter for each direction, the state in `-v` output, and
   `unverified` tasks sorted below the others of the same priority level. The plain
   listing stays a bare filename list, because scripts parse it.
 - **`/aitask-pick`**: show the state on candidates and offer the filter.
-- **Board**: a marker on the card, a filter, and the state with its date in the
-  task detail. The user's manual card order is never changed.
+- **Board**: a marker on the card, a filter, and in the task detail the state with
+  its date, the reason kinds and the explanation. The explanation is agent- or
+  user-written text: render it escaped, never as markup. The user's manual card order is never changed.
 - **Other surfaces that show or export a priority**: codebrowser history, sitrep
   TUI, work report, trail detail. Start with an inventory. Each one shows the
   state, or the plan says why not.
@@ -43,9 +46,10 @@ All of it reads the shared state reader of t2525_1 (`verified` / `unverified` /
 - **A priority change marks a trail stale** (user, 2026-12-24). Priority is outside
   the trail digest and `GATHERER_DRIFT_CODES`, so today a trail stays `CURRENT`
   after a member's priority changes. Add a `priority_changed` drift reason, computed
-  like `new_related_task` without touching the digest. It is raised only when a user
-  decision changed the level of an unfinished member: not for an agent's change, and
-  not when the user confirms the same level. It only marks the trail; waves move on
+  like `new_related_task` without touching the digest. It is raised when an unfinished
+  member is `verified` and its level differs from the one stored in the trail
+  (`snapshot.priority`). An agent's change clears the verification date, so it raises
+  nothing; nor does confirming the stored level. It only marks the trail; waves move on
   a confirmed refresh (t2525_8). The reason enum is closed in the trail schema, so
   both copies change.
 

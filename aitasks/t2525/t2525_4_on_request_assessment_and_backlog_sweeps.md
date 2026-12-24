@@ -26,16 +26,18 @@ sitrep a shortcut for one named task.
   (related to what is in flight or to a ranked direction). Scopes combine.
   Tasks with `issue_type: manual_verification` are left out unless the scope asks for
   them, as in t2525_5.
-- **Skip what is decided**: a `verified` task is not asked about again. Those whose
-  assessment is out of date are offered as a separate group (parent task, "One
-  decision, whichever route it came from"). A sweep over a trail uses t2525_9.
-- **Reuse**: an existing assessment whose basis is still valid is reused, not
-  regenerated; a stale one is refreshed. The sweep reports how many were
-  reused / refreshed / new.
+- **Skip what is decided**: a `verified` task is not asked about again. Those
+  verified long ago are offered as a separate group, by the age of
+  `priority_verified_at` (parent task, "One decision, whichever route it came
+  from"). A sweep over a trail uses t2525_9.
+- **Reuse**: a pending question that passes the freshness check of t2525_2 is
+  reused; one that is out of date is assessed again. The sweep reports how many were
+  reused / refreshed / new. Results the user does not answer become pending questions
+  of the same kind; nothing else is stored.
 - **Presentation**: significant priority changes first (largest level
   difference, then uncertainty and preference-dependence as in child 2);
   unchanged ones summarised in one line. Decisions go through the same
-  walk-through and the same writers — no second apply path. Each task in a sweep
+  walk-through and the same `ait update` flags — no second apply path. Each task in a sweep
   is assessed by the procedure of t2525_5.
 
 ## Decisions already taken (see the parent task)
@@ -68,8 +70,8 @@ sitrep a shortcut for one named task.
 
 - The shortcut assesses one named task with the same result as
   `/aitask-priority <id>`, and a decision made there closes any pending question.
-- A sweep scoped by label assesses only matching pending tasks, reuses valid
-  assessments, and lists the largest changes first.
+- A sweep scoped by label assesses only matching pending tasks, reuses pending
+  questions that pass the freshness check, and lists the largest changes first.
 - No task file changes without a per-task or explicit batch confirmation.
 
 ## Inbox

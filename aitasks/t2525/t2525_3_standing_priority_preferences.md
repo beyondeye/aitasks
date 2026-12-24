@@ -14,7 +14,9 @@ updated_at: 2026-12-14 10:35
 ## Goal
 
 Let a priority decision the user explained once shape later assessments,
-without turning a temporary concern into a permanent assumption.
+without turning a temporary concern into a permanent assumption. This is the only
+way a past answer influences a later assessment: every assessment otherwise looks
+at present conditions only (parent, "Simplified model").
 
 ## What to build
 
@@ -27,20 +29,21 @@ without turning a temporary concern into a permanent assumption.
   - explicit — while answering any priority question, in `/aitask-priority`
     (t2525_5) or in the walk-through of child 2, or at any other time, the user says
     "make this a standing direction" and it is recorded immediately;
-  - proposed — when sitrep sees the same reasoning in several user decisions it
-    proposes a standing preference; it is recorded only when the user agrees.
+  - proposed — when sitrep sees the same reasoning on several tasks that are
+    `verified` now, it proposes a standing preference; it is recorded only when the user agrees.
 - **Use**: the assessment procedure of t2525_5, which children 2 and 4 also run,
   is extended once, there, to read the preferences that are in
   scope and not expired, apply them, and name them in the reasoning ("raised
   because of your standing preference …"). A preference that applies lowers
   the "depends on user preference" rank of that question.
-- **Expiry**: an expired preference is no longer applied; assessments that were
-  based on it become stale (marked, refreshed on request). Expired preferences
+- **Expiry**: an expired preference is no longer applied; pending questions that
+  used it become out of date (the freshness check of t2525_2). Verified priorities
+  are not marked. Expired preferences
   are surfaced for the user to renew or drop, never silently deleted.
 
 ## Decisions already taken (see the parent task)
 
-- The reasoning always stays on the task's own history (child 1); a standing
+- The reasoning behind the current priority stays on the task (child 1); a standing
   preference is an addition, never a replacement.
 - Proposed promotion needs repetition AND user agreement; explicit promotion is
   immediate.
@@ -59,7 +62,7 @@ without turning a temporary concern into a permanent assumption.
   condition that code cannot check must be shown to the user as "check by
   hand", not treated as never expiring.
 - What "the same reasoning repeatedly" means in evidence terms (e.g. the same
-  reason kind on the same label / anchor in N user decisions): code reports
+  reason kind on the same label / anchor on N tasks verified now): code reports
   the candidates, the agent judges and proposes.
 - TUI display and editing of preferences in the sitrep TUI.
 
@@ -75,4 +78,4 @@ without turning a temporary concern into a permanent assumption.
   and expiry.
 - An in-scope, unexpired preference is named in a later assessment's
   reasoning; an out-of-scope or expired one is not applied.
-- Expiry marks dependent assessments out of date.
+- Expiry marks the pending questions that used the preference out of date.

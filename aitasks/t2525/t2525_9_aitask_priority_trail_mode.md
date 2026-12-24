@@ -40,7 +40,8 @@ Two rules:
   used across the whole backlog. Settle once per run how much this line of work
   matters to the user now, then combine it with each task's role. When a ranked
   sitrep direction already names the trail (`trails:` in its record), show that rank
-  instead of asking from nothing.
+  instead of asking from nothing. The answer is asked for again on each run; it lasts
+  only when the user keeps it as a standing preference (t2525_3).
 - **A task's wave or position is never evidence for its level.** Waves are ordered
   partly by priority (t2525_8), so that would only confirm the existing order. The
   goal, the rationales and the dependencies are evidence.
@@ -50,9 +51,9 @@ the whole run. Never refresh the trail from here.
 
 ## Points the plan must settle
 
-- The recorded basis names the trail and the importance answer, so that another
-  route reusing the assessment knows the context it was made in. Decide what makes it
-  out of date (compare t2525_5's staleness basis).
+- How the explanation saved on a task names the trail and the importance answer, so
+  that a reader knows the context it was decided in. No basis is stored. A pending
+  sitrep question on a member is reused only after the freshness check of t2525_2.
 - A member of several trails (18 of 271 Ready members on 2026-12-24): show the other
   memberships (`ait trail member-of`); one decision still covers the task.
 - A stale trail: warn and continue, or offer the refresh first.
@@ -63,6 +64,6 @@ the whole run. Never refresh the trail from here.
 - With a handle, only that trail's unfinished, unverified, non-manual-verification
   members are assessed by default.
 - The importance question is asked at most once per run.
-- Decisions go through t2525_1's writer and close pending sitrep questions like any
-  other route.
+- Decisions are saved with the `ait update` flags of t2525_1 and close pending sitrep
+  questions like any other route.
 - The skill still works as before without `--trail`.

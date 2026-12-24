@@ -45,8 +45,9 @@ Agreed with the user on 2026-12-24, extending the 2026-12-14 design in t2525.
    `.claude/skills/aitask-shadow/task-summarize.md` and `round-preamble.md` §1:
    share them, do not copy them.
 3. **Gather evidence** with a helper: work in flight, recently completed work,
-   sitrep directions, earlier user decisions on the task (t2525_1) and, once
-   t2525_3 lands, standing preferences. A project with no sitrep store still
+   sitrep directions and, once t2525_3 lands, standing preferences. The task's
+   current level and explanation are shown as what would change, not used as
+   evidence: every assessment looks at present conditions only. A project with no sitrep store still
    works; say which evidence was missing.
    This step is never skipped at the end of a workflow. The agent that just
    created the follow-ups knows them well, but not how they compare with
@@ -60,15 +61,19 @@ Agreed with the user on 2026-12-24, extending the 2026-12-14 design in t2525.
    questions here and in t2525_2 and t2525_4: how many levels it differs from the
    current priority, how uncertain it is, and how much it depends on the user's
    preferences rather than on facts.
-5. **Save** through t2525_1's writer: the recommendation as a recommendation, the
-   answer as a user decision (which sets `priority`, the reason kinds and
-   `priority_verified_at` together). Nothing changes in a task file without the
-   user's confirmation. A user who stops midway keeps what was already confirmed.
+5. **Save** the confirmed answer with one `ait update --batch <id>` call:
+   `--priority`, `--priority-reasons`, `--priority-explanation` and
+   `--priority-verified-at now` (t2525_1). The recommendation itself is not saved
+   anywhere. Nothing changes in a task file without the user's confirmation. A user
+   who stops midway keeps what was already confirmed.
 
-6. **Record the basis and check it.** Each assessment stores what it was based on,
-   and code (not the agent) decides whether that still holds. An assessment that is
-   still valid is reused, including one sitrep made at harvest and the user has not
-   answered yet; a stale one is shown marked and refreshed on request.
+   Re-read the task just before saving. When its `priority_changed_at` moved since it
+   was shown, another session changed the priority: show the new value and ask again.
+   The short window that remains is accepted; there is no lock.
+
+This task stores no assessments and reuses none. t2525_2 adds the reuse of sitrep's
+pending questions to this procedure, together with the freshness check that must
+pass first.
 
 **Keep two inputs separate: which tasks, and what they are compared with.** The
 assessment, question and save steps receive a task list and a comparison context and
@@ -76,7 +81,7 @@ do not know where either came from. t2525_9 adds a trail as a second source for 
 nothing trail-specific is built here.
 
 The procedures take the caller as a parameter (skill or sitrep), for the
-description's producer name and for the history entry.
+description's producer name.
 
 ## Decisions already taken
 
@@ -87,8 +92,9 @@ description's producer name and for the history entry.
   `followup_kind`, because risk-mitigation and carry-over follow-ups can be the same
   kind of checklist (35 of 130 Ready ones on that date). The skill says how many it left out, and assesses one
   when the user names its id.
-- A named task that is already `verified` can be checked again; the earlier decision
-  is shown first.
+- A named task that is already `verified` can be checked again: its current level and
+  date are shown, then it is assessed afresh.
+- No history of recommendations or decisions is kept (parent, "Simplified model").
 - Works on any task, not only follow-ups (this was "one task on request" in
   t2525_4).
 - t2525's rules hold: propose, then apply; reasoning before the question; never
@@ -96,8 +102,6 @@ description's producer name and for the history entry.
 
 ## Points the plan must settle
 
-- Staleness basis: which changes (task file, work in flight, directions, standing
-  preferences) make an assessment out of date.
 - How the procedures are split into files so that sitrep loads them separately
   (t2470), and which steps are helper verbs with tests rather than prose.
 - What "keep", "fold" and "no longer needed" lead to. The skill may say a task
@@ -114,12 +118,13 @@ description's producer name and for the history entry.
 
 ## Acceptance
 
-- When a valid unanswered recommendation exists, the skill asks from it and does
-  not write a second one.
 - Run right after a workflow that created follow-ups, with no arguments, it lists
   exactly those tasks, minus manual-verification ones, which it counts.
 - With ids, it works in a fresh conversation, for a task that is not a follow-up.
 - A fresh plain-words description is reused, and a new one shows in the board and
   minimonitor.
-- A confirmed answer changes the priority, reason kinds, `priority_verified_at`
-  and history in one step. A declined or abandoned one changes no task file.
+- A confirmed answer changes the priority, reason kinds, explanation and
+  `priority_verified_at` in one step. A declined or abandoned one changes no task
+  file.
+- A priority changed by another session between the question and the save is shown,
+  and the question asked again.
