@@ -351,3 +351,35 @@ workflow.
 ### Planned mitigations
 - timing: pre-phase | name: pin_row_verdicts_before_move | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: changed row verdicts after the move | desc: Record today's concern cell for every transition case and golden capture, then require the producer to match
 - timing: post-phase | name: live_loop_mark_lifecycle | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: real tmux behaviour behind the loop mark | desc: Private-socket tmux test of guarded write, re-bind, foreign clear, vanished pane and owner kill
+
+## Final Implementation Notes
+- **Actual work done:** All seven steps and both inline mitigations. The concern
+  verdict is derived in `TmuxMonitor` and served as `shadow_concerns`; the loop
+  state travels through `@aitask_shadow_loop` (listing field 18) as `shadow_loop`;
+  minimonitor rows only draw both. The pinned verdict table (12 sequences, 50
+  golden captures) passes unchanged against the producer.
+- **Deviations from plan:**
+  - The publisher's per-tick call is `tick(observed)`, not `observe(status)`: one
+    call both retries what is unconfirmed and compares with the producer.
+  - `_merge_shadow_snapshot` keeps the loop state of the record it replaces, so a
+    fast read cannot bring back a state older than a full refresh that landed
+    during its capture.
+  - The publisher is created once per app, not per monitor, so replacing the monitor
+    does not forget a pane that still carries this minimonitor's value.
+  - `status_client.py`, `test_minimonitor_concern_action.py`,
+    `test_minimonitor_concern_smoke.py` and `test_monitor_status_protocol.py`
+    needed no change.
+- **Files added during implementation:** `tests/tools/regen_font_coverage.py`
+- **Issues encountered:** The row tests used a fake monitor with `last_change` only;
+  they now run a real producer over scripted captures, so they test the derivation
+  and not a copy of it.
+- **Key decisions:** The writers report "dispatched" only, and the publisher is the
+  single place that decides whether a state landed. Six mutants (agent-only
+  re-judge, duplicate-shadow loop state, per-project tolerance, zombie owner,
+  compare-and-set repair, fast-read loop state) each fail a named test.
+- **Upstream defects identified:** None
+- **Documentation review:** minimonitor `reference.md` and `how-to.md`: level ok,
+  prose ok, claims ok, no reader test (not beginner pages).
+  `aidocs/framework/shadow_agent.md` and `monitor_status_protocol.md`: prose ok,
+  claims ok; one finding each (no `depth` field), left as it is because pages under
+  `aidocs/framework` carry no site frontmatter. No page was deleted or renamed.
