@@ -77,6 +77,9 @@ description's producer name and for the history entry.
 
 - The user starts it. The task workflow gets no new prompt, and its banner stays
   its last output.
+- Manual-verification follow-ups are left out by default (user, 2026-12-24): they
+  are checks on finished work. The skill says how many it left out, and assesses one
+  when the user names its id.
 - Works on any task, not only follow-ups (this was "one task on request" in
   t2525_4).
 - t2525's rules hold: propose, then apply; reasoning before the question; never
@@ -91,7 +94,6 @@ description's producer name and for the history entry.
 - What "keep", "fold" and "no longer needed" lead to. The skill may say a task
   looks obsolete or a duplicate, but folding and dropping stay separate user
   actions.
-- Whether manual-verification follow-ups are in the default list.
 - Headless runs: the skill needs answers, so it should refuse or only recommend.
 - `AskUserQuestion`: the recommendation and reasoning must be inside the question
   text, since same-turn prose may not render.
@@ -106,7 +108,7 @@ description's producer name and for the history entry.
 - When a valid unanswered recommendation exists, the skill asks from it and does
   not write a second one.
 - Run right after a workflow that created follow-ups, with no arguments, it lists
-  exactly those tasks.
+  exactly those tasks, minus manual-verification ones, which it counts.
 - With ids, it works in a fresh conversation, for a task that is not a follow-up.
 - A fresh plain-words description is reused, and a new one shows in the board and
   minimonitor.

@@ -40,15 +40,17 @@ All of it reads the shared state reader of t2525_1 (`verified` / `unverified` /
 - **Trails**: `trail_gather.py` reports the state for each member, and the trail
   rule of t2525_8 switches from `followup_kind` to it. The `MEMBER:` line is a
   pinned contract: extend it with every consumer updated.
+- **A priority change marks a trail stale** (user, 2026-12-24). Priority is outside
+  the trail digest and `GATHERER_DRIFT_CODES`, so today a trail stays `CURRENT`
+  after a member's priority changes. Add a `priority_changed` drift reason, computed
+  like `new_related_task` without touching the digest. It is raised only when a user
+  decision changed the level of an unfinished member: not for an agent's change, and
+  not when the user confirms the same level. It only marks the trail; waves move on
+  a confirmed refresh (t2525_8). The reason enum is closed in the trail schema, so
+  both copies change.
 
 ## Points the plan must settle
 
-- **Telling the user that a priority change affects a trail.** Priority is outside
-  the trail digest and `GATHERER_DRIFT_CODES`, so a trail stays `CURRENT` after a
-  member's priority changes. Proposed: a `priority_changed` drift reason, computed
-  like `new_related_task` without touching the digest, raised only when a user
-  decision changed the level of an unfinished member. The reason enum is closed in
-  the trail schema (both copies).
 - Marker glyph and wording. It must not be confused with the `followup_kind`
   glyph, which says where a task came from.
 - Whether hiding unverified tasks is ever a default. Proposed: no, only sorted
@@ -56,6 +58,9 @@ All of it reads the shared state reader of t2525_1 (`verified` / `unverified` /
 
 ## Acceptance
 
+- A user decision that changes an unfinished member's level makes `drift` report
+  `priority_changed`. An agent's change, a same-level confirmation and a landed
+  member do not, and stored digests stay comparable.
 - With filters in both directions, every Ready task appears in exactly one of the
   two results.
 - At the same priority, no `unverified` task is listed above a `verified` or
