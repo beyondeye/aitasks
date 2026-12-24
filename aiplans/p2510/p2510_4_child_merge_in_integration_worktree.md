@@ -450,3 +450,55 @@ Implementation Notes including "Upstream defects identified"
 (`aitask_merge_task.sh` `cmd_begin`: the ordinary route merges a short branch name,
 so a same-named tag wins) and "Notes for sibling tasks" (t2510_5:
 `cleanup --branch`; t2510_8: own-mode end-to-end route).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24 12:10)
+- **Requested by user:** four blocking findings from a review of the change. Each was confirmed; the three script findings were reproduced by a failing test before the fix.
+- **Changes made:**
+  1. *Cleanup scope:* cleanup after an `--in-worktree` merge always names the recorded source branch (`remove --branch`), so only the worktree git has registered for it is removed, never an unrelated one at `aiwork/<task_name>`. With no recorded source it answers `TARGET_MISMATCH:none` and removes nothing.
+  2. *Merge source on retry:* a repeated `begin --in-worktree` with another source branch is refused (exit 2), nothing is merged, and the reservation stays held. A second commit on the same branch still merges.
+  3. *Restored worktree data:* new `### Restore the own worktree` in `integration-child.md` adds the worktree back, links the task data and confirms the result. Step 9 (own) item 3 runs it for a reused worktree too, and the remedy for a deleted branch uses it.
+  4. *Relative TMPDIR:* the broker makes a relative `TMPDIR` absolute at startup, as it already did for `AITASKS_LOCK_DIR`, so every verb keeps one lock path after entering the worktree.
+- **Files affected:** `.aitask-scripts/aitask_merge_task.sh`, `.claude/skills/task-workflow/integration-child.md` with its renders and goldens, `tests/test_merge_lock_broker.sh` (W12-W14), `tests/test_task_workflow_integration.sh`.
+
+### Change Request 2 (2026-12-24 16:10)
+- **Requested by user:** four further blocking findings. All were confirmed; the two script findings were reproduced by failing tests before the fix.
+- **Changes made:**
+  1. *Recovery integrity:* a reservation records `merge_mode` (`root` / `linked`) beside `merge_dir`, read only through `merge_lock_tree`. A damaged, missing or contradicting pair is refused by `abort`, `handoff-repair`, `cleanup`, a repeated `begin` and `force-release` (dry run and armed). A record with neither field (written by an older version) is trusted as the main checkout only when that checkout is on the recorded output branch.
+  2. *Cross-worktree mutex:* `ait_lock_dir` resolves a relative `AITASKS_LOCK_DIR` or `TMPDIR` against the main checkout's root, so every worktree shares one mutex. This replaces the caller-relative pin of Change Request 1, item 4, and also covers the other `ait_lock_dir` locks.
+  3. *Codex merge approvals:* new `### Merge a later commit`: before every repeated `begin`, `merge-guard` says whether the approval covers the new commit; if not, the merge approval is asked again. A refusal goes to `### Release, then stop`. The Codex mapping and `codex_questions.md` no longer say that a refusal means no reservation is held.
+  4. *Failed finish:* new `### A failed release`: after `RETAINED:…` neither `finish` nor `abort` is run again; nothing is archived.
+- **Files affected:** also `.aitask-scripts/lib/stale_lock.sh`, `.aitask-scripts/lib/merge_lock.sh`, `tests/test_gate_codex_approvals.sh`, `.agents/skills/codex_tool_mapping.md`, `aidocs/codeagents/codex_questions.md`, `merge-broker.md` with its renders and golden, `merge-mutex.md`.
+- **Concern resolutions:** `merge-mutex.md` gained the relative-base rule and the damaged-record refusal, both checked against the code.
+
+### Change Request 3 (2026-12-24 17:30)
+- **Requested by user:** two further blocking findings, both reproduced by failing tests before the fix. Common cause: `root` and old-style records meant "wherever the caller stands".
+- **Changes made:**
+  1. *Root recovery identity:* every reservation now records the absolute path of its checkout, with `merge_mode` `root` for the main checkout and `linked` for a linked worktree. `abort`, `handoff-repair` and `force-release` enter that checkout and prove it from inside (`_enter_main_checkout` / `_enter_merge_dir`), from whichever checkout they are run. `cleanup` and a repeated `begin` run the same proof. This replaces the empty `merge_dir` for root merges of Change Request 2, item 1.
+  2. *Legacy fallback identity:* a record with neither field is accepted only when the caller is the main checkout and is on the recorded output branch. A repeated `begin` on it must name the same output branch and the same source.
+- **Files affected:** `.aitask-scripts/aitask_merge_task.sh`, `.aitask-scripts/lib/merge_lock.sh`, `tests/test_merge_lock_broker.sh` (W6, W6b, W12), `tests/test_workflow_end_banner_contract.sh` (relay entry for `### Release, then stop`), `merge-broker.md` with its renders and golden, `merge-mutex.md`.
+
+### Change Request 4 (2026-12-24 18:20)
+- **Requested by user:** one blocking finding, reproduced by a failing test before the fix: a repeated `begin` without `--in-worktree`, run inside the integration checkout, merged a same-named tag instead of the child's branch.
+- **Changes made:** a repeated `begin` on a `linked` reservation takes the recorded worktree as its merge directory, whatever flags it was given. Every merge in a linked worktree, a first one without the flag included, merges `refs/heads/<branch>`. The route in the main checkout is unchanged.
+- **Files affected:** `.aitask-scripts/aitask_merge_task.sh`, `tests/test_merge_lock_broker.sh` (W9).
+
+## Final Implementation Notes
+- **Actual work done:** A child with its own branch merges into its parent's integration branch inside the integration worktree, under the repository's one merge mutex, is verified there, cleaned up and archived. The main checkout is not touched. The broker gained `begin --in-worktree` and `cleanup --branch`, the worktree helper `remove --merged-into`, and `integration-child.md` a working `## Step 9 (own)`. Everything stays behind `AIT_INTEGRATION_PREVIEW=1`.
+- **Deviations from plan:**
+  - Reservations record `merge_mode` and `merge_dir` for every merge, not `merge_dir` for worktree merges only. An empty or missing field never means "the caller's directory" (Change Requests 2 and 3).
+  - A relative lock base is resolved against the main checkout in `ait_lock_dir`, so it applies to every lock that uses it.
+  - An unfinished conflict merge left by an earlier run is never aborted automatically; the user is asked.
+  - New sections beyond the plan: `### Restore the own worktree`, `### Merge a later commit`, `### A failed release`.
+  - Any merge in a linked worktree uses the full branch ref, also without the flag (Change Request 4).
+- **Files added during implementation:** `.aitask-scripts/lib/stale_lock.sh`, `tests/test_gate_codex_approvals.sh`, `.agents/skills/codex_tool_mapping.md`, `aidocs/codeagents/codex_questions.md`, `tests/test_workflow_end_banner_contract.sh`
+- **Issues encountered:** The review rounds found eleven defects in the first version; each script defect has a regression case that failed before its fix. `tests/test_install_engine_binary.sh` (6 failures, engine built from source) fails the same way on a clean checkout of HEAD on this machine, while `goengines/build.sh` run directly succeeds; the cause was not diagnosed. Three live suites were not run: `test_live_endpoint_tmux_live.sh`, `test_session_hook_live.sh`, `test_frozen_reopen_live.sh`.
+- **Key decisions:** Recovery enters the recorded checkout first and proves it from inside, so a path swapped in between is caught. A record with neither field (older version) is accepted only from the main checkout on the recorded output branch, evidence the lock directory cannot lose. The merge-approval check for later commits uses `merge-guard`, which answers `unguarded` outside attended Codex, so the text has no per-agent branch.
+- **Documentation review:** `website/content/docs/development/merge-mutex.md`: level ok, prose ok, reader not run (advanced page), claims ok. `aidocs/codeagents/codex_questions.md`: prose ok, claims ok, one level finding (no `depth` field) left as it is, because `aidocs/` pages do not use it.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_merge_task.sh:455 — in the main checkout, begin merges the short branch name, so a same-named tag wins over the task branch`
+  - `.aitask-scripts/aitask_merge_task.sh:385 — in the main checkout, a repeated begin by the same owner accepts a different source branch, while the reservation keeps recording the first one`
+  - `.aitask-scripts/aitask_task_worktree.sh:505 — remove without --branch also removes whatever sits at aiwork/<task_name>, including a clean worktree registered for another branch, with its ignored files`
+  - `tests/test_task_workflow_reentry_drift.sh:282 — this test and tests/test_prior_session_context_procedure.sh:293 search for the old wording of the POSTIMPL route, which t2510_3 changed, so 2 and 3 assertions fail on HEAD`
+- **Notes for sibling tasks:** t2510_5's final merge can delete the integration branch with `cleanup <N> <name> --task-complete --branch <ref>`: the reference must equal the recorded source. Without `--merged-into`, a branch is checked against the main checkout's HEAD. t2510_8 can reuse the end-to-end helpers in `tests/test_task_workflow_integration.sh` (`own_family`, `own_child`, `begin_doc`, `verify_merged`), which run the procedure's own command blocks. New text that says a run stops must satisfy `tests/test_workflow_end_banner_contract.sh`. In a test, a relative lock base resolves against the repository the scripts live in, so the framework must be installed in the fixture.
