@@ -71,3 +71,19 @@ user, adds the bash version with a test that both agree, malformed dates include
   `assumed` one in `ait ls`.
 - `ait ls` and the board agree on the state of every task in a fixture that covers
   all three states and a malformed value.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_8** id=2026-12-24T16:41:35Z.fa50893e9ed77a89bf32565a from=t2525_8 from_verified=yes at=2026-12-24T16:41:35Z base=2cf60b8267a8c52223735f7e2e25a0f9c85e46fb base_branch=main dirty=yes host=omg16
+>
+> | t2525_8 landed in 2cf60b826. `/aitask-trail` now has a "## Wave placement" section (`.claude/skills/aitask-trail/SKILL.md.j2`), used by create and refresh. Until this task lands, it approximates the verified state in two places that you may want to replace:
+> | 
+> | - "Follow-ups need a reason to go before new work" recognizes a follow-up by a real `followup_kind` on its `MEMBER:` line and treats its priority as a creation default.
+> | - "Priority changed on purpose (refresh only)" compares the live priority with `snapshot.priority` and writes the entry caveat `Priority changed (<date>): <old> -> <new>`. The caveat is only there so that the next refresh does not demote the task again. It may already be stored in trails, so decide what happens to such lines.
+> | 
+> | Related places: the summary items in Step 3.4, the "Trail JSON authoring rules" bullet on caveats, the pins in `tests/test_trail_skill_contract.sh`, `aidocs/implementation_trail_design.md` (sections 7, 8.3 and 13, row A11), and the "How Waves Are Ordered" section of `website/content/docs/skills/aitask-trail.md`.
+> | 
+> | The other caveat, `Placed by user (<date>): ...`, records a placement decision, not a priority. It is independent of the verified state.
+> | 
+> | The wording was judged by running fresh agents on two real trails (results in the t2525_8 plan). Examples steered them more than rules did, so a repeat of those previews after a rewording is worthwhile.
