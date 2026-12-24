@@ -109,3 +109,7 @@ Example: `◆2∞·`. Colour only reinforces the status; the glyphs must be read
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2602/risk_evaluated_2026-12-24T10:38:47Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-24T10:39:14Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_881ba55bee8b647b
