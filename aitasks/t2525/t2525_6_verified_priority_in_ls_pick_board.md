@@ -43,6 +43,12 @@ All of it reads the shared state reader of t2525_1 (`verified` / `unverified` /
 
 ## Points the plan must settle
 
+- **Telling the user that a priority change affects a trail.** Priority is outside
+  the trail digest and `GATHERER_DRIFT_CODES`, so a trail stays `CURRENT` after a
+  member's priority changes. Proposed: a `priority_changed` drift reason, computed
+  like `new_related_task` without touching the digest, raised only when a user
+  decision changed the level of an unfinished member. The reason enum is closed in
+  the trail schema (both copies).
 - Marker glyph and wording. It must not be confused with the `followup_kind`
   glyph, which says where a task came from.
 - Whether hiding unverified tasks is ever a default. Proposed: no, only sorted

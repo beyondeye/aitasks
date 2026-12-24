@@ -57,6 +57,10 @@ member".
   lists the moves in its existing change summary, which the user confirms before
   anything is written. The new rule alone does not make a trail stale; a trail
   that reads `CURRENT` is re-ordered through "Refresh anyway".
+- **The re-check uses live priorities**, for new work and follow-ups alike. A member
+  whose priority differs from its stored `snapshot.priority` is reconsidered, and
+  the change summary names the old and new level beside the move. Hard dependencies
+  still win over priority.
 
 Until t2525_1 lands, "unverified" means "has a `followup_kind`". This task does not
 wait for it. t2525_6 switches the rule to the verified state later.
@@ -74,6 +78,8 @@ wait for it. t2525_6 switches the rule to the verified state later.
 - Trails regenerated for `install-setup` and `sitrep-followups` no longer open with
   follow-ups whose rationale names no beneficiary.
 - A follow-up that really unblocks later work still comes first.
+- Raising a later member's priority and refreshing proposes an earlier wave when its
+  dependencies allow it, and lowering one proposes a later wave.
 - Refreshing a trail created before the rule proposes the moves even when those
   members have no drift reason.
 - Goldens regenerated; `aidocs/implementation_trail_design.md` and the website
