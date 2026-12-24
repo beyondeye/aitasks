@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 13:23
-updated_at: 2026-12-23 13:04
+updated_at: 2026-12-24 11:05
 ---
 
 Compute each shadow's concern count and stale verdict once per tmux server, share the `L` auto-recheck loop state the same way, and show the loop state on the agent line of every minimonitor.
@@ -84,3 +85,8 @@ Example: `◆2∞·`. Colour only reinforces the status; the glyphs must be read
 - **t1159_6**: an always-on status line for the followed agent, including loop state. It should read the same loop state encoding.
 - **t1448**: concern badge relevance in `ait monitor`, which could consume the published tally.
 - **t2038**: the Go status server must publish the same members.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T09:05:55Z status=pass attempt=1 type=human
