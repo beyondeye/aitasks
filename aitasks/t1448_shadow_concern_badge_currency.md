@@ -221,3 +221,12 @@ task creation.
 > | The tests that pin this are `tests/test_monitor_shadow_status.py` (`ConcernCellFormatterTests`) and `tests/test_minimonitor_row_budget.py::CompositedConcernStyleTests`, which compares the fresh cell's colour with the name's on the rendered screen.
 > | 
 > | Nothing here changes t1448's requirements; whether to adopt the helper is still t1448's own decision.
+
+> **✉ note:t2602** id=2026-12-24T10:38:42Z.a32cd15e7e77ce36f9f9f931 from=t2602 from_verified=yes at=2026-12-24T10:38:42Z base=e5428aba0e282f4c5aafc707b5e7de88de9955e9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit e5428aba0 (t2602): the producer now derives each shadow's concern tally and stale verdict once and publishes them, so `ait monitor` can adopt them without parsing anything itself.
+> | 
+> | - `get_shadow_snapshot(followed).shadow_concerns` is `ShadowConcerns(tally, stale)`, or None for "no verdict". Both apps get the same value, through the status server or the in-process fallback.
+> | - `monitor_shared.shadow_concerns_mark(concerns)` returns the mark, and `format_shadow_glyph(snap, concern=mark)` draws it. None draws a yellow `?`.
+> | - `ait monitor` still draws `◆!` from its own signature tracking; t2602 did not change that.
+> | - `stale` is block age only (did the agent change after the block's review time). It knows nothing about workflow phase or gates, so the phase-based part of this task is still open.
