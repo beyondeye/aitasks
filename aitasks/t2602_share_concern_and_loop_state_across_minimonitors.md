@@ -94,3 +94,5 @@ Example: `◆2∞·`. Colour only reinforces the status; the glyphs must be read
 > **✅ gate:plan_approved** run=2026-12-24T09:05:55Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-24T09:45:28Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-24T10:11:05Z status=pass attempt=1 type=human
