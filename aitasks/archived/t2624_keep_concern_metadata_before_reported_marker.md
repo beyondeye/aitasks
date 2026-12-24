@@ -95,3 +95,7 @@ impact vector and effort.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2624/risk_evaluated_2026-12-24T17:20:59Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-24T17:21:28Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_11a33893a03b9656
