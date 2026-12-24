@@ -15,14 +15,17 @@ import re
 import sys
 import textwrap
 import unittest
+from unittest import mock
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", ".aitask-scripts", "monitor")
 )
+import concern_parser  # noqa: E402
 from concern_parser import (  # noqa: E402
     BlockMeta,
     Concern,
     DEFAULT_PREAMBLE,
+    ImpactEntry,
     block_head_truncated,
     block_region,
     build_clipboard_payload,
@@ -5084,10 +5087,13 @@ class TestConcernIds(unittest.TestCase):
         plain = parse_concerns(block("- [high | 2 phase commit] x"))[0]
         self.assertEqual(plain.display_region(), "2 phase commit")
 
-    def test_the_new_field_is_last(self):
+    def test_new_fields_are_appended(self):
         """Positional construction is used all over the callers."""
-        self.assertEqual(Concern._fields[-1], "concern_id")
-        self.assertEqual(Concern("low", "r", "b").concern_id, "")
+        self.assertEqual(Concern._fields, (
+            "priority", "region", "body", "disposition", "verdict",
+            "improves", "worsens", "effort", "concern_id", "own_length"))
+        bare = Concern("low", "r", "b")
+        self.assertEqual((bare.concern_id, bare.own_length), ("", 0))
 
 
 class TestMisplacedIds(unittest.TestCase):
@@ -5261,6 +5267,332 @@ class TestMisplacedIds(unittest.TestCase):
                 text = block(self.FIRST, row)
                 tally = read_raw_concerns(text, len(self.FIRST)).tally
                 self.assertEqual((tally.actionable, tally.blocking), (1, 1))
+
+
+class TestMetadataBeforeAReportedRow(unittest.TestCase):
+    """A row the parser cannot use never re-labels the concern before it."""
+
+    TRAILERS = {
+        "blocking": ("Improves: correctness(high). Worsens: nothing. "
+                     "Effort: low. Disposition: blocking. Verified: CONFIRMED."),
+        "informational": ("Improves: goal(low). Worsens: simplicity(medium). "
+                          "Effort: high. Disposition: informational. "
+                          "Verified: PLAUSIBLE."),
+    }
+    FIELDS = {
+        "blocking": ("blocking", "CONFIRMED", (ImpactEntry("correctness", "high"),),
+                     (), "low"),
+        "informational": ("informational", "PLAUSIBLE", (ImpactEntry("goal", "low"),),
+                          (ImpactEntry("simplicity", "medium"),), "high"),
+    }
+    DIRECTIONS = (("blocking", "informational"), ("informational", "blocking"))
+    #: Every reported shape, as the rows before the stray concern's body.
+    SHAPES = (
+        ("- 2 [urgent | second]",),
+        ("2. [urgent | second]",),
+        ("(2) [urgent | second]",),
+        ("- 2 [high", "  | second]"),
+        ("2. [high", "  | second]"),
+        ("- 2 [high |", "  second]"),
+        ("• [high | second]",),       # the other glyph
+        ("* [high | second]",),       # a glyph nobody measured
+        ("- high | second",),         # brackets stripped by the renderer
+        ("- [high | second",),        # never closed
+        ("- [nonsense]",),
+    )
+
+    @staticmethod
+    def _fields(c):
+        return (c.disposition, c.verdict, c.improves, c.worsens, c.effort)
+
+    def _matrix(self):
+        for own, other in self.DIRECTIONS:
+            for shape in self.SHAPES:
+                first = f"- [high | 1 first] First. {self.TRAILERS[own]}"
+                rows = [*shape[:-1], f"{shape[-1]} Second. {self.TRAILERS[other]}"]
+                yield own, first, rows
+
+    @staticmethod
+    def _picker_tally(text):
+        concerns = parse_concerns(text)
+        return ConcernTally(
+            _COUNTED,
+            sum(1 for c in concerns if needs_addressing(c)),
+            sum(1 for c in concerns if c.disposition == "blocking"),
+        )
+
+    def test_the_concern_keeps_its_own_metadata(self):
+        for own, first, rows in self._matrix():
+            with self.subTest(first=first, rows=rows):
+                concerns = parse_concerns(block(first, *rows))
+                self.assertEqual(len(concerns), 1)
+                self.assertEqual(self._fields(concerns[0]), self.FIELDS[own])
+
+    def test_no_text_is_lost_and_the_row_is_reported(self):
+        for _, first, rows in self._matrix():
+            with self.subTest(first=first, rows=rows):
+                text = block(first, *rows)
+                c = parse_concerns(text)[0]
+                line = " ".join(row.strip() for row in (first, *rows))
+                self.assertEqual(c.body, line[len("- [high | 1 first] "):])
+                self.assertEqual(concern_marker_line(c), line)
+                self.assertEqual(build_clipboard_payload([c], "P"), f"P\n\n{line}")
+                self.assertEqual(unrecovered_markers(text), [rows[0]])
+
+    def test_the_row_shows_the_stray_text_whole(self):
+        for _, first, rows in self._matrix():
+            with self.subTest(first=first, rows=rows):
+                c = parse_concerns(block(first, *rows))[0]
+                stray = " ".join(row.strip() for row in rows)
+                self.assertEqual(c.display_body(), f"First. {stray}")
+
+    def test_a_body_that_is_only_a_trailer_shows_the_stray_row(self):
+        c = parse_concerns(block("- [high | a] Disposition: blocking.",
+                                 "- 2 [urgent | x] B."))[0]
+        self.assertEqual(c.display_body(), "- 2 [urgent | x] B.")
+
+    # -- the card -------------------------------------------------------------
+
+    def test_the_card_agrees_with_the_picker_at_the_first_rows_width(self):
+        """A row W or W-1 wide looks soft-wrapped, so a rejoin would glue it."""
+        for own, first, rows in self._matrix():
+            with self.subTest(first=first, rows=rows):
+                text = block(first, *rows)
+                for width in (len(first), len(first) + 1, 400):
+                    view = read_raw_concerns(_tmux_wrap(text, width), width)
+                    self.assertEqual(view.tally, self._picker_tally(text))
+                    self.assertEqual(view.tally.blocking, int(own == "blocking"))
+
+    def test_the_card_agrees_when_the_trailer_is_hard_wrapped(self):
+        for own, other in self.DIRECTIONS:
+            last = f"Effort: low. {'Verified: CONFIRMED. ' * 2}Disposition: {own}."
+            for shape in self.SHAPES:
+                text = block("- [high | 1 first] First. Improves: goal(low).",
+                             "Worsens: nothing.", last, *shape[:-1],
+                             f"{shape[-1]} B. Disposition: {other}.")
+                for width in (len(last), len(last) + 1):
+                    with self.subTest(own=own, shape=shape, width=width):
+                        self.assertEqual(
+                            read_raw_concerns(_tmux_wrap(text, width), width).tally,
+                            self._picker_tally(text))
+
+    def test_the_card_agrees_at_every_width(self):
+        """Real soft wraps, including those inside ``Disposition:`` itself."""
+        for _, first, rows in self._matrix():
+            with self.subTest(first=first, rows=rows):
+                text = block(first, *rows)
+                expected = self._picker_tally(text)
+                wrong = [w for w in range(24, 101)
+                         if read_raw_concerns(_tmux_wrap(text, w), w).tally != expected]
+                self.assertEqual(wrong, [])
+
+    # -- two originals, one capture -------------------------------------------
+
+    #: (pane width, what the wrap consumed): the marker's first row fills the
+    #: pane, or leaves the one cell of a trimmed space.
+    NARROW = ((24, ""), (25, " "))
+    HEAD, TAIL = "- 2 [high | abcdefghijkl", "mnop] B."
+
+    def _narrow(self, sep, *before, end="Disposition: blocking."):
+        hard = block(*before, self.HEAD, self.TAIL, end)
+        soft = block(*before, self.HEAD + sep + self.TAIL, end)
+        return hard, soft
+
+    def test_an_undecidable_capture_is_unreadable_not_guessed(self):
+        first = ("- [low | 1 a] A.", "Disposition: informational.")
+        for before in (first, ()):
+            for width, sep in self.NARROW:
+                with self.subTest(width=width, before=before):
+                    hard, soft = self._narrow(sep, *before)
+                    raw = _tmux_wrap(hard, width)
+                    self.assertEqual(raw, _tmux_wrap(soft, width))
+                    self.assertNotEqual(len(parse_concerns(hard)),
+                                        len(parse_concerns(soft)))
+                    view = read_raw_concerns(raw, width)
+                    self.assertEqual(view.tally, ConcernTally(_UNREADABLE))
+
+    def test_the_round_identity_survives_an_undecidable_capture(self):
+        width = len(HEADER) + 1
+        head = "- 2 [high | " + "a" * (width - 12)
+        text = block(HEADER, "- [low | 1 a] A.", "Disposition: informational.",
+                     head, "b] B.", "Disposition: blocking.")
+        view = read_raw_concerns(text, width)
+        self.assertEqual(view.tally, ConcernTally(_UNREADABLE))
+        self.assertEqual(view.identity, (2, "2026-08-11T14:03:27Z"))
+
+    def test_a_decidable_capture_still_counts(self):
+        done = ("- [low | 1 a] A.", "Disposition: informational.")
+        for width, sep in self.NARROW:
+            cases = {
+                "both readings agree": self._narrow(
+                    sep, *done, end="Disposition: informational."),
+                "unfinished body": self._narrow(sep, "- [low | 1 a] A."),
+            }
+            for name, originals in cases.items():
+                for text in originals:
+                    with self.subTest(name=name, width=width):
+                        self.assertEqual(
+                            read_raw_concerns(_tmux_wrap(text, width), width).tally,
+                            self._picker_tally(text))
+            canonical = "- [high | 2 abcdefghijkl"
+            closed = "- 2 [high | abcd] Second"
+            for head, tail in ((canonical, "mnop] B."), (closed, "body text.")):
+                text = block(*done, head, tail, "Disposition: blocking.")
+                with self.subTest(head=head, width=width):
+                    self.assertEqual(
+                        read_raw_concerns(_tmux_wrap(text, width), width).tally,
+                        ConcernTally(_COUNTED, 1, 1))
+        for text in self._narrow("", *done):
+            self.assertEqual(read_raw_concerns(text, 200).tally,
+                             self._picker_tally(text))
+
+    def test_the_second_reading_is_built_only_when_it_can_differ(self):
+        done = ("- [low | 1 a] A.", "Disposition: informational.")
+        cases = [
+            (_wrap_read(f"{name}_{w}_written.raw"), w, 1)
+            for name in ("mixed", "wide") for w in _WRAP_WIDTHS
+        ]
+        for width, sep in self.NARROW:
+            raw = _tmux_wrap(self._narrow(sep, *done)[0], width)
+            cases += [(raw, width, 2), (raw, 200, 1)]
+        for raw, width, passes in cases:
+            with self.subTest(width=width, passes=passes), mock.patch.object(
+                    concern_parser, "_rejoin_rows",
+                    wraps=concern_parser._rejoin_rows) as rejoin:
+                read_raw_concerns(raw, width)
+                self.assertEqual(rejoin.call_count, passes)
+
+    def test_ambiguous_means_the_two_readings_differ(self):
+        texts = [t for sep in ("", " ") for t in self._narrow(
+            sep, "- [low | 1 a] A.", "Disposition: informational.")]
+        texts += [block(first, *rows) for _, first, rows in self._matrix()]
+        seen = set()
+        for text in texts:
+            for width in range(24, 61):
+                raw = _tmux_wrap(text, width)
+                joined, ambiguous = concern_parser._rejoin_rows(raw, width)
+                split = concern_parser._rejoin_rows(
+                    raw, width, split_outside=True)[0]
+                self.assertEqual(ambiguous, joined != split)
+                seen.add(ambiguous)
+        self.assertEqual(seen, {True, False})
+
+    # -- the wrap-collision guard ---------------------------------------------
+
+    def test_a_quoted_marker_in_an_unfinished_body_stays_prose(self):
+        for quoted in ("- 2 [urgent | x] is lost.", "• [high | x] is lost.",
+                       "- high | x is lost.", "- [high | x is lost."):
+            lead = "- [low | 1 format] A producer may write the row as"
+            text = block(lead, quoted, "Disposition: informational.")
+            with self.subTest(quoted=quoted):
+                c = parse_concerns(text)[0]
+                self.assertEqual((c.disposition, c.own_length), ("informational", 0))
+                for width in (len(lead), len(lead) + 1):
+                    self.assertEqual(read_raw_concerns(text, width).tally,
+                                     ConcernTally(_COUNTED, 0, 0))
+                stray = "- 3 [urgent | y] C. Disposition: blocking."
+                both = block(lead, quoted, "Disposition: informational.", stray)
+                c = parse_concerns(both)[0]
+                self.assertEqual(c.disposition, "informational")
+                self.assertTrue(c.body[c.own_length:].endswith(stray))
+
+    def test_a_soft_wrapped_quotation_is_still_rejoined(self):
+        lead = "- [low | 1 format] A producer may write the row as"
+        for sep, width in (("", len(lead)), (" ", len(lead) + 1)):
+            line = f"{lead}{sep}- 2 [urgent | x] lost."
+            with self.subTest(width=width):
+                raw = _tmux_wrap(line, width)
+                self.assertIn("\n", raw)
+                self.assertEqual(rejoin_soft_wraps(raw, width), line)
+
+    # -- long trailers, bounded work ------------------------------------------
+
+    #: 20 rows, disposition first, every dimension broken after its paren.
+    LONG = (
+        "- [high | 1 long] Body. Disposition: blocking.", "Verified: CONFIRMED.",
+        "Improves:", "correctness(", "high),", "goal(", "high),",
+        "maintainability(", "high),", "performance(", "high),", "robustness(",
+        "high).", "Worsens:", "simplicity(", "low),", "verification(", "low).",
+        "Effort:", "low.",
+    )
+
+    def test_a_long_trailer_finishes_the_concern(self):
+        self.assertEqual(len(self.LONG), 20)
+        alone = parse_concerns(block(*self.LONG))[0]
+        self.assertEqual(alone.disposition, "blocking")
+        text = block(*self.LONG, "- 2 [urgent | x] B. Disposition: informational.")
+        self.assertEqual(self._fields(parse_concerns(text)[0]), self._fields(alone))
+        for width in (47, 100):
+            self.assertEqual(read_raw_concerns(text, width).tally,
+                             ConcernTally(_COUNTED, 1, 1))
+
+    def test_a_misplaced_id_after_a_long_trailer_is_separated(self):
+        text = block(*self.LONG, "- 2 [low | x] B. Disposition: informational.")
+        self.assertEqual([c.concern_id for c in parse_concerns(text)], ["1", "2"])
+        self.assertEqual(unrecovered_markers(text), [])
+
+    def test_the_finished_check_reads_each_row_at_most_once(self):
+        """Counted, not timed: many reported rows in one long body."""
+        rows = ["- [high | 1 a] Disposition: blocking. But then more prose."]
+        for n in range(300):
+            rows += ["plain wrapped text", "- 2 [urgent | x] quoted",
+                     "Disposition: blocking. and on"]
+        text = block(*rows)
+        read = []
+
+        class Counting(concern_parser._TrailerWatch):
+            def finished(self):
+                read.append(sum(len(row) for row in self._rows))
+                return super().finished()
+
+        with mock.patch.object(concern_parser, "_TrailerWatch", Counting):
+            self.assertEqual(len(parse_concerns(text)), 1)
+            self.assertGreaterEqual(len(read), 300)
+            self.assertLessEqual(sum(read), len(text))
+            read.clear()
+            rejoin_soft_wraps(text, 60)
+            self.assertGreaterEqual(len(read), 300)
+            self.assertLessEqual(sum(read), len(text))
+
+    # -- boundaries and limits ------------------------------------------------
+
+    def test_the_first_stray_row_decides(self):
+        c = parse_concerns(block(
+            "- [high | a] A. Disposition: blocking.",
+            "- 2 [urgent | x] B. Disposition: informational.",
+            "- 3 [urgent | y] C. Disposition: follow-up."))[0]
+        self.assertEqual(c.disposition, "blocking")
+        self.assertEqual(c.body[:c.own_length], "A. Disposition: blocking.")
+
+    def test_a_stray_row_without_a_trailer(self):
+        c = parse_concerns(block("- [low | a] A. Disposition: informational.",
+                                 "- 2 [urgent | x] B."))[0]
+        self.assertEqual(c.disposition, "informational")
+
+    def test_an_item_after_a_stray_row_is_unaffected(self):
+        concerns = parse_concerns(block(
+            "- [high | a] A. Disposition: blocking.",
+            "- 2 [urgent | x] B. Disposition: informational.",
+            "- [low | c] C. Disposition: follow-up."))
+        self.assertEqual([(c.disposition, bool(c.own_length)) for c in concerns],
+                         [("blocking", True), ("follow-up", False)])
+
+    def test_accepted_limits(self):
+        stray = "- 2 [urgent | x] B. Disposition: informational."
+        for rows, disposition, own in (
+            # No disposition of its own: never finished, so it takes the row's.
+            (["- [high | a] A. Effort: low.", stray], "informational", False),
+            # Ordinary text after the trailer: not a reported row.
+            (["- [high | a] A. Disposition: blocking.", "More."], "", False),
+            # A quoted finished trailer right before a marker-looking row.
+            (["- [high | a] It says Disposition: informational.",
+              "- 2 [urgent | x] and more.", "Disposition: blocking."],
+             "informational", True),
+        ):
+            with self.subTest(rows=rows):
+                c = parse_concerns(block(*rows))[0]
+                self.assertEqual((c.disposition, bool(c.own_length)),
+                                 (disposition, own))
 
 
 class TestConcernAlreadyRecorded(unittest.TestCase):

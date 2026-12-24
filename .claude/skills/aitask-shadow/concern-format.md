@@ -360,9 +360,20 @@ readability and nothing else.
   guard, and a row that is separated cannot hand its own disposition to the
   concern before it. Accepted residual: after a concern without a disposition, a
   genuinely misplaced row is reported but not separated.
-- A row that is reported but not separated is part of the previous body, so its
-  trailer, when it has one, replaces that concern's disposition and impact vector,
-  in the picker and in the card's count.
+- A row that is reported but not separated stays in the previous body, but it does
+  not change that concern. When the body before it already ends in a trailer with
+  a `Disposition:`, the concern's own text ends there: its disposition, verdict,
+  impact vector and effort come from its own trailer, in the picker and in the
+  card's count. The reported row's text, trailer included, is kept as part of the
+  body that the picker row displays. A row without room for it clips it, like any
+  long body; the `u` view and the clipboard have all of it.
+  Two accepted limits: a concern without a disposition still takes over the
+  reported row's trailer, and a body that quotes a finished trailer directly
+  before a marker-looking row is read as finished at the quotation.
+- In a narrow pane, a marker with its id outside the bracket can break at the
+  pane's edge before its `]`. The card cannot tell whether the pane or the
+  renderer broke it, and only the first is a concern. When the two readings give
+  different counts, the card shows `?`. The picker is not affected.
 
 **What the picker shows.** The id stands highlighted between the mark and the
 badge and is left out of the region. In a block with ids, a row without one shows
@@ -400,7 +411,9 @@ drop hazard — was deliberately avoided.
 Three rules make the derivation safe:
 
 - **Terminal anchor.** The trailer is matched only as a *run of sentences ending
-  the body*. A body that quotes or discusses `Disposition: informational.`
+  the concern's own text*. That is the whole body, except when a reported row
+  follows a finished trailer: the own text then stops before that row (see
+  "Misplaced ids"). A body that quotes or discusses `Disposition: informational.`
   mid-prose is neither classified by it nor has that prose removed. Sentence
   order within the run is free.
 - **`body` stays canonical.** It is exactly what the producer emitted, trailer
@@ -607,10 +620,16 @@ its own glyph: the rejoin stops there, so the row is reported (see
   positive: a genuine wrapped body row that happens to begin `<punctuation> [`
   draws a spurious warning, while its text is still correctly forwarded as body
   text.
-- **It never steers parsing.** The split-marker recovery does not stop at a
-  marker-looking row. It stops only at a row that is a whole item in its own
-  glyph, or in the block's glyph. So a region fragment beginning with
-  punctuation keeps rejoining.
+- **It never decides which rows become items.** The split-marker recovery does
+  not stop at a row just because it looks like a marker. It stops at a row that
+  is a whole item in its own glyph, at one that starts a marker in the block's
+  glyph, and at one with its id outside the bracket, even when that row is then
+  only reported. So a region fragment beginning with punctuation keeps
+  rejoining.
+
+Separately, a reported row after a finished trailer ends the previous concern's
+own text (see "Misplaced ids"). That affects only the concern's derived fields
+and what the picker row shows.
 
 The degenerate case — a **complete block whose markers are *all* malformed** —
 needs its own handling, because it reaches neither surface above: nothing parses,

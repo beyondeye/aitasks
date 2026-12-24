@@ -63,7 +63,10 @@ Format (single source of truth: ``.claude/skills/aitask-shadow/concern-format.md
 - ``disposition``, ``verdict``, ``improves``, ``worsens`` and ``effort`` are
   **derived**, not marker fields: they are read from the terminal
   ``Disposition: … Verified: … Improves: … Worsens: … Effort: …`` run the
-  producer appends to the body. The last three are the **impact vector**
+  producer appends to the body — to the concern's *own* text, which ends before
+  a reported marker row that follows a finished trailer (``own_length``), so
+  that row's trailer never replaces the concern's. The last three are the
+  **impact vector**
   (t1636_2) — a signed delta over the closed dimension vocabulary in
   ``concern_dimensions``, plus a separate one-time-cost scalar — and
   ``improves`` / ``worsens`` distinguish an absent sentence (``None``, not
@@ -321,10 +324,15 @@ _ID_OUTSIDE_LIKE = re.compile(
     re.IGNORECASE,
 )
 
-#: Trailing rows of a body searched for a finished trailer. The trailer is one
-#: or two sentences per field; this covers it at the narrowest supported pane
-#: and keeps the check independent of the body's length.
-_TRAILER_TAIL_ROWS = 16
+
+def _looks_like_marker(row: str) -> bool:
+    """True for a row shaped like a marker, usable or not.
+
+    The one definition of a REPORTED row, shared by :func:`_scan_items` and
+    :func:`rejoin_soft_wraps` so the picker and the card see the same rows.
+    """
+    return bool(_MARKER_LIKE.match(row) or _BRACKETLESS_LIKE.match(row)
+                or _ID_OUTSIDE_LIKE.match(row))
 
 
 def split_region_id(region: str) -> "tuple[str, str]":
@@ -626,8 +634,12 @@ class Concern(NamedTuple):
     # display label, never a key: ids can repeat, skip or be missing. ``region``
     # keeps it exactly as emitted — see :meth:`display_region`.
     concern_id: str = ""
+    # Length of the concern's own text in ``body`` when a reported marker row
+    # follows its finished trailer; 0 when all of ``body`` is its own. The
+    # derived fields above are read from that part only.
+    own_length: int = 0
 
-    # NOTE: the four fields above are appended AFTER the original five on
+    # NOTE: the fields above are appended AFTER the original five on
     # purpose. Positional construction — used at ~40 call sites across the test
     # modules and in `_scan_items` — stays valid; inserting anywhere earlier
     # would silently shift every one of them.
@@ -644,9 +656,20 @@ class Concern(NamedTuple):
         Exactly the span :data:`_TRAILER_SPAN` matched is removed — never more —
         so prose that merely mentions a disposition survives intact. Returns
         ``body`` unchanged when there is no terminal trailer.
+
+        With ``own_length`` set, the run removed is the one that ends the
+        concern's own text. The reported row after it is kept whole, its
+        trailer included. This is about the text returned: a row without room
+        for it still clips it, like any long body.
         """
-        match = _TRAILER_SPAN.search(self.body)
-        return self.body[: match.start()].rstrip() if match else self.body
+        own = self.body[:self.own_length] if self.own_length else self.body
+        match = _TRAILER_SPAN.search(own)
+        if match is None:
+            return self.body
+        shown = own[: match.start()].rstrip()
+        if not self.own_length:
+            return shown
+        return (shown + self.body[len(own):]).lstrip()
 
     def display_region(self) -> str:
         """``region`` without the id it starts with; unchanged when there is none.
@@ -912,14 +935,52 @@ def _join_split_marker(
     return None, 1, False
 
 
-def _body_is_finished(parts: "list[str]") -> bool:
-    """True when a body, as joined so far, ends in a trailer with a disposition.
+_DISPOSITION_KEY = re.compile(r"Disposition:", re.IGNORECASE)
 
-    The trailer is the last thing a producer writes, so a row after it cannot be
-    the body's own wrapped text.
+
+class _TrailerWatch:
+    """Answers "does the body so far end in a trailer with a disposition?".
+
+    The trailer is the last thing a producer writes, so a marker-looking row
+    after a finished one cannot be the body's own wrapped text.
+
+    Only the rows since the latest ``Disposition:`` are kept: a terminal trailer
+    that has a disposition always contains the latest one, so they decide the
+    question exactly, however long the trailer is. Asking drops them. That is
+    safe because the question is asked only before a marker-looking row, which
+    the trailer grammar can never match, so the same ``Disposition:`` cannot end
+    the body any more. Each row is therefore read by at most one check.
     """
-    body = _join_body(parts[-_TRAILER_TAIL_ROWS:])
-    return bool(_parse_trailer(body)[0])
+
+    def __init__(self) -> None:
+        self._rows: list[str] = []
+
+    def reset(self) -> None:
+        self._rows = []
+
+    def add(self, row: str) -> None:
+        """A further row of the body."""
+        if _DISPOSITION_KEY.search(row):
+            self._rows = [row]
+        elif self._rows:
+            self._rows.append(row)
+
+    def extend(self, line: str, glued: str) -> None:
+        """``glued`` is being appended to ``line``, the last row added.
+
+        A soft wrap can split the 12-character key itself, so the search starts
+        11 characters before the seam.
+        """
+        text = line[-11:] + glued
+        if _DISPOSITION_KEY.search(text):
+            self._rows = [text]
+        elif self._rows:
+            self._rows[-1] += glued
+
+    def finished(self) -> bool:
+        """Ask once, and only before a marker-looking row."""
+        rows, self._rows = self._rows, []
+        return bool(rows) and bool(_parse_trailer(_join_body(rows))[0])
 
 
 def _join_body(parts: "list[str]") -> str:
@@ -969,16 +1030,25 @@ def _scan_items(region: str, *, triage: bool = False) -> tuple[list[Concern], li
     **An id outside the bracket** (:data:`_ID_OUTSIDE`: ``- 5 [high | label]``,
     ``5. [high | label]``) starts an item only where the row cannot be wrapped
     prose: nothing marker-like came before it, or the body before it already
-    ends in a trailer with a disposition (:func:`_body_is_finished`). Leaving
-    such a row in the previous body would hand that concern the row's own
-    disposition. Anywhere else the row may be a quotation, so it stays body text
-    and is reported.
+    ends in a trailer with a disposition (:class:`_TrailerWatch`). Anywhere else
+    the row may be a quotation, so it stays body text and is reported.
+
+    **A reported row after such a finished body** stays in that body too, but
+    ends the concern's *own* text there (``own_length``). The derived fields are
+    read from the own text, so the row's trailer does not replace the concern's.
+    The first such row decides. Accepted residuals: a concern without a
+    disposition is never finished, so it still takes over the row's trailer; and
+    a body that quotes a finished trailer directly before a marker-looking row
+    is read as finished at the quotation.
 
     ``triage`` says the block is ``>ct`` output; it only affects which rows
     carry an id (:func:`_id_flags`).
     """
-    # Each entry: [priority, region, [body_parts], id is certain].
+    # Each entry: [priority, region, [body_parts], id is certain, own rows].
+    # `own rows` counts the body_parts before the first reported row that
+    # follows a finished trailer; 0 when there is none.
     items: list[list] = []
+    watch = _TrailerWatch()
     unrecovered: list[str] = []
     raw_lines = region.splitlines()
     lines = [_canonical_marker(line) for line in raw_lines]
@@ -997,11 +1067,13 @@ def _scan_items(region: str, *, triage: bool = False) -> tuple[list[Concern], li
         if m is None and starts:
             m = _ITEM_NO_REGION.match(line)
         certain = id_moved or line != raw_lines[i]
+        # Asked once per row, up front: asking clears the watch.
+        marker_like = m is None and _looks_like_marker(raw_lines[i])
+        finished = marker_like and bool(items) and watch.finished()
         if m is None:
             outside = _ID_OUTSIDE.match(line)
             if (outside and outside.group("glyph") in (None, glyph)
-                    and (_body_is_finished(items[-1][2]) if items
-                         else not unrecovered)):
+                    and (finished if items else not unrecovered)):
                 m = outside
                 cid = m.group("cid") or m.group("bare")
                 region_label = (m.group("region") or "").strip()
@@ -1010,8 +1082,10 @@ def _scan_items(region: str, *, triage: bool = False) -> tuple[list[Concern], li
                 certain = True
         if m:
             items.append(
-                [m.group("priority"), region_label, [m.group("body")], certain]
+                [m.group("priority"), region_label, [m.group("body")], certain, 0]
             )
+            watch.reset()
+            watch.add(m.group("body"))
             # A split rejoin consumed the rows after `line` into the region. A
             # bracket-stripped marker among them is still a concern the user
             # cannot forward, so it is reported here too — consumption stays
@@ -1025,19 +1099,24 @@ def _scan_items(region: str, *, triage: bool = False) -> tuple[list[Concern], li
                     unrecovered.append(consumed_line.strip())
         else:
             raw = raw_lines[i]
-            if (_MARKER_LIKE.match(raw) or _BRACKETLESS_LIKE.match(raw)
-                    or _ID_OUTSIDE_LIKE.match(raw)):
+            if marker_like:
                 unrecovered.append(raw.strip())
             if raw.strip() and items:
+                if finished and not items[-1][4]:
+                    items[-1][4] = len(items[-1][2])
                 items[-1][2].append(raw)
+                watch.add(raw)
         i += consumed
     out: list[Concern] = []
     has_id = _id_flags(
         [item[1] for item in items], [item[3] for item in items], triage
     )
-    for (priority, region_label, parts, _), numbered in zip(items, has_id):
+    for (priority, region_label, parts, _, own_rows), numbered in zip(items, has_id):
         body = _join_body(parts)
-        disposition, verdict, improves, worsens, effort = _parse_trailer(body)
+        # `_join_body` only ever appends, so this is an exact prefix of `body`.
+        own_length = len(_join_body(parts[:own_rows]))
+        disposition, verdict, improves, worsens, effort = _parse_trailer(
+            body[:own_length] if own_length else body)
         out.append(
             Concern(
                 _norm_priority(priority),
@@ -1049,6 +1128,7 @@ def _scan_items(region: str, *, triage: bool = False) -> tuple[list[Concern], li
                 worsens,
                 effort,
                 split_region_id(region_label)[0] if numbered else "",
+                own_length,
             )
         )
     return out, unrecovered
@@ -1481,47 +1561,83 @@ def rejoin_soft_wraps(text: str, pane_width: int) -> str | None:
        this, a header exactly W (or W-1) wide is glued to a following hard line
        of stray prose, and :func:`is_metadata_only_block` certifies the result
        as a clean round (reproduced at W = 31 and 32);
-    3. previous row is exactly ``W`` cells → soft wrap mid-row: join with ``""``;
-    4. previous row is ``W-1`` and the next row starts with a double-width
+    3. it looks like a marker (:func:`_looks_like_marker`) and the body so far
+       ends in a finished trailer (:class:`_TrailerWatch`) → new line. Glued, it
+       would hand its own trailer to the concern before it. In an unfinished
+       body the row may be a quotation the pane wrapped, so rules 4-7 apply;
+    4. previous row is exactly ``W`` cells → soft wrap mid-row: join with ``""``;
+    5. previous row is ``W-1`` and the next row starts with a double-width
        character → the character was pushed: join with ``""``;
-    5. previous row is ``W-1`` and does not end in an intra-token break → a wrap
+    6. previous row is ``W-1`` and does not end in an intra-token break → a wrap
        on a space that tmux trimmed: join with ``" "``, which is what ``-J``
        produces. Were the row really a hard line, a space is also what
        :func:`_join_sep` would put back for a body continuation;
-    6. otherwise → new line, and the parser's own continuation rule applies.
+    7. otherwise → new line, and the parser's own continuation rule applies.
 
     **Residuals.** A HARD line exactly ``W`` or ``W-1`` cells wide followed by
     plain prose is joined as though it wrapped — a body-text difference only,
-    since structural starts always break. And a pane that SHRANK between
+    since structural starts always break. A soft wrap that falls exactly between
+    a quoted finished trailer and a quoted marker breaks by rule 3. And a pane that SHRANK between
     discovery and capture reports a width larger than its rows were wrapped at:
     no row reaches ``W`` or ``W-1``, nothing is joined, and that one tick reads
     the text unrepaired (dispositions can be lost) until the next correctly
     sized refresh. Detecting it would need the real width — a tmux read per
     shadow, which is exactly what reading the tick capture avoids.
     """
+    return _rejoin_rows(text, pane_width)[0]
+
+
+def _rejoin_rows(
+    text: str, pane_width: int, *, split_outside: bool = False
+) -> "tuple[str | None, bool]":
+    """:func:`rejoin_soft_wraps`, plus whether another reading is possible.
+
+    The second value is True when a row was about to be glued inside the bracket
+    of an outside-id marker (``- 2 [high | lab`` / ``el] …``). A hard break there
+    produces the same rows, and only the glued form is a concern.
+    ``split_outside`` gives that other reading: it keeps the break. The two
+    texts differ exactly when the value is True, so a caller needs the second
+    pass only then.
+    """
     if pane_width < 1:
-        return None
+        return None, False
     rows = text.split("\n")
     widths = [_cell_width(row) for row in rows]
     if any(w > pane_width for w in widths):
-        return None
+        return None, False
     lines: list[str] = [rows[0]]
+    ambiguous = False
+    watch = _TrailerWatch()
+    watch.add(rows[0])
     for prev_width, prev_row, row in zip(widths, rows, rows[1:]):
         current = lines[-1]
-        if (_STRUCTURAL_START.match(row) or _WHOLE_FENCE.match(current)
-                or _is_complete_header(current)):
-            lines.append(row)
+        sep: str | None = None  # None = the row starts a new line
+        if _STRUCTURAL_START.match(row):
+            watch.reset()
+        elif _WHOLE_FENCE.match(current) or _is_complete_header(current):
+            pass
+        elif _looks_like_marker(row) and watch.finished():
+            pass
         elif prev_width == pane_width:
-            lines[-1] = current + row
+            sep = ""
         elif (prev_width == pane_width - 1 and row
               and _cell_width(row[0]) == 2):
-            lines[-1] = current + row
+            sep = ""
         elif (prev_width == pane_width - 1 and prev_row
               and not _INTRA_TOKEN_BREAK.search(prev_row[-2:])):
-            lines[-1] = current + " " + row
-        else:
+            sep = " "
+        if (sep is not None and "]" not in current
+                and _ID_OUTSIDE_LIKE.match(current)):
+            ambiguous = True
+            if split_outside:
+                sep = None
+        if sep is None:
             lines.append(row)
-    return "\n".join(lines)
+            watch.add(row)
+        else:
+            watch.extend(current, sep + row)
+            lines[-1] = current + sep + row
+    return "\n".join(lines), ambiguous
 
 
 def round_identity(text: str) -> "tuple[int, str] | None":
@@ -1569,6 +1685,19 @@ class RawConcernView(NamedTuple):
     text: str
 
 
+def _count_block(text: str, region: str) -> ConcernTally:
+    """The picker's count of ``region``, the newest block of ``text``."""
+    items = _scan_items(region)[0]
+    if not items:
+        return (ConcernTally(TALLY_COUNTED) if is_metadata_only_block(text)
+                else _UNREADABLE)
+    return ConcernTally(
+        TALLY_COUNTED,
+        actionable=sum(1 for c in items if needs_addressing(c)),
+        blocking=sum(1 for c in items if c.disposition == "blocking"),
+    )
+
+
 def read_raw_concerns(raw_text: str, pane_width: int) -> RawConcernView:
     """Count the newest block of a raw tick capture, for display only (t2526).
 
@@ -1582,8 +1711,10 @@ def read_raw_concerns(raw_text: str, pane_width: int) -> RawConcernView:
     - ``None`` — no complete block: none at all, or the newest one is still
       streaming (the :func:`concern_block_signature` rule);
     - ``unreadable`` — a block is present but cannot be read from here: its
-      head is clipped, the rejoin was untrustworthy, or nothing parsed (all
-      markers malformed, stray prose, an empty block);
+      head is clipped, the rejoin was untrustworthy, nothing parsed (all
+      markers malformed, stray prose, an empty block), or an outside-id marker
+      whose bracket breaks at the pane's edge allows two readings with
+      different counts;
     - ``counted(0, 0)`` — a certified clean round (:func:`is_metadata_only_block`);
     - ``counted(actionable, blocking)`` — the PICKER's count: parsed items for
       which :func:`needs_addressing` holds. :func:`unrecovered_markers`
@@ -1592,7 +1723,7 @@ def read_raw_concerns(raw_text: str, pane_width: int) -> RawConcernView:
       the item AND reported as lost), and the toast does not count them either.
     """
     stripped = strip_ansi(raw_text)
-    joined = rejoin_soft_wraps(stripped, pane_width)
+    joined, ambiguous = _rejoin_rows(stripped, pane_width)
     text = joined if joined is not None else stripped
     identity = round_identity(text)
     region = _last_block_region(text, require_close=True)
@@ -1601,19 +1732,13 @@ def read_raw_concerns(raw_text: str, pane_width: int) -> RawConcernView:
         return RawConcernView(tally, identity, text)
     if joined is None:
         return RawConcernView(_UNREADABLE, None, text)
-    items = _scan_items(region)[0]
-    if not items:
-        tally = (ConcernTally(TALLY_COUNTED) if is_metadata_only_block(text)
-                 else _UNREADABLE)
-        return RawConcernView(tally, identity, text)
-    return RawConcernView(
-        ConcernTally(
-            TALLY_COUNTED,
-            actionable=sum(1 for c in items if needs_addressing(c)),
-            blocking=sum(1 for c in items if c.disposition == "blocking"),
-        ),
-        identity, text,
-    )
+    tally = _count_block(text, region)
+    if ambiguous:
+        split = _rejoin_rows(stripped, pane_width, split_outside=True)[0]
+        split_region = _last_block_region(split, require_close=True)
+        if split_region is None or _count_block(split, split_region) != tally:
+            tally = _UNREADABLE
+    return RawConcernView(tally, identity, text)
 
 
 def concern_marker_line(c: Concern) -> str:
