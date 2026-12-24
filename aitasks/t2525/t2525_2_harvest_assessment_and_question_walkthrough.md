@@ -49,6 +49,9 @@ of model calls.
 The result is a **pending question** per follow-up in the sitrep todo list —
 nothing is asked at harvest time.
 
+Manual-verification follow-ups get no assessment and no question, the same default
+as `/aitask-priority` (t2525_5).
+
 **Never ask twice.** Harvest records a run's follow-ups before the user can run
 `/aitask-priority` on them, so both routes see the same tasks. A user decision in
 t2525_1's record settles the question whichever route it came from:
@@ -94,7 +97,8 @@ through the pending priority questions:
 
 ## Acceptance
 
-- After harvesting a run that created follow-ups, each has a saved description,
+- After harvesting a run that created follow-ups, each one except
+  manual-verification tasks has a saved description,
   a recorded recommendation and a pending question; no task file changed.
 - The shortcut presents them in the stated order and applies a priority only
   after a confirmation.

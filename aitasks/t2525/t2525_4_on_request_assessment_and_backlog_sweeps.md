@@ -24,6 +24,8 @@ sitrep a shortcut for one named task.
 - **Scoped sweep**: a shortcut that assesses a set of pending tasks selected
   by label, task family (anchor / parent), age, or relevance to current work
   (related to what is in flight or to a ranked direction). Scopes combine.
+  Manual-verification follow-ups are left out unless the scope asks for them, as in
+  t2525_5.
 - **Reuse**: an existing assessment whose basis is still valid is reused, not
   regenerated; a stale one is refreshed. The sweep reports how many were
   reused / refreshed / new.
