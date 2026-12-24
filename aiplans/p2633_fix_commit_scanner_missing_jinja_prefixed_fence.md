@@ -107,3 +107,64 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24)
+- **Requested by user:** verify and fix a review concern. `is_fence` accepted any
+  triple backticks after a leading Jinja tag, so a triple-backtick *inline span*
+  holding an unscoped `git commit` was swallowed as a fence line. `HEAD` reported
+  that command.
+- **Changes made:** confirmed with a scratch template. A fence line now allows no
+  further backtick after its opening run (the CommonMark rule). It applies to
+  every fence line, tagged or not, because the original pattern misread an
+  untagged span at the start of a line in the same way. The 641 scanned files give
+  identical candidate lines with and without the extra rule. New fixture
+  `mdp_triple_tick_span.md` covers both forms, and the seam-4 count pin is now 16.
+- **Files affected:** `tests/test_no_unscoped_task_commit.sh`
+
+### Change Request 2 (2026-12-24)
+- **Requested by user:** verify and fix a review concern. An inline span after a
+  `{{ … }}` expression that wraps onto the next line has no closing backticks on
+  its first line, so it was still taken for a fence and its command was skipped.
+- **Changes made:** confirmed with a scratch template. The expression prefix is now
+  only `{{ indent }}`, which prints whitespace. It is the only expression placed
+  before a fence in the scanned files. Any other expression may print text, and
+  backticks after text open an inline span. `{% … %}` tags print nothing and stay
+  accepted. The 641 scanned files give identical candidate lines. The wrapped span
+  was added to `mdp_triple_tick_span.md`, and the seam-4 count pin is now 17.
+- **Files affected:** `tests/test_no_unscoped_task_commit.sh`
+
+### Change Request 3 (2026-12-24)
+- **Requested by user:** verify and fix a review concern. `{% include %}` can print
+  prose, so a wrapped inline span after it was still taken for a fence.
+- **Changes made:** valid; the claim in Change Request 2 that `{% … %}` tags print
+  nothing was wrong. Only the conditional tags (`if`, `elif`, `else`, `endif`) are
+  skipped now, plus `{{ indent }}`. The conditional tags are the only `{% … %}`
+  tags placed before a fence in the scanned files. `is_fence` strips these prefixes
+  one at a time and tests what is left. The 641 scanned files give identical
+  candidate lines. The include case was added to `mdp_triple_tick_span.md`, and the
+  seam-4 count pin is now 18.
+- **Files affected:** `tests/test_no_unscoped_task_commit.sh`
+
+## Final Implementation Notes
+- **Actual work done:** `MD_JOIN_AWK` in `tests/test_no_unscoped_task_commit.sh`
+  uses one `is_fence` function at both places that test for a fence line. It strips
+  leading `{% if/elif/else/endif %}` tags and `{{ indent }}`, then requires a
+  backtick run with no further backtick on the line. Five seam-4 fixtures and nine
+  assertions were added, and the count pin went from 10 to 18.
+  Full run: 112 passed, 0 failed (baseline: 102 passed, 1 failed).
+- **Deviations from plan:** the plan skipped every leading `{% … %}` and `{{ … }}`
+  tag. Review showed that this hid commands in inline spans that HEAD reported, so
+  the accepted prefixes were narrowed to those that cannot print text, and a fence
+  line may hold no second backtick run (Change Requests 1 to 3).
+- **Files added during implementation:** None
+- **Issues encountered:** the first pattern regressed detection in three ways: a
+  closed inline span, a span wrapped after an expression, and one wrapped after an
+  include. Each has a fixture. Six variants of the scanner were run in a scratch
+  directory, and each added only the failures expected for it, compared by name.
+- **Key decisions:** an unknown tag before backticks is read as prose, as before
+  this change. A fence behind such a tag is therefore still missed, and the prefix
+  list must be extended if one appears in the scanned files.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
