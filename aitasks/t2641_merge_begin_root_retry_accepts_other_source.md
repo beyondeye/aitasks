@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798132412234-5a465782
+priority_reasons: [edge_case]
+priority_explanation: "No known caller repeats a merge in the main checkout with a different source branch."
+priority_verified_at: 2026-12-24 19:13
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 600
 followup_kind: upstream_defect
 created_at: 2026-12-24 19:09
-updated_at: 2026-12-24 19:09
+updated_at: 2026-12-24 19:13
 ---
 
 ## Origin
