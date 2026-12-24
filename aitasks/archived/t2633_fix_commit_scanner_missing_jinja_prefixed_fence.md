@@ -68,3 +68,7 @@ Let the fence pattern accept leading Jinja tags (`{% … %}`), and add fixtures 
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2633/risk_evaluated_2026-12-24T17:16:37Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-24T17:17:06Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_83b282628d8a4ed0
