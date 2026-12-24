@@ -1,0 +1,29 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [trails, skills]
+gates: [risk_evaluated]
+anchor: 2525
+followup_kind: upstream_defect
+created_at: 2026-12-24 18:40
+updated_at: 2026-12-24 18:40
+---
+
+## Origin
+
+Spawned from t2525_8 during Step 8b review.
+
+## Upstream defect
+
+- `.claude/skills/aitask-trail/SKILL.md.j2` (refresh, Step 3.3 and Step 3.5) — Step 3.3 tells the agent to record a disproved premise as a `premise_invalidated` entry in `freshness.drift_reasons`, but Step 3.5 writes `freshness.state: "current"` with the consumed reasons removed, and the schema describes that list as empty when the state is current, so the fact has nowhere to go
+
+## Diagnostic context
+
+Reported by fresh agents that followed the rendered refresh flow in the live trials of t2525_8. Following both steps drops the evidence for the disproved premise from the version that is written. The text predates t2525_8.
+
+## Suggested fix
+
+Decide where the fact should be kept, then make both steps say the same. One option is to treat it as consumed by the refresh, like every other drift reason: show it in the diff-style summary, and state it in the affected wave's narrative or the entry's `caveats`. Regenerate the goldens and update the contract test and `aidocs/implementation_trail_design.md` if they describe the old behaviour.
