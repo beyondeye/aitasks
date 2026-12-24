@@ -65,3 +65,5 @@ Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since 
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-24T17:23:13Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-24T17:41:24Z status=pass attempt=1 type=human
