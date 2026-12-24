@@ -1,0 +1,31 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [test_infrastructure]
+gates: [risk_evaluated]
+anchor: 2525
+followup_kind: upstream_defect
+created_at: 2026-12-24 19:05
+updated_at: 2026-12-24 19:05
+---
+
+## Origin
+
+Spawned from t2525_1 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_bounded_run.py:250` — `test_keyboard_interrupt_kills_the_child` requires the default SIGINT handler, so it always fails when the test run is started with SIGINT ignored.
+
+## Diagnostic context
+
+The test asserts `signal.getsignal(signal.SIGINT) is signal.default_int_handler` after `run_bounded` returns, to prove that the SIGINT shield was restored. Python installs that handler only when SIGINT is not ignored at start. A non-interactive shell starts its `&` jobs with SIGINT ignored, so a Python suite started that way (parallel shards from a script, for example) fails this one test every time.
+
+Confirmed on 2026-12-24 by running only this test in a child process: with the default SIGINT it passes, with SIGINT set to `SIG_IGN` before the start it fails. The t2525_1 change does not touch this code; the same failure was in its baseline, before any edit.
+
+## Suggested fix
+
+Compare with the handler that was in place before the call instead of with `default_int_handler`, or install `default_int_handler` in the test's setup and restore the previous one afterwards. Keep the assertion that the shield is restored, and run the test once with SIGINT ignored to prove the fix.
