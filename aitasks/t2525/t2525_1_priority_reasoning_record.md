@@ -85,3 +85,5 @@ level is never a bare word. Everything lives in the task's frontmatter.
 > **✅ gate:plan_approved** run=2026-12-24T13:29:22Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-24T14:19:22Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-24T16:55:46Z status=pass attempt=1 type=human
