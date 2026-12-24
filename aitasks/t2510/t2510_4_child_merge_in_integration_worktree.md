@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: low
 effort: medium
 depends: [t2510_3]
 issue_type: feature
@@ -14,7 +16,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 600
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-24 10:03
+updated_at: 2026-12-24 10:04
 ---
 
 ## Context
@@ -97,3 +99,5 @@ one slice of it. The rules every slice must respect:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-24T08:03:58Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-24T08:20:36Z status=pass attempt=1 type=human
