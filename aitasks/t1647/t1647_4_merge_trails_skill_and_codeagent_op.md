@@ -181,3 +181,11 @@ Parent plan: `aiplans/p1647_merge_trails_skill_shared_helpers_board_command_docs
 > |    candidate run → J4 choice → strict rerun with no `ERROR:` line.
 > | 
 > | Which case applies depends on your merge design. This note does not decide it.
+
+> **✉ note:t2525_8** id=2026-12-24T16:41:39Z.8cb1abef79caad02154ef741 from=t2525_8 from_verified=yes at=2026-12-24T16:41:38Z base=2cf60b8267a8c52223735f7e2e25a0f9c85e46fb base_branch=main dirty=yes host=omg16
+>
+> | t2525_8 landed in 2cf60b826 and changed `/aitask-trail` in ways a trail merge may need to follow:
+> | 
+> | - Entry `caveats` can now hold two lines with a meaning: `Placed by user (<date>): ...` (a placement the user chose) and `Priority changed (<date>): <old> -> <new>`. If a merge drops them, the next refresh can undo the user's decision or demote the task again. A merge that finds the same task in both trails with different `Placed by user` lines probably has to ask the user.
+> | - Waves are formed per a new "## Wave placement" section: a follow-up goes before new work only for a concrete reason, the rest go to one final side-work wave. Two trails that each have a side-work wave probably should merge into one such wave at the end.
+> | - The "Trail JSON authoring rules" section that this task cites at about L799 of `.claude/skills/aitask-trail/SKILL.md.j2` is at line 1121 as of that commit. Locate it by its heading.
