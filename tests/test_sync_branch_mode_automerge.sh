@@ -1523,6 +1523,177 @@ else
 fi
 rm -rf "$TMP20m"
 
+# --- Tests 21-22: the priority group ---
+#
+# The group merges only when git reports a conflict and calls the driver, so both
+# halves are tested here with the real writer (aitask_update.sh) on both machines:
+# that two diverging changes always conflict, and that one side's whole group is
+# what survives.
+
+PRIO_TASK="aitasks/t1_sample.md"
+PRIO_BASE='---
+priority: medium
+priority_changed_at: 1766561460000-00000000
+priority_reasons: [cleanup]
+priority_explanation: "Same words on both sides."
+effort: medium
+depends: []
+issue_type: feature
+status: Ready
+labels: [ui]
+created_at: 2026-01-01 09:00
+updated_at: 2026-01-01 10:00
+---
+
+Task body stays the same'
+
+# Both machines start from PRIO_BASE; echoes the tmpdir.
+setup_priority_repos() {
+    local tmpdir
+    tmpdir="$(setup_branch_mode_repos)"
+    (
+        cd "$tmpdir/local/.aitask-data" || exit 1
+        git config user.email test@test.com
+        git config user.name Test
+        git fetch -q origin
+        git reset -q --hard origin/aitask-data
+        mkdir -p aitasks/metadata
+        echo feature > aitasks/metadata/task_types.txt
+        printf 'api\nui\n' > aitasks/metadata/labels.txt
+        printf '%s\n' "$PRIO_BASE" > "$PRIO_TASK"
+        git add -A && git commit -q -m "priority base" && git push -q
+        cd "$tmpdir/pc2" && git pull -q
+    ) >/dev/null 2>&1
+    echo "$tmpdir"
+}
+
+# prio_update <data dir> <update args...>
+prio_update() {
+    local dir="$1"; shift
+    ( cd "$dir" && TASK_DIR=aitasks "$PROJECT_DIR/.aitask-scripts/aitask_update.sh" \
+        --batch 1 "$@" --silent ) >/dev/null 2>&1
+}
+# prio_force <data dir> <field> <value> -- overwrite a line the writer stamped.
+prio_force() {
+    sed "s/^$2: .*/$2: $3/" "$1/$PRIO_TASK" > "$1/forced" && mv "$1/forced" "$1/$PRIO_TASK"
+}
+prio_commit() { git -C "$1" commit -q -am "$2" >/dev/null 2>&1; }
+# The group's lines. The shell writer quotes the explanation and the merge's YAML
+# writer does not need to: same value, so the quotes are left out.
+prio_group() { grep '^priority' "$1" | tr -d '"'; }
+
+# One side lowers the level and keeps the reasoning; the other confirms the old
+# level. Everything but the stamp suffix is forced equal, so nothing else can
+# cause the conflict.
+# prio_diverge <tmpdir> <local suffix> <pc2 suffix>
+prio_diverge() {
+    local l="$1/local/.aitask-data" r="$1/pc2"
+    prio_update "$l" --priority low --priority-reasons cleanup \
+        --priority-explanation "Same words on both sides."
+    prio_update "$r" --priority-verified-at "2026-01-01 10:00"
+    prio_force "$l" priority_changed_at "1766561460123-$2"
+    prio_force "$r" priority_changed_at "1766561460123-$3"
+    prio_force "$l" updated_at "2026-01-01 10:00"
+    prio_force "$r" updated_at "2026-01-01 10:00"
+    PRIO_LOCAL="$(prio_group "$l/$PRIO_TASK")"
+    PRIO_PC2="$(prio_group "$r/$PRIO_TASK")"
+    prio_commit "$l" "local: priority"
+    prio_commit "$r" "pc2: confirm"
+    git -C "$r" push -q 2>/dev/null
+}
+
+echo "--- Test 21: a new level and a confirmation of the old one never mix ---"
+for case21 in "local:bbbbbbbb:aaaaaaaa" "pc2:aaaaaaaa:bbbbbbbb"; do
+    IFS=: read -r winner suffix_l suffix_r <<< "$case21"
+    TMP21="$(setup_priority_repos)"
+    prio_diverge "$TMP21" "$suffix_l" "$suffix_r"
+    assert_contains "21 [$winner]: fixture: one side is confirmed" "priority_verified_at" "$PRIO_PC2"
+    assert_not_contains "21 [$winner]: fixture: the other is not" "priority_verified_at" "$PRIO_LOCAL"
+    output=$(cd "$TMP21/local" && ./ait sync --batch 2>/dev/null)
+    assert_eq_trim "21 [$winner]: git conflicts and the merge rule resolves it" "AUTOMERGED" "$output"
+    want="$PRIO_LOCAL"; [[ "$winner" == pc2 ]] && want="$PRIO_PC2"
+    assert_eq "21 [$winner]: the higher stamp's whole group survives" \
+        "$want" "$(prio_group "$TMP21/local/.aitask-data/$PRIO_TASK")"
+    rm -rf "$TMP21"
+done
+
+# Control 1: without the stamp lines git merges the same two edits by itself, into
+# a level nobody confirmed that carries the other side's confirmation.
+CTL21="$(mktemp -d)"
+grep -v '^priority_changed_at' <<< "$PRIO_BASE" > "$CTL21/base"
+sed 's/^priority: .*/priority: low/' "$CTL21/base" > "$CTL21/ours"
+awk '{print} /^priority_explanation/{print "priority_verified_at: 2026-01-01 10:00"}' \
+    "$CTL21/base" > "$CTL21/theirs"
+ctl_rc=0
+ctl_out="$(git merge-file -p "$CTL21/ours" "$CTL21/base" "$CTL21/theirs" 2>/dev/null)" || ctl_rc=$?
+assert_eq "21 control: without a stamp git merges cleanly" "0" "$ctl_rc"
+assert_contains "21 control: ...the new level" "priority: low" "$ctl_out"
+assert_contains "21 control: ...with the other side's date" "priority_verified_at" "$ctl_out"
+rm -rf "$CTL21"
+
+# Control 2: the conflicted text really is unsafe. A driver that resolves the group
+# from it, where git has already placed the date on both sides, mixes the two.
+TMP21m="$(setup_priority_repos)"
+f21m="$TMP21m/local/.aitask-scripts/board/aitask_merge.py"
+sed 's/^        whole_sides=whole_sides,$/        whole_sides=None,/' "$f21m" > "$f21m.new" && mv "$f21m.new" "$f21m"
+assert_contains "21 mutant: installed" "whole_sides=None," "$(cat "$f21m")"
+git -C "$TMP21m/local" commit -q -am mutant >/dev/null 2>&1
+prio_diverge "$TMP21m" bbbbbbbb aaaaaaaa
+output=$(cd "$TMP21m/local" && ./ait sync --batch 2>/dev/null)
+assert_eq_trim "21 mutant: still resolves" "AUTOMERGED" "$output"
+mixed="$(prio_group "$TMP21m/local/.aitask-data/$PRIO_TASK")"
+assert_contains "21 mutant: the unconfirmed level..." "priority: low" "$mixed"
+assert_contains "21 mutant: ...reads as confirmed" "priority_verified_at" "$mixed"
+rm -rf "$TMP21m"
+
+# So a side that cannot be read keeps the conflict; nothing is resolved from the
+# conflicted text. The git shim fails only the read of that one index stage.
+for stage21 in 2 3; do
+    TMP21f="$(setup_priority_repos)"
+    prio_diverge "$TMP21f" bbbbbbbb aaaaaaaa
+    mkdir -p "$TMP21f/shim"
+    cat > "$TMP21f/shim/git" <<SHIMEOF
+#!/usr/bin/env bash
+for _a in "\$@"; do
+    [[ "\$_a" == ":$stage21:"* ]] && { echo hit >> "$TMP21f/shim/hits"; exit 128; }
+done
+exec "$(command -v git)" "\$@"
+SHIMEOF
+    chmod +x "$TMP21f/shim/git"
+    output=$(cd "$TMP21f/local" && PATH="$TMP21f/shim:$PATH" ./ait sync --batch 2>"$TMP21f/err")
+    assert_contains "21 [stage $stage21 unreadable]: the shim was reached" "hit" "$(cat "$TMP21f/shim/hits" 2>/dev/null)"
+    assert_eq_trim "21 [stage $stage21 unreadable]: reported as a conflict" "CONFLICT:$PRIO_TASK" "$output"
+    assert_contains "21 [stage $stage21 unreadable]: and says why" "could not read both sides" "$(cat "$TMP21f/err")"
+    assert_eq "21 [stage $stage21 unreadable]: the local priority is untouched" \
+        "$PRIO_LOCAL" "$(prio_group "$TMP21f/local/.aitask-data/$PRIO_TASK")"
+    rm -rf "$TMP21f"
+done
+
+echo "--- Test 22: the later priority wins over a later unrelated edit ---"
+for later in pc2 local; do
+    TMP22="$(setup_priority_repos)"
+    dl="$TMP22/local/.aitask-data"; dr="$TMP22/pc2"
+    if [[ "$later" == pc2 ]]; then old="$dl"; new="$dr"; else old="$dr"; new="$dl"; fi
+    prio_update "$old" --priority low
+    sleep 0.05
+    prio_update "$new" --priority high --priority-verified-at now
+    prio_update "$old" --add-label api
+    prio_force "$old" updated_at "2030-01-01 10:00"
+    want="$(prio_group "$new/$PRIO_TASK")"
+    prio_commit "$dl" "local"; prio_commit "$dr" "pc2"
+    git -C "$dr" push -q 2>/dev/null
+    output=$(cd "$TMP22/local" && ./ait sync --batch 2>/dev/null)
+    assert_eq_trim "22 [$later later]: resolved" "AUTOMERGED" "$output"
+    assert_contains "22 [$later later]: fixture: the later level is high" "priority: high" "$want"
+    assert_eq "22 [$later later]: the later priority change survives whole" \
+        "$want" "$(prio_group "$dl/$PRIO_TASK")"
+    assert_contains "22 [$later later]: the label edit survives too" "api" "$(grep '^labels' "$dl/$PRIO_TASK")"
+    git -C "$dr" pull -q 2>/dev/null
+    assert_eq "22 [$later later]: both machines hold the same file" \
+        "$(cat "$dl/$PRIO_TASK")" "$(cat "$dr/$PRIO_TASK")"
+    rm -rf "$TMP22"
+done
+
 # --- Summary ---
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed (of $TOTAL) ==="

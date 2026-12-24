@@ -55,6 +55,16 @@ run_merge() {
     (cd "$PROJECT_DIR/.aitask-scripts/board" && "$TEST_PYTHON" aitask_merge.py "$file" "$@") 2>/dev/null
 }
 
+# Write both sides of a conflict that spans the whole file to "$1.ours" and
+# "$1.theirs", as git's index stages 2 and 3 hold them: a diverging priority is
+# resolved only from whole files.
+write_sides() {
+    awk -v o="$1.ours" -v t="$1.theirs" '
+        /^<<<<<<< /{side=o; next} /^\|\|\|\|\|\|\| /{side=""; next}
+        /^=======$/{side=t; next} /^>>>>>>> /{side=""; next}
+        side!=""{print > side}' "$1"
+}
+
 run_merge_with_stderr() {
     local file="$1"
     shift
@@ -135,7 +145,8 @@ boardidx: 80
 ## Task description
 >>>>>>> origin/main
 CONFLICT
-    stdout=$(run_merge "$f" --batch)
+    write_sides "$f"
+    stdout=$(run_merge "$f" --batch --ours-file "$f.ours" --theirs-file "$f.theirs")
     exit_code=$?
     set -e
 
@@ -375,7 +386,24 @@ CONFLICT
 
     local stdout exit_code
     set +e
-    stdout=$(run_merge "$f" --batch)
+    write_sides "$f"
+    # Without the whole sides a diverging priority is not guessed, and a side that
+    # is named but unreadable leaves the conflict exactly as it was.
+    local before
+    before=$(cat "$f")
+    stdout=$(run_merge "$f" --batch --ours-file "$f.ours" --theirs-file "$f.missing")
+    exit_code=$?
+    assert_eq "T7: an unreadable side is an error" "1" "$exit_code"
+    assert_contains "T7: and says so" "ERROR:cannot read both sides" "$stdout"
+    assert_eq "T7: and leaves the conflict in place" "$before" "$(cat "$f")"
+    cp "$f" "$f.bare"
+    stdout=$(run_merge "$f.bare" --batch)
+    exit_code=$?
+    assert_eq "T7: a diverging priority without the sides is an error" "1" "$exit_code"
+    assert_contains "T7: and names what is missing" "ERROR:the priority differs" "$stdout"
+    assert_eq "T7: and leaves that conflict in place" "$before" "$(cat "$f.bare")"
+
+    stdout=$(run_merge "$f" --batch --ours-file "$f.ours" --theirs-file "$f.theirs")
     exit_code=$?
     set -e
 

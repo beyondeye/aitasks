@@ -169,7 +169,7 @@ class TestMergeRules(unittest.TestCase):
         self.assertEqual(sorted(merged["depends"]), ["1", "2", "3"])
         self.assertNotIn("depends", unresolved)
 
-    def test_priority_keeps_remote_batch(self):
+    def test_priority_without_stamps_keeps_remote(self):
         local = {"priority": "high", "updated_at": "2026-01-01"}
         remote = {"priority": "low", "updated_at": "2026-01-01"}
         merged, unresolved = merge_frontmatter(local, remote, batch=True)
@@ -258,6 +258,84 @@ class TestMergeRules(unittest.TestCase):
         self.assertIn("status", unresolved)
         # Unresolved fields use local value as placeholder
         self.assertEqual(merged["status"], "Done")
+
+
+# ---------------------------------------------------------------------------
+# TestPriorityGroup
+# ---------------------------------------------------------------------------
+
+def _group(level, stamp=None, **fields):
+    meta = {"priority": level, "updated_at": "2026-01-01 10:00"}
+    if stamp is not None:
+        meta["priority_changed_at"] = stamp
+    meta.update({f"priority_{k}": v for k, v in fields.items()})
+    return meta
+
+
+class TestPriorityGroup(unittest.TestCase):
+    """The five fields come from one side, the one with the latest change."""
+
+    OLD = "1766561460123-9f3a1c02"
+    NEW = "1766561460124-00000000"
+
+    def _winner(self, local, remote, **kw):
+        merged, unresolved = merge_frontmatter(local, remote, batch=True, **kw)
+        self.assertEqual(unresolved, [])
+        return {k: v for k, v in merged.items() if k.startswith("priority")}
+
+    @staticmethod
+    def _only_group(meta):
+        return {k: v for k, v in meta.items() if k.startswith("priority")}
+
+    def _assert_both_ways(self, winner, loser, **kw):
+        want = self._only_group(winner)
+        self.assertEqual(self._winner(winner, loser, **kw), want)
+        self.assertEqual(self._winner(loser, winner, **kw), want)
+
+    def test_later_change_wins_whole_and_ignores_updated_at(self):
+        older = _group("high", self.OLD, reasons=["cleanup"],
+                       explanation="old", verified_at="2026-01-01 10:00")
+        older["updated_at"] = "2026-12-31 23:59"
+        # The loser's reasons, explanation and date must not survive.
+        self._assert_both_ways(_group("low", self.NEW), older)
+
+    def test_equal_milliseconds_are_ordered_by_suffix(self):
+        self._assert_both_ways(_group("low", "1766561460123-b0000000"),
+                               _group("high", "1766561460123-a0000000"))
+
+    def test_the_only_changed_side_wins_even_with_a_lower_or_no_stamp(self):
+        base = _group("medium", self.NEW, verified_at="2026-01-01 10:00")
+        for changed in (_group("low", self.OLD), _group("low")):
+            self._assert_both_ways(changed, dict(base), base_meta=base)
+
+    def test_the_only_changed_side_may_have_removed_fields(self):
+        base = _group("medium", self.NEW, reasons=["cleanup"])
+        self._assert_both_ways(_group("medium"), dict(base), base_meta=base)
+
+    def test_valid_stamp_beats_a_missing_or_malformed_one(self):
+        for bad in (None, "", "2026-01-01 10:00", 1766561460999, ["x"],
+                    "9999999999999", "9999999999999-XYZ"):
+            with self.subTest(bad=bad):
+                self._assert_both_ways(_group("low", self.OLD),
+                                       _group("high", bad))
+
+    def test_no_valid_stamp_keeps_remote(self):
+        local, remote = _group("high", "junk"), _group("low")
+        self.assertEqual(self._winner(local, remote), {"priority": "low"})
+
+    def test_a_side_without_a_priority_does_not_remove_it(self):
+        self._assert_both_ways(_group("low"), {"updated_at": "2026-01-01"})
+
+    def test_whole_sides_are_used_instead_of_the_conflicted_text(self):
+        # Git already merged the date into both rebuilt sides.
+        local = _group("low", self.NEW, verified_at="2026-01-01 10:00")
+        remote = _group("high", self.OLD, verified_at="2026-01-01 10:00")
+        whole = (_group("low", self.NEW),
+                 _group("high", self.OLD, verified_at="2026-01-01 10:00"))
+        self.assertEqual(self._winner(local, remote, whole_sides=whole),
+                         self._only_group(whole[0]))
+        # Control: without them the mixed group is what survives.
+        self.assertIn("priority_verified_at", self._winner(local, remote))
 
 
 # ---------------------------------------------------------------------------
@@ -699,7 +777,7 @@ class TestMergeBaselineCharacterization(unittest.TestCase):
          "labels", ["api", "backend", "ui"], False),
         ("depends_union_sorted",
          {"depends": ["2"]}, {"depends": ["1"]}, "depends", ["1", "2"], False),
-        ("priority_remote_wins_in_batch",
+        ("priority_without_stamps_remote_wins",
          {"priority": "high"}, {"priority": "low"}, "priority", "low", False),
         ("effort_remote_wins_in_batch",
          {"effort": "low"}, {"effort": "high"}, "effort", "high", False),

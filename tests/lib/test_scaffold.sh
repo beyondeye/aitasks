@@ -68,6 +68,10 @@ if [[ -z "${_AIT_TEST_SCAFFOLD_LOADED:-}" ]]; then
         # exists to prevent.
         copy_py_closure_from "$PROJECT_DIR/.aitask-scripts/lib" \
                              "$repo_dir/.aitask-scripts/lib" followup_kinds
+        # priority_state.py validates aitask_update.sh's --priority-* values, and
+        # on Bash 4 makes the change stamp of every priority write.
+        copy_py_closure_from "$PROJECT_DIR/.aitask-scripts/lib" \
+                             "$repo_dir/.aitask-scripts/lib" priority_state
         # task_yaml.py is the runtime sibling of lib/task_utils.sh's
         # file_references reader (t2209): get_file_references() and its batch
         # reader shell out to it, so -- the same bridge rule as followup_kinds --

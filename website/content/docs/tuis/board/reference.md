@@ -829,7 +829,7 @@ The board reads and displays the following frontmatter fields from task files:
 
 | Field | Type | Editable from Board | Description |
 |-------|------|---------------------|-------------|
-| `priority` | string | Yes (cycle) | `low`, `medium-low`, `medium`, `medium-high`, or `high` |
+| `priority` | string | Yes (cycle) | `low`, `medium-low`, `medium`, `medium-high`, or `high`. Saving a changed priority also records it as confirmed by you, in [`priority_verified_at`]({{< relref "/docs/development/task-format" >}}), and removes the reasons and explanation written for the old one |
 | `effort` | string | Yes (cycle) | `low`, `medium`, or `high` |
 | `risk_code_health` | string | Read-only | `low`, `medium`, or `high`, set by the [risk-evaluation planning step]({{< relref "/docs/workflows/risk-evaluation" >}}). Shown in the task detail's collapsed **Risk** section, only when set |
 | `risk_goal_achievement` | string | Read-only | `low`, `medium`, or `high`, set by the [risk-evaluation planning step]({{< relref "/docs/workflows/risk-evaluation" >}}). Shown in the task detail's collapsed **Risk** section, only when set |

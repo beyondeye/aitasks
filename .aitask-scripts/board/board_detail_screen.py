@@ -49,6 +49,7 @@ from agent_launch_utils import launch_or_focus_codebrowser
 from followup_kinds import (
     FOLLOWUP_KINDS, label_for, marker_for, normalize_followup_kind,
 )
+from priority_state import apply_user_priority
 from shortcuts_mixin import ShortcutsMixin
 from task_levels import LEVELS_ASCENDING, PRIORITY_LEVELS_ASCENDING
 from topic_semantics import _bare_topic_id
@@ -2208,7 +2209,12 @@ class TaskDetailScreen(ShortcutsMixin, ModalScreen):
             return
         # Apply only the changed fields
         for key, value in changed_fields.items():
-            self.task_data.metadata[key] = value
+            if key == "priority":
+                # The user picked this level, so it counts as confirmed.
+                apply_user_priority(self.task_data.metadata,
+                                    self.task_data._original_key_order, value)
+            else:
+                self.task_data.metadata[key] = value
         self.task_data.save_with_timestamp()
         # Update originals to reflect saved state
         for key in self._current_values:

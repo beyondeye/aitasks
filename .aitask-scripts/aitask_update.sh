@@ -35,6 +35,12 @@ TASK_TYPES_FILE="aitasks/metadata/task_types.txt"
 BATCH_MODE=false
 BATCH_TASK_NUM=""
 BATCH_PRIORITY=""
+BATCH_PRIORITY_REASONS=""
+BATCH_PRIORITY_REASONS_SET=false
+BATCH_PRIORITY_EXPLANATION=""
+BATCH_PRIORITY_EXPLANATION_SET=false
+BATCH_PRIORITY_VERIFIED_AT=""
+BATCH_PRIORITY_VERIFIED_AT_SET=false
 # risk is a planning output (set later by the risk-evaluation step), not a
 # creation input — it enters the framework here in update, never in create.
 # Stored as two independent dimensions: code-health and goal-achievement.
@@ -147,6 +153,10 @@ BATCH_COMMIT=false
 
 # Current values (parsed from file)
 CURRENT_PRIORITY=""
+CURRENT_PRIORITY_CHANGED_AT=""
+CURRENT_PRIORITY_REASONS=""
+CURRENT_PRIORITY_EXPLANATION=""
+CURRENT_PRIORITY_VERIFIED_AT=""
 CURRENT_RISK_CODE_HEALTH=""
 CURRENT_RISK_GOAL_ACHIEVEMENT=""
 CURRENT_RISK_MITIGATION_TASKS=""
@@ -237,6 +247,23 @@ issue_type may carry a verifies list):
                          match, as "<sha> @ <YYYY-MM-DD HH:MM>" (use "" to
                          clear). Read by aitask_verification_stale.sh to decide
                          whether the checklist may have gone stale.
+
+Priority record (batch mode):
+  --priority-reasons KINDS
+                         Why the task has its priority (comma-separated,
+                         replaces all; "" clears): edge_case, blocks_in_flight,
+                         correctness_risk, cleanup, user_facing,
+                         enables_planned, current_focus, out_of_focus.
+  --priority-explanation TEXT
+                         The reasons in one line of plain text, at most 500
+                         characters, an emoji counting as two ("" clears).
+  --priority-verified-at TS
+                         When the user confirmed this priority, as
+                         "<YYYY-MM-DD HH:MM>" or "now" ("" clears). Pass it only
+                         after the user has confirmed. A call that changes the
+                         priority, its reasons or its explanation without this
+                         flag clears the date; a changed priority also drops the
+                         old reasons and explanation unless the call sets them.
 
 Deferred-plan marker (batch mode):
   --plan-approved-at TS  Marks the task as "plan approved, implementation
@@ -434,6 +461,9 @@ parse_args() {
         case "$1" in
             --batch) BATCH_MODE=true; shift ;;
             --priority|-p) BATCH_PRIORITY="$2"; shift 2 ;;
+            --priority-reasons) BATCH_PRIORITY_REASONS="$2"; BATCH_PRIORITY_REASONS_SET=true; shift 2 ;;
+            --priority-explanation) BATCH_PRIORITY_EXPLANATION="$2"; BATCH_PRIORITY_EXPLANATION_SET=true; shift 2 ;;
+            --priority-verified-at) BATCH_PRIORITY_VERIFIED_AT="$2"; BATCH_PRIORITY_VERIFIED_AT_SET=true; shift 2 ;;
             --risk-code-health) BATCH_RISK_CODE_HEALTH="$2"; BATCH_RISK_CODE_HEALTH_SET=true; shift 2 ;;
             --risk-goal-achievement) BATCH_RISK_GOAL_ACHIEVEMENT="$2"; BATCH_RISK_GOAL_ACHIEVEMENT_SET=true; shift 2 ;;
             --risk-mitigation-tasks) BATCH_RISK_MITIGATION_TASKS="$2"; BATCH_RISK_MITIGATION_TASKS_SET=true; shift 2 ;;
@@ -573,6 +603,10 @@ parse_yaml_frontmatter() {
 
     # Reset current values
     CURRENT_PRIORITY="medium"
+    CURRENT_PRIORITY_CHANGED_AT=""
+    CURRENT_PRIORITY_REASONS=""
+    CURRENT_PRIORITY_EXPLANATION=""
+    CURRENT_PRIORITY_VERIFIED_AT=""
     # risk has NO default — absent means unset (omit-by-default).
     CURRENT_RISK_CODE_HEALTH=""
     CURRENT_RISK_GOAL_ACHIEVEMENT=""
@@ -669,6 +703,11 @@ parse_yaml_frontmatter() {
 
             case "$key" in
                 priority) CURRENT_PRIORITY="$value" ;;
+                priority_changed_at) CURRENT_PRIORITY_CHANGED_AT="$value" ;;
+                priority_reasons) CURRENT_PRIORITY_REASONS=$(parse_yaml_list "$value") ;;
+                # The raw YAML scalar, quotes included: re-emitted verbatim.
+                priority_explanation) CURRENT_PRIORITY_EXPLANATION="$value" ;;
+                priority_verified_at) CURRENT_PRIORITY_VERIFIED_AT="$value" ;;
                 risk_code_health) CURRENT_RISK_CODE_HEALTH="$value" ;;
                 risk_goal_achievement) CURRENT_RISK_GOAL_ACHIEVEMENT="$value" ;;
                 risk_mitigation_tasks)
@@ -785,6 +824,107 @@ get_timestamp() {
     date '+%Y-%m-%d %H:%M'
 }
 
+# --- Priority group (lib/priority_state.py) ---
+
+# priority_state_py <args...> -- run lib/priority_state.py. Status 3 when no
+# Python is available; otherwise its own (1 = refused, reason on stderr).
+priority_state_py() {
+    local py
+    py="$(resolve_python 2>/dev/null)" || py=""
+    [[ -n "$py" ]] || return 3
+    PYTHONDONTWRITEBYTECODE=1 "$py" "$SCRIPT_DIR/lib/priority_state.py" "$@"
+}
+
+# new_priority_stamp -- "<UTC epoch milliseconds>-<8 hex digits>". Bash 4 has no
+# EPOCHREALTIME; there Python makes the stamp. Never whole seconds: a stamp that
+# loses its milliseconds would order two changes wrongly.
+new_priority_stamp() {
+    local digits="${EPOCHREALTIME:-}"
+    digits="${digits//[!0-9]/}"     # the decimal separator follows the locale
+    if [[ ${#digits} -eq 16 ]]; then
+        printf '%s-%04x%04x\n' "${digits:0:13}" "$RANDOM" "$RANDOM"
+    else
+        priority_state_py --stamp
+    fi
+}
+
+# validate_priority_flag_values -- check the --priority-* values before any file
+# is touched, and replace them with the form that is written.
+validate_priority_flag_values() {
+    local out rc
+    if [[ "$BATCH_PRIORITY_REASONS_SET" == true && -n "$BATCH_PRIORITY_REASONS" ]]; then
+        rc=0
+        out="$(priority_state_py --check-reasons "$BATCH_PRIORITY_REASONS" 2>&1)" || rc=$?
+        [[ $rc -ne 3 ]] || die "Cannot check --priority-reasons: no python interpreter found. Run 'ait setup' to repair it."
+        [[ $rc -eq 0 ]] || die "Invalid --priority-reasons: $out"
+        BATCH_PRIORITY_REASONS="$out"
+    fi
+    if [[ "$BATCH_PRIORITY_EXPLANATION_SET" == true && -n "$BATCH_PRIORITY_EXPLANATION" ]]; then
+        rc=0
+        out="$(priority_state_py --quote-explanation "$BATCH_PRIORITY_EXPLANATION" 2>&1)" || rc=$?
+        [[ $rc -ne 3 ]] || die "Cannot check --priority-explanation: no python interpreter found. Run 'ait setup' to repair it."
+        [[ $rc -eq 0 ]] || die "Invalid --priority-explanation: $out"
+        BATCH_PRIORITY_EXPLANATION="$out"
+    fi
+    if [[ "$BATCH_PRIORITY_VERIFIED_AT_SET" == true && -n "$BATCH_PRIORITY_VERIFIED_AT" \
+            && "$BATCH_PRIORITY_VERIFIED_AT" != "now" ]]; then
+        # Checked by the reader's own rule: a date it does not accept, such as
+        # 30 February, would read as "nobody confirmed this".
+        rc=0
+        priority_state_py --check-date "$BATCH_PRIORITY_VERIFIED_AT" >/dev/null 2>&1 || rc=$?
+        [[ $rc -ne 3 ]] || die "Cannot check --priority-verified-at: no python interpreter found. Run 'ait setup' to repair it."
+        [[ $rc -eq 0 ]] || die "Invalid --priority-verified-at value: '$BATCH_PRIORITY_VERIFIED_AT' (expected \"now\", \"\" to clear, or a valid \"YYYY-MM-DD HH:MM\")"
+    fi
+}
+
+# resolve_priority_group <resulting level> -- set PG_* to the values to write, from
+# CURRENT_PRIORITY* and the batch flags. The one place that applies the rule: a
+# write that changes the group clears the verification date unless it sets one, and
+# a changed level also drops the reasons and explanation of the old level. Nothing
+# here guesses whether the user decided; only --priority-verified-at says so.
+# Call it before the first write: it dies when no change stamp can be made.
+resolve_priority_group() {
+    local level="$1" changed=false
+    PG_CHANGED_AT="$CURRENT_PRIORITY_CHANGED_AT"
+    PG_REASONS="$CURRENT_PRIORITY_REASONS"
+    PG_EXPLANATION="$CURRENT_PRIORITY_EXPLANATION"
+    PG_VERIFIED_AT="$CURRENT_PRIORITY_VERIFIED_AT"
+    if [[ "$level" != "$CURRENT_PRIORITY" ]]; then
+        changed=true
+        PG_REASONS=""
+        PG_EXPLANATION=""
+    fi
+    if [[ "$BATCH_MODE" == true && "$BATCH_PRIORITY_REASONS_SET" == true ]]; then
+        PG_REASONS="$BATCH_PRIORITY_REASONS"
+    fi
+    if [[ "$BATCH_MODE" == true && "$BATCH_PRIORITY_EXPLANATION_SET" == true ]]; then
+        PG_EXPLANATION="$BATCH_PRIORITY_EXPLANATION"
+        # The same text again is not a change, however the file quotes it.
+        if [[ -n "$PG_EXPLANATION" && -n "$CURRENT_PRIORITY_EXPLANATION" \
+                && "$(priority_state_py --requote-explanation "$CURRENT_PRIORITY_EXPLANATION" 2>/dev/null)" == "$PG_EXPLANATION" ]]; then
+            PG_EXPLANATION="$CURRENT_PRIORITY_EXPLANATION"
+        fi
+    fi
+    if [[ "$PG_REASONS" != "$CURRENT_PRIORITY_REASONS" \
+            || "$PG_EXPLANATION" != "$CURRENT_PRIORITY_EXPLANATION" ]]; then
+        changed=true
+    fi
+    if [[ "$BATCH_MODE" == true && "$BATCH_PRIORITY_VERIFIED_AT_SET" == true ]]; then
+        PG_VERIFIED_AT="$BATCH_PRIORITY_VERIFIED_AT"
+        [[ "$PG_VERIFIED_AT" == "now" ]] && PG_VERIFIED_AT=$(get_timestamp)
+        # Setting a date is a new confirmation even when no value differs.
+        if [[ -n "$PG_VERIFIED_AT" || -n "$CURRENT_PRIORITY_VERIFIED_AT" ]]; then
+            changed=true
+        fi
+    elif [[ "$changed" == true ]]; then
+        PG_VERIFIED_AT=""
+    fi
+    if [[ "$changed" == true ]]; then
+        PG_CHANGED_AT=$(new_priority_stamp) \
+            || die "Cannot record when the priority changed: this Bash has no millisecond clock and no python interpreter was found. Run 'ait setup' to repair it. Nothing was written."
+    fi
+}
+
 # --- File Writing ---
 
 # extract_frontmatter_block <file> <field> -- print the raw lines of a top-level
@@ -874,6 +1014,12 @@ write_task_file() {
     local integration_base="${38:-}"
     local integration_target="${39:-}"
     local integration_landing="${40:-}"
+    # Appended for the same reason: the priority group, resolved by
+    # resolve_priority_group or carried verbatim. Empty means absent.
+    local priority_changed_at="${41:-}"
+    local priority_reasons="${42:-}"
+    local priority_explanation="${43:-}"
+    local priority_verified_at="${44:-}"
 
     # Preserve the `attachments:` (t1030) and `artifacts:` (t1076_2) blocks
     # verbatim: write_task_file rebuilds frontmatter from a fixed field set and
@@ -906,6 +1052,20 @@ write_task_file() {
     _ait_write_task_file_body() {
         echo "---"
         echo "priority: $priority"
+        # The stamp stays directly after priority: two diverging changes must
+        # touch the same line, or git merges them without asking the merge rule.
+        if [[ -n "$priority_changed_at" ]]; then
+            echo "priority_changed_at: $priority_changed_at"
+        fi
+        if [[ -n "$priority_reasons" ]]; then
+            echo "priority_reasons: $(format_yaml_list "$priority_reasons")"
+        fi
+        if [[ -n "$priority_explanation" ]]; then
+            echo "priority_explanation: $priority_explanation"
+        fi
+        if [[ -n "$priority_verified_at" ]]; then
+            echo "priority_verified_at: $priority_verified_at"
+        fi
         # Only write risk fields if present (planning output; omitted by
         # default). Two independent dimensions, code-health then goal-achievement.
         if [[ -n "$risk_code_health" ]]; then
@@ -1490,6 +1650,10 @@ handle_child_task_completion() {
 
     # Parse parent file
     local saved_priority="$CURRENT_PRIORITY"
+    local saved_priority_changed_at="$CURRENT_PRIORITY_CHANGED_AT"
+    local saved_priority_reasons="$CURRENT_PRIORITY_REASONS"
+    local saved_priority_explanation="$CURRENT_PRIORITY_EXPLANATION"
+    local saved_priority_verified_at="$CURRENT_PRIORITY_VERIFIED_AT"
     local saved_risk_code_health="$CURRENT_RISK_CODE_HEALTH"
     local saved_risk_goal_achievement="$CURRENT_RISK_GOAL_ACHIEVEMENT"
     local saved_risk_mitigation="$CURRENT_RISK_MITIGATION_TASKS"
@@ -1550,7 +1714,9 @@ handle_child_task_completion() {
         "$CURRENT_PLAN_APPROVED_AT" \
         "$CURRENT_PREMISE_BASELINE" \
         "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
-        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
+        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING" \
+        "$CURRENT_PRIORITY_CHANGED_AT" "$CURRENT_PRIORITY_REASONS" \
+        "$CURRENT_PRIORITY_EXPLANATION" "$CURRENT_PRIORITY_VERIFIED_AT"
 
     if [[ -z "$new_children" ]]; then
         success "All children of t$parent_num are complete! Parent can now be completed."
@@ -1560,6 +1726,10 @@ handle_child_task_completion() {
 
     # Restore original values
     CURRENT_PRIORITY="$saved_priority"
+    CURRENT_PRIORITY_CHANGED_AT="$saved_priority_changed_at"
+    CURRENT_PRIORITY_REASONS="$saved_priority_reasons"
+    CURRENT_PRIORITY_EXPLANATION="$saved_priority_explanation"
+    CURRENT_PRIORITY_VERIFIED_AT="$saved_priority_verified_at"
     CURRENT_RISK_CODE_HEALTH="$saved_risk_code_health"
     CURRENT_RISK_GOAL_ACHIEVEMENT="$saved_risk_goal_achievement"
     CURRENT_RISK_MITIGATION_TASKS="$saved_risk_mitigation"
@@ -2227,6 +2397,8 @@ interactive_save_locked() {
     _int_parent=$(parent_rewrite_target "$task_num" "$IS_OUT_STATUS") || _int_prc=$?
     [[ $_int_prc -eq 0 && -n "$_int_parent" ]] && integration_preflight_or_die "$_int_parent"
 
+    resolve_priority_group "$IS_OUT_PRIORITY"
+
     # ---- Every refusal is above this line; every write is below it. ----
     # A refused save leaves labels.txt, the filename and the task untouched.
     if [[ "$IS_LABELS_EDITED" == true && "$IS_OUT_LABELS" == "$IS_MINE_LABELS" ]]; then
@@ -2265,7 +2437,8 @@ interactive_save_locked() {
         "$CURRENT_PLAN_APPROVED_AT" \
         "$CURRENT_PREMISE_BASELINE" \
         "$CURRENT_INTEGRATION_BRANCH" "$CURRENT_INTEGRATION_BASE" \
-        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING"
+        "$CURRENT_INTEGRATION_TARGET" "$CURRENT_INTEGRATION_LANDING" \
+        "$PG_CHANGED_AT" "$PG_REASONS" "$PG_EXPLANATION" "$PG_VERIFIED_AT"
     # This attempt's own copy only; a failed attempt's copy stays for the user.
     if [[ -n "$IS_RECOVERY_FILE" ]]; then
         rm -f "$IS_RECOVERY_FILE"
@@ -2737,6 +2910,9 @@ run_batch_mode() {
     # Check that at least one update is specified
     local has_update=false
     [[ -n "$BATCH_PRIORITY" ]] && has_update=true
+    [[ "$BATCH_PRIORITY_REASONS_SET" == true ]] && has_update=true
+    [[ "$BATCH_PRIORITY_EXPLANATION_SET" == true ]] && has_update=true
+    [[ "$BATCH_PRIORITY_VERIFIED_AT_SET" == true ]] && has_update=true
     [[ "$BATCH_RISK_CODE_HEALTH_SET" == true ]] && has_update=true
     [[ "$BATCH_RISK_GOAL_ACHIEVEMENT_SET" == true ]] && has_update=true
     [[ "$BATCH_RISK_MITIGATION_TASKS_SET" == true ]] && has_update=true
@@ -2828,6 +3004,7 @@ run_batch_mode() {
 
     # Apply updates (use current value if not specified)
     local new_priority="${BATCH_PRIORITY:-$CURRENT_PRIORITY}"
+    resolve_priority_group "$new_priority"
     local new_effort="${BATCH_EFFORT:-$CURRENT_EFFORT}"
 
     # Risk: two scalar planning outputs. Use a BATCH value only when its flag
@@ -3217,7 +3394,8 @@ run_batch_mode() {
         "$new_plan_approved_at" \
         "$new_premise_baseline" \
         "$new_integration_branch" "$new_integration_base" \
-        "$new_integration_target" "$new_integration_landing"
+        "$new_integration_target" "$new_integration_landing" \
+        "$PG_CHANGED_AT" "$PG_REASONS" "$PG_EXPLANATION" "$PG_VERIFIED_AT"
 
     # Handle child task completion (update parent if needed). A foreign
     # --materialize-file target (another task tree, or a loose archived file)
@@ -3554,6 +3732,9 @@ main() {
             die "Invalid followup_kind: $BATCH_FOLLOWUP_KIND (must be one of: $(followup_kinds_pipe 2>/dev/null | tr '|' ' '))"
         fi
     fi
+
+    # The --priority-* values. Same placement rule: before any file is touched.
+    validate_priority_flag_values
 
     # Validate --premise-baseline (t1663_2). Same placement rule as above: after
     # parse_args, before any file (task file or labels.txt) is touched, so a

@@ -199,7 +199,8 @@ The same resolver runs on the task-data pull that happens when you pick a task a
 | `updated_at` | Keep newer | Compares timestamps, keeps the more recent value |
 | `labels` | Union | Merges both lists, deduplicates, and sorts alphabetically |
 | `depends` | Union | Merges both lists, deduplicates, and sorts |
-| `priority`, `effort` | Keep REMOTE (batch) | In batch/automated mode, the remote value wins. In interactive mode, prompts the user |
+| `priority` and its `priority_*` fields | Latest change wins | The five fields are taken together from one side, never mixed. If only one side changed them, that side wins; if both did, the later `priority_changed_at` wins. Without that field on either side, the remote side wins |
+| `effort` | Keep REMOTE (batch) | In batch/automated mode, the remote value wins. In interactive mode, prompts the user |
 | `status` | Implementing wins | If either side has `Implementing`, result is `Implementing`. If both differ and neither is `Implementing`, the conflict is unresolved |
 | Other fields | Same = keep; different = unresolved | Fields with identical values on both sides are kept. Different values cannot be auto-resolved |
 

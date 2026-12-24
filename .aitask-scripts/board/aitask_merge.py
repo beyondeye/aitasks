@@ -42,6 +42,8 @@ from task_yaml import (  # noqa: E402
 from board_groups import normalize_group_slug  # noqa: E402
 from followup_kinds import normalize_followup_kind  # noqa: E402
 from opaque_scalar import normalize_opaque_scalar  # noqa: E402
+from priority_state import (  # noqa: E402
+    PRIORITY_GROUP_FIELDS, group_after_priority, parse_change_stamp)
 # gate_ledger supplies this merger's ONE registered section spec (header,
 # comment, namespace). It is no longer a leaf module — it imports
 # lib/ledger_block.py (t1657_1) — but both are still stdlib-only, and the
@@ -148,7 +150,7 @@ _LIST_UNION_FIELDS = frozenset({"labels", "depends"})
 # discard another checkout's change to it, so a key added to BOARD_KEYS must opt
 # in to its own merge rule rather than inherit this one.
 _KEEP_LOCAL_FIELDS = frozenset(BOARD_LAYOUT_KEYS)
-_PROMPTABLE_FIELDS = frozenset({"priority", "effort"})
+_PROMPTABLE_FIELDS = frozenset({"effort"})
 # Active-gates tuple (t635_33): derived, profile-filtered enforcement state
 # written atomically at claim time. Deliberately NOT in _LIST_UNION_FIELDS
 # (like `gates`, it is computed replace-all — a union would fabricate a set no
@@ -335,6 +337,36 @@ def _resolve_integration_group(local_meta: dict, remote_meta: dict,
     return local_meta, True
 
 
+def _resolve_priority_group(local_meta: dict, remote_meta: dict,
+                            base_meta: dict | None) -> dict:
+    """Return the side whose WHOLE priority group the merge takes.
+
+    The latest priority change wins, whoever made it (lib/priority_state.py). A side
+    that did not change the group since the merge base never wins over one that did,
+    which also covers a text-editor edit without a stamp. Otherwise the higher
+    ``priority_changed_at`` wins; the suffix breaks an exact tie, so the result does
+    not depend on which machine merges. No valid stamp on either side: remote.
+    ``updated_at`` is not used: it moves on every unrelated edit. Never unresolved.
+
+    Both sides must be whole files (git stages 2 and 3), not documents rebuilt from
+    conflict markers: there, git has already merged the lines that did not conflict,
+    so one side's level can stand beside the other side's verification date."""
+    def group(meta):
+        return tuple(meta.get(k) for k in PRIORITY_GROUP_FIELDS)
+
+    if base_meta is not None:
+        if group(local_meta) == group(base_meta):
+            return remote_meta
+        if group(remote_meta) == group(base_meta):
+            return local_meta
+
+    def rank(meta):
+        return ("priority" in meta,
+                parse_change_stamp(meta.get("priority_changed_at")) or (0, ""))
+
+    return local_meta if rank(local_meta) > rank(remote_meta) else remote_meta
+
+
 def _parse_timestamp(ts) -> str:
     """Normalise a timestamp value to a comparable string."""
     return str(ts).strip() if ts else ""
@@ -346,7 +378,7 @@ def _newer_side(local_ts: str, remote_ts: str) -> str:
 
 
 def _prompt_field_choice(field: str, local_val, remote_val, newer: str):
-    """Interactive prompt for priority/effort conflicts."""
+    """Interactive prompt for effort conflicts."""
     print(f"\n{field} conflict ({newer} is newer):", file=sys.stderr)
     print(f"  [l] LOCAL:  {local_val}", file=sys.stderr)
     print(f"  [r] REMOTE: {remote_val} (default)", file=sys.stderr)
@@ -419,14 +451,19 @@ def merge_frontmatter(
     remote_meta: dict,
     batch: bool = False,
     base_meta: dict | None = None,
+    whole_sides: tuple[dict, dict] | None = None,
 ) -> tuple[dict, list[str]]:
     """Apply auto-merge rules to two frontmatter dicts.
 
     ``base_meta`` is the MERGE BASE's frontmatter (git stage 1), supplied by
     ``aitask_sync.sh`` via ``--base-file``. It is used only by
-    ``_BASE_AWARE_FIELDS``; every other rule is unchanged, and passing ``None``
+    ``_BASE_AWARE_FIELDS`` and the groups; every other rule is unchanged, and passing ``None``
     (the default) is behaviour-identical to the pre-t1243_8 three-argument call
     for every field except those.
+
+    ``whole_sides`` is ``(local, remote)`` frontmatter as each side committed it
+    (git stages 2 and 3), used only by the priority group. Omit it only when
+    ``local_meta`` / ``remote_meta`` are themselves whole files.
 
     Returns (merged_metadata, list_of_unresolved_field_names).
     """
@@ -480,7 +517,16 @@ def merge_frontmatter(
         if group_unresolved:
             unresolved.extend(_INTEGRATION_GROUP_FIELDS)
 
+    # Priority group: one side's whole group, the latest change.
+    priority_src = _resolve_priority_group(
+        *(whole_sides or (local_meta, remote_meta)), base_meta)
+    for k in PRIORITY_GROUP_FIELDS:
+        if k in priority_src:
+            merged[k] = priority_src[k]
+
     for key in all_keys:
+        if key in PRIORITY_GROUP_FIELDS:
+            continue  # resolved as a group above
         if key in _ACTIVE_TUPLE_FIELDS:
             continue  # resolved as a group above
         if key in _INTEGRATION_GROUP_FIELDS:
@@ -829,6 +875,17 @@ def merge_body(local_body: str, remote_body: str) -> tuple[str, bool]:
 # Main
 # ---------------------------------------------------------------------------
 
+def _read_frontmatter(path: str | None) -> dict | None:
+    """The frontmatter of a file, or None when not given, unreadable or absent."""
+    if not path:
+        return None
+    try:
+        parsed = parse_frontmatter(Path(path).read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return parsed[0] if parsed else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Auto-merge git conflict markers in aitask files.",
@@ -849,6 +906,18 @@ def main() -> int:
              "Used to resolve base-aware fields by detecting which side "
              "actually changed them; omit it and those fields fail closed to "
              "PARTIAL on divergence.",
+    )
+    parser.add_argument(
+        "--ours-file", dest="ours_file", default=None,
+        help="Path to the whole file of the <<<<<<< side (git stage 2). With "
+             "--theirs-file, used to resolve the priority group; --rebase swaps "
+             "the pair together with the conflict-marker sides. When the "
+             "priority group differs and both are not given, or when one that is "
+             "given cannot be read, that is an error and the file is left as it is.",
+    )
+    parser.add_argument(
+        "--theirs-file", dest="theirs_file", default=None,
+        help="Path to the whole file of the >>>>>>> side (git stage 3).",
     )
     args = parser.parse_args()
 
@@ -892,21 +961,31 @@ def main() -> int:
     # Best-effort by design: an add/add conflict genuinely has no stage 1, so
     # `git show :1:` fails and no path is passed. Base-aware fields then fail
     # closed to PARTIAL rather than guessing.
-    base_meta = None
-    if args.base_file:
-        try:
-            base_parsed = parse_frontmatter(
-                Path(args.base_file).read_text(encoding="utf-8"))
-        except OSError:
-            base_parsed = None
-        if base_parsed:
-            base_meta = base_parsed[0]
+    base_meta = _read_frontmatter(args.base_file)
+
+    # 2c. The two whole sides (git stages 2 and 3). They follow the marker sides,
+    # so --rebase swaps them too. Never fall back to the conflicted text when they
+    # cannot be read: it can hold one side's level beside the other side's date.
+    whole_sides = None
+    if args.ours_file is not None or args.theirs_file is not None:
+        ours_meta = _read_frontmatter(args.ours_file)
+        theirs_meta = _read_frontmatter(args.theirs_file)
+        if ours_meta is None or theirs_meta is None:
+            print("ERROR:cannot read both sides of the conflict", flush=True)
+            return 1
+        whole_sides = ((theirs_meta, ours_meta) if args.rebase
+                       else (ours_meta, theirs_meta))
+    elif any(local_meta.get(k) != remote_meta.get(k) for k in PRIORITY_GROUP_FIELDS):
+        print("ERROR:the priority differs; pass --ours-file and --theirs-file",
+              flush=True)
+        return 1
 
     # 3. Merge frontmatter
     merged_meta, unresolved = merge_frontmatter(
         local_meta, remote_meta,
         batch=args.batch,
         base_meta=base_meta,
+        whole_sides=whole_sides,
     )
 
     # 4. Merge body
@@ -915,7 +994,8 @@ def main() -> int:
         unresolved.append("body")
 
     # 5. Determine key order (union of both sides, local order priority)
-    merged_keys = list(dict.fromkeys(local_keys + remote_keys))
+    merged_keys = group_after_priority(
+        list(dict.fromkeys(local_keys + remote_keys)))
 
     # 6. Write result
     #

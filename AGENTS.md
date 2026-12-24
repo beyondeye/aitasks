@@ -11,6 +11,14 @@ Task files use YAML frontmatter with these fields:
 ```yaml
 ---
 priority: high|medium-high|medium|medium-low|low
+# optional record of why the priority was set: one group, in this order, right
+# after priority (no inline comment on these lines). Set it with `ait update`
+# --priority-reasons / --priority-explanation / --priority-verified-at, the last
+# one only after the user confirmed; never hand-write priority_changed_at
+priority_changed_at: 1766561460123-9f3a1c02
+priority_reasons: [blocks_in_flight, user_facing]
+priority_explanation: "Unblocks the sync work in progress."
+priority_verified_at: 2026-02-01 14:30
 effort: high|medium|low
 depends: [1, 3]
 issue_type: bug|feature|enhancement|chore|documentation|performance|refactor|style|test|manual_verification

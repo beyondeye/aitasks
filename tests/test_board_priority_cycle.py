@@ -261,6 +261,92 @@ class PriorityScreenTests(_BoardBase, bf.PristineTreeMixin, unittest.TestCase):
         self._run(go())
         return out["rows"]
 
+    def test_save_records_the_users_confirmation(self):
+        out = {}
+        # On disk, because Save reloads the file before it applies the edit.
+        path = next(p for p in self._pristine if p.name == MED)
+        text = path.read_text(encoding="utf-8")
+        seeded = text.replace("priority: medium\n",
+                              "priority: medium\npriority_reasons: [cleanup]\n"
+                              "priority_explanation: old words\n", 1)
+        self.assertNotEqual(seeded, text)
+        path.write_text(seeded, encoding="utf-8")
+
+        async def go():
+            app = self.ab.KanbanApp()
+            async with app.run_test(size=(80, 40)) as pilot:
+                await self._settle(pilot)
+                field = await self._open(app, pilot)
+                task = app.screen.task_data
+                self.assertEqual(task.metadata["priority_reasons"], ["cleanup"])
+                app.set_focus(field)
+                await pilot.press("right")
+                await self._settle(pilot)
+                app.screen.save_changes()
+                await self._settle(pilot)
+                out["text"] = task.filepath.read_text(encoding="utf-8")
+
+        self._run(go())
+        lines = out["text"].splitlines()
+        at = next(i for i, l in enumerate(lines) if l.startswith("priority: "))
+        self.assertEqual(lines[at], "priority: medium-high")
+        self.assertRegex(lines[at + 1],
+                         r"^priority_changed_at: \d{13}-[0-9a-f]{8}$")
+        self.assertRegex(lines[at + 2],
+                         r"^priority_verified_at: '?\d{4}-\d\d-\d\d \d\d:\d\d'?$")
+        self.assertNotIn("priority_reasons", out["text"])
+        self.assertNotIn("old words", out["text"])
+
+    def test_save_leaves_the_file_uncommitted_and_revert_restores_it(self):
+        out = {}
+
+        async def go():
+            app = self.ab.KanbanApp()
+            async with app.run_test(size=(80, 40)) as pilot:
+                await self._settle(pilot)
+                field = await self._open(app, pilot)
+                task = app.screen.task_data
+                committed = task.filepath.read_text(encoding="utf-8")
+                app.set_focus(field)
+                await pilot.press("right")
+                await self._settle(pilot)
+                app.screen.save_changes()
+                await self._settle(pilot)
+                saved = task.filepath.read_text(encoding="utf-8")
+                await self._open(app, pilot)
+                app.screen.revert_task()
+                await self._settle(pilot)
+                out.update(committed=committed, saved=saved, task=task,
+                           reverted=task.filepath.read_text(encoding="utf-8"))
+
+        self._run(go())
+        self.assertIn("priority_verified_at", out["saved"])
+        # Revert restores the committed version, so Save had not committed.
+        self.assertEqual(out["reverted"], out["committed"])
+        self.assertNotIn("priority_verified_at", out["reverted"])
+
+    def test_saving_another_field_confirms_nothing(self):
+        out = {}
+
+        async def go():
+            app = self.ab.KanbanApp()
+            async with app.run_test(size=(80, 40)) as pilot:
+                await self._settle(pilot)
+                await self._open(app, pilot)
+                task = app.screen.task_data
+                field = app.screen.query_one("#cf_effort")
+                before = field.current_value
+                app.set_focus(field)
+                await pilot.press("right")
+                await self._settle(pilot)
+                self.assertNotEqual(field.current_value, before)
+                app.screen.save_changes()
+                await self._settle(pilot)
+                out["text"] = task.filepath.read_text(encoding="utf-8")
+
+        self._run(go())
+        self.assertNotIn("priority_", out["text"])
+
     def test_selected_value_visible_at_80_and_44_columns(self):
         for width in (80, 44):
             with self.subTest(width=width):

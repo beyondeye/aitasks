@@ -141,20 +141,31 @@ ait_automerge_files() {
                 # resolved against the repo, not the filesystem. An add/add
                 # conflict has no stage 1; the extraction fails, no flag is
                 # passed, and base-aware fields fail closed to PARTIAL.
-                local base_tmp base_args=()
-                base_tmp="$(mktemp)"
-                if _ait_data_git show ":1:$f" > "$base_tmp" 2>/dev/null; then
-                    base_args=(--base-file "$base_tmp")
-                else
-                    rm -f "$base_tmp"
-                    base_tmp=""
+                #
+                # Stages 2 and 3 are each side's whole file. The priority group
+                # needs them: in the conflicted file git has already merged the
+                # lines that did not conflict, so reading it instead could give
+                # one side's level the other side's verification date. A file
+                # whose sides cannot be read stays a conflict, untouched.
+                local stage_dir base_args=()
+                stage_dir="$(mktemp -d)"
+                if _ait_data_git show ":1:$f" > "$stage_dir/base" 2>/dev/null; then
+                    base_args=(--base-file "$stage_dir/base")
+                fi
+                if ! _ait_data_git show ":2:$f" > "$stage_dir/ours" 2>/dev/null \
+                        || ! _ait_data_git show ":3:$f" > "$stage_dir/theirs" 2>/dev/null; then
+                    warn "auto-merge could not read both sides of $f; left as a conflict"
+                    rm -rf "$stage_dir"
+                    unresolved="${unresolved}${unresolved:+$'\n'}$f"
+                    continue
                 fi
                 # The driver's own stdout ("RESOLVED" / "PARTIAL:...") is
                 # discarded; only its exit status matters here.
                 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$_AIT_AUTOMERGE_LIB_DIR/../board" \
                     "$_AIT_AUTOMERGE_PYTHON" "$_AIT_AUTOMERGE_SCRIPT" "$file_path" \
-                    --batch --rebase ${base_args[@]+"${base_args[@]}"} >/dev/null 2>&1 || merge_exit=$?
-                if [[ -n "$base_tmp" ]]; then rm -f "$base_tmp"; fi
+                    --batch --rebase ${base_args[@]+"${base_args[@]}"} \
+                    --ours-file "$stage_dir/ours" --theirs-file "$stage_dir/theirs" >/dev/null 2>&1 || merge_exit=$?
+                rm -rf "$stage_dir"
                 if [[ $merge_exit -eq 0 ]]; then
                     local add_err add_rc=0
                     add_err="$(_ait_data_git add "$f" 2>&1)" || add_rc=$?

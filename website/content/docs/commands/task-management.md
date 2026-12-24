@@ -234,6 +234,9 @@ ait update --batch 10 --remove-child t10_1      # Remove child from parent
 |--------|-------------|
 | `--batch` | Enable batch mode |
 | `--priority, -p LEVEL` | high, medium-high, medium, medium-low, low |
+| `--priority-reasons KINDS` | Why the task has its priority, comma-separated, replacing all (`""` clears): `edge_case`, `blocks_in_flight`, `correctness_risk`, `cleanup`, `user_facing`, `enables_planned`, `current_focus`, `out_of_focus` |
+| `--priority-explanation TEXT` | The reasons in one line of text, at most 500 characters, an emoji counting as two (`""` clears) |
+| `--priority-verified-at TS` | When you confirmed this priority: `now` or `YYYY-MM-DD HH:MM` (`""` clears). A call that changes the priority, its reasons or its explanation without this option removes the date. A changed priority also removes the old reasons and explanation, unless the same call sets new ones |
 | `--effort, -e LEVEL` | low, medium, high |
 | `--status, -s STATUS` | Ready, Editing, Implementing, Postponed, Done |
 | `--type TYPE` | Issue type from task_types.txt |
