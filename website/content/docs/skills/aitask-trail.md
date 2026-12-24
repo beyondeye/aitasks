@@ -60,11 +60,11 @@ Given a bare handle with no mode flag, the skill asks whether you meant show or 
 
 1. **Resolve scope** — In an attended session, from the argument or by asking what the trail should cover when invoked bare. Scope is recorded as one task, one topic, several topics, or an ad-hoc selection. The headless preview uses task scope.
 2. **Gather** — Reads task and plan state for the scope: status, priority, effort, dependencies, gates, labels, board column, and plan content. Read-only throughout.
-3. **Analyse** — Groups the work into ordered waves, classifies each entry by why it sits where it does, and records the rationale, confidence, and supporting evidence. At `--deep`, also records observations, exclusions, and relations.
+3. **Analyse** — Groups the work into ordered waves, classifies each entry by why it sits where it does, and records the rationale, confidence, and supporting evidence. At `--deep`, also records observations, exclusions, and relations. See [How waves are ordered](#how-waves-are-ordered).
 4. **Review** — Presents the proposed waves and reasoning. Discoveries outside the requested scope are never folded in silently. At `--deep` they are offered as an explicit scope expansion, which restarts the analysis over the wider scope when you accept it; a lite trail names out-of-scope prerequisite work in its overview instead.
 5. **Write once** — On confirmation, stores the trail as a versioned artifact and prints the run summary.
 
-Refresh follows the same shape, beginning from the recorded drift rather than a fresh scope.
+Refresh follows the same shape, beginning from the recorded drift rather than a fresh scope. It also re-checks the place of every unfinished task that is not in progress.
 
 ### The run summary
 
@@ -76,6 +76,21 @@ After a confirmed create or refresh, the skill prints a compact account of the t
 - a closing pointer to the [By-Trail view]({{< relref "/docs/tuis/board/reference" >}}#by-trail) and the keys that open it.
 
 `--show` prints the depth, the overview and the board pointer, but not the wave-and-relation recap — it has already rendered the whole document, in full, immediately above.
+
+## How Waves Are Ordered
+
+Four things decide where a task goes, in this order:
+
+1. **Dependencies.** A task that waits for a parent task also waits for that parent's unfinished children.
+2. **Your own placements.** When you ask for a task to sit in a certain wave, or decline a move that a refresh proposes, the trail keeps a `Placed by user` line in that task's entry. Later refreshes keep the placement until you change it or a dependency contradicts it. In the second case the refresh removes the line and tells you.
+3. **The reason a follow-up gives.** A follow-up that was created automatically at the end of another task goes before new work only when a later task would be blocked, reworked or wrongly tested without it. Its rationale names that task, and the follow-up sits just before it. A later task that only edits or moves the same files is not a reason. Other follow-ups go to a final side-work wave. A follow-up that is already in progress can stay early.
+4. **Priority**, higher first. A follow-up's priority is usually a default that nobody chose, so it does not count until somebody changes it. When a refresh finds a changed priority on a follow-up, it uses the new level and keeps a `Priority changed` line in that task's entry.
+
+Before you confirm a new trail, the skill says how many follow-ups are in side work. Before you confirm a refresh, it says how many the refresh moves there and how many are there afterwards. Both give the reason for each follow-up that stays early.
+
+Changing a priority does not mark a trail as stale. To apply it, run a refresh and choose to refresh anyway when the skill reports that the trail is current.
+
+[`ait trail next`]({{< relref "/docs/commands/trail" >}}) can list side work as blocked, because a hard prerequisite in an earlier wave blocks every later wave there. You can still pick those tasks when their own dependencies allow it.
 
 ## Invariants
 

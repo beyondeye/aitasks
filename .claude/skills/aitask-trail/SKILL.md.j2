@@ -516,7 +516,8 @@ the authoring section apply identically at both depths.
 
 **At lite depth (the default), do this and stop:**
 
-- Classify every member and form ordered waves, exactly as below — each wave
+- Classify every member (the five values are listed first in the deep contract
+  below) and form ordered waves per **Wave placement** — each wave
   with `title` + `purpose`, each entry with `classification`, `confidence`, a
   **complete `snapshot`** (including `followup_kind` whenever the MEMBER
   record reports one) and a short `rationale`.
@@ -541,7 +542,7 @@ files they name (for rationale, not membership):
   `core` | `coordination_only` | `optional`. Hard `depends` edges (from the
   INPUT depends csv) are facts and constrain ordering topologically;
   advisory preference is layered on top.
-- Form ordered waves. Every wave needs `purpose` (and `why_now` /
+- Form ordered waves per **Wave placement** below. Every wave needs `purpose` (and `why_now` /
   `consequence_of_delay` where meaningful); every entry needs `rationale`
   (motivation, not a title restatement) and `confidence`. The trail must
   never be a bare ranked list — a proposal without wave narrative and
@@ -576,6 +577,10 @@ evidence, exclusions, and the document narrative
 depth there are no observations or exclusions to render — the waves, entries
 and narrative are the whole proposal.
 
+Then state the **placement summary**: how many follow-ups are in side work, and
+each follow-up placed before new work with its reason in one line, so the user
+can object to a placement.
+
 {%- if profile.headless is defined and profile.headless %}
 
 After rendering the proposal, STOP with the message "trail write requires
@@ -586,9 +591,11 @@ Do not proceed to Step 2e.
 **⚠️ NON-SKIPPABLE — the write below requires this explicit confirmation;
 no profile, auto mode, or prior instruction bypasses it.**
 
-`AskUserQuestion` — "Create this trail as a versioned artifact?" Options:
+`AskUserQuestion` — "Create this trail as a versioned artifact?" In the same
+question text, add "<n> of <m> follow-ups are in side work." Options:
 "Create it" / "Revise the analysis" (ask what to change, update, re-present
-this step) / "Discard" (stop; nothing was written).
+this step; record a placement the user asks for as a `Placed by user` caveat,
+see **Wave placement**) / "Discard" (stop; nothing was written).
 {%- endif %}
 
 #### 2e: Slug and single write
@@ -684,12 +691,14 @@ this step) / "Discard" (stop; nothing was written).
      `unresolved_project`, `invalid_trail`) and stop — never refresh over
      state that could not be honestly compared.
    - `CURRENT` → tell the user the trail matches live state.
-     `AskUserQuestion`: "Refresh anyway?" — "Yes, re-analyze" (you judged
-     something the digest cannot see, e.g. an invalidated premise) /
-     "No, exit" (stop; nothing written).
+     `AskUserQuestion`: "Refresh anyway? This also re-checks the wave order and
+     changed priorities." — "Yes, re-analyze" (you judged something the digest
+     cannot see, e.g. an invalidated premise, or the order needs a re-check) /
+     "No, exit" (stop; nothing written). The placement rule alone never makes a
+     trail stale.
    - `STALE` → list the named `DRIFT:` reasons; continue.
 
-3. **Targeted re-analysis (only what changed):** re-run the snapshot for
+3. **Targeted re-analysis (what changed, plus every placement):** re-run the snapshot for
    the stored scope to get fresh records and digest. The re-snapshot MUST
    preserve the loaded trail's membership and ownership:
    - **Always pass `--owner <owner> --allow-archived-owner`**, where
@@ -792,12 +801,30 @@ this step) / "Discard" (stop; nothing was written).
      wave's reasoning; record it as a `premise_invalidated` entry in
      `freshness.drift_reasons` with the evidence that shows it (you author
      this code — the deterministic helper never does).
-   - Waves/entries with no drift reason carry over unchanged except for
-     refreshed `snapshot` fields.
+   - **Re-check the placement of every member that is not landed or in
+     progress, with or without a drift reason**, per **Wave placement** below.
+     Use the live priorities from the new `MEMBER:` lines, for new work and
+     follow-ups alike. A stored wave order is not a reason to keep it.
+   - **Rewrite the text whose placement reasoning changed**, also for entries
+     without drift: the entry's `rationale` and `why_order_matters`; the
+     `title`, `purpose`, `why_now` and `consequence_of_delay` of the waves it left
+     and joined; and `narrative.overview`, `recommendation_summary` and `method_note`.
+     A follow-up that stays early on an old reason that is not enough gets a real
+     one, or it moves.
+   - Correct any other statement you find to be no longer true.
+   - All other text and membership with no drift reason carries over unchanged,
+     except for refreshed `snapshot` fields.
 
 4. **Diff-style summary, then confirm.** Present what changed: waves/
    entries added, retired, re-ordered, reclassified; drift reasons
-   consumed; narrative updates.
+   consumed; narrative updates. For placement, state:
+   - **how many follow-ups this refresh moves to side work**, zero included: those
+     that were not in side work before, new members included. Add how many of the
+     trail's open follow-ups are there afterwards;
+   - every move with its reason, and the old and new priority where both are
+     valid and differ;
+   - each follow-up that stays before new work, with its reason in one line;
+   - each placement kept because the user chose it.
 
    **Downgrade preflight — when this run is lite and the loaded trail is
    not.** Refresh defaults to lite, so the flag-free path is the one that
@@ -827,8 +854,12 @@ this step) / "Discard" (stop; nothing was written).
    **⚠️ NON-SKIPPABLE — the write below requires this explicit
    confirmation; no profile, auto mode, or prior instruction bypasses it.**
 
-   `AskUserQuestion` — "Write this refresh as a new trail version?"
-   Options: "Write new version" / "Revise" / "Discard".
+   `AskUserQuestion` — "Write this refresh as a new trail version?" In the same
+   question text, add "It moves <n> follow-up(s) to side work; <k> of <m> are there
+   afterwards."
+   Options: "Write new version" / "Revise" (ask what to change, update, re-present
+   this step; a move the user declines is recorded as a `Placed by user` caveat,
+   see **Wave placement**) / "Discard".
 
 5. **Author + validate the new version:** same authoring rules as create
    (`trail_id` and handle unchanged; fresh `generation` block from the new
@@ -861,6 +892,113 @@ this step) / "Discard" (stop; nothing was written).
    below. Refresh prints it exactly as create does, **all three parts**
    included: step 4 above showed only what *changed*, so this is the run's only
    picture of the resulting trail.
+
+## Wave placement
+
+How create (2c) and refresh (3.3) order the waves, at both depths. The aim is a
+sequence the user would agree with, not a rule that has been satisfied: a trail
+is only useful when what it puts first is worth doing first.
+
+**What decides, in this order:** hard dependencies; then placements the user
+chose; then the reasoning below.
+
+**Parent completion is part of a hard dependency.** A parent task lands only
+after its remaining children, so a member that depends on a parent also waits for
+every unfinished child of it. No gatherer line states this link. Recognize it by
+id: `N_M` is a child of `N`. Then look for members whose `depends` lists `N`, and
+follow further parents and dependents the same way. When the chain reaches later
+new work, the child is a real prerequisite: place it and its parent before that
+work, and name the chain in its rationale. Example: `50_3` is the last unfinished
+child of `50`, and `61` depends on `50`, so `50_3` comes before `61` even when it
+is a verification follow-up.
+
+**Follow-ups need a reason to go before new work.** A follow-up is a member whose
+`MEMBER:` line has a real `followup_kind`; `unknown` there means ordinary new work.
+It was usually created automatically at the end of another task, and nobody has
+decided that it matters now. For each one you want to place in an earlier wave than
+new work, ask:
+
+> If this waited until after the new work, what would go wrong, and for which
+> member?
+
+Place it early only when the answer is concrete: it unblocks that member, it
+prevents rework in it, or it makes its checks trustworthy. The harm must fall on the
+later member, not on the follow-up itself. To answer, read the task file of every
+follow-up that is not landed or in progress, and the later member's as far as needed
+to know that the effect is real: it must happen in the normal use of what that member
+builds, not only in an optional or rare case. This applies at lite depth too. When
+the file shows that the work is already done or no longer needed, say so.
+
+Write the answer in the entry's `rationale`: name the later member and say what
+happens to it.
+
+- Enough: "`61` reports the state of every project from the check this fixes, and the
+  check misses half of the rules in all of them. Built first, its reports are wrong."
+- Not enough: "Ordering bug in setup; small and local."
+- Not enough: "`61` moves the file this edits." A small fix nobody has written yet
+  costs about the same after the move, and `61` does not suffer.
+
+These are not reasons by themselves: it is small, cheap or independent; it touches
+the same files or area; it is easiest to do together with another task; it lets
+its own parent close while no later work waits for that parent. One sentence for a
+whole wave is not a reason either: when a wave's `why_now` says that its members
+avoid rework, check that for each follow-up in it.
+
+**Early means just before the first member it helps**, in the same wave or the one
+before, not automatically in the first wave. Classify it `preferred_predecessor`, or
+`hard_prerequisite` when a recorded dependency or a parent chain requires it.
+
+**Do not stretch a reason to keep a follow-up early.** With no convincing answer it
+goes into one final side-work wave; at `--deep` it may be an exclusion with a reason
+instead. Inside that wave, order by what the task is worth, not by a default
+priority: a real defect comes before a missing test or a typo. Classify a real
+defect as `core` and the rest as `optional`. Side work is not a verdict that the
+task is unimportant, only that nothing in this trail waits for it. A member that is
+not a follow-up may share this wave only when priority and contribution put it last,
+or when it waits for a child there, never because of the kind of work it is.
+
+A follow-up may be early without such a reason only when it is already
+`Implementing`, when the user placed it there, or when its priority was changed on
+purpose (below).
+
+**Priority** orders the members that dependencies leave free to move: higher goes
+earlier. A lower-priority member goes before a higher-priority one only for the
+same kind of concrete reason. At equal priority, put first what contributes most to
+the trail's goal and to later members. This covers every member that is not a
+follow-up, whatever kind of work it is. Waves stay coherent units of work; this does
+not mean one wave per priority level. A follow-up's priority is a creation default,
+not evidence, so it does not earn an early wave.
+
+**Priority changed on purpose (refresh only).** When a follow-up's live priority
+differs from its stored `snapshot.priority`, somebody changed it. Its new level
+then counts like that of new work. Record it as an entry caveat, because the next
+refresh sees two equal levels and would otherwise demote the task again:
+`Priority changed (<YYYY-MM-DD>): <old> -> <new>`. Do this only when **both**
+values are one of `high`, `medium-high`, `medium`, `medium-low`, `low`. A missing
+stored priority, or a live `unknown` or `invalid`, is not evidence of a change:
+write no caveat and keep treating the level as a default. When the live level is
+`high` or `medium-high` and the entry has no `Priority changed` caveat, mention it in
+the summary, so the user can say that it was meant.
+
+**A placement the user chose** is recorded as an entry caveat in the user's terms:
+`Placed by user (<YYYY-MM-DD>): <what they asked for>`, quoting them where you can.
+It covers both a placement asked for during a review and a proposed move they
+declined. Refresh keeps it and does not propose the move again. It ends only when
+the user changes it or a hard dependency contradicts it: then place the task by the
+other rules and say in the summary that the placement ended and why.
+
+An older trail may claim only in its prose that the user chose an order. That is not
+a recorded placement: re-check the order, and point the claim out in the summary. A
+task's board column is not a placement either; mention it when it suggests that the
+user wants the task soon.
+
+**On every refresh, copy each of these caveats verbatim while it still applies.** They
+are the trail's only memory of those decisions. A newer change of the same kind
+replaces the older line. **Remove the line of a placement that has ended**, so that it
+cannot return when the dependency that ended it goes away.
+
+**Out of scope:** a trail made by `aitask-backlog-roadmap` (`generation.generator.skill`,
+or the trail id `trail-backlog-roadmap`) ranks follow-ups on purpose. Keep its order.
 
 ## Run summary print
 
@@ -1015,6 +1153,8 @@ copy):
   (`source_type: "command_output"`, ref = the command line, `observed_at`,
   summary), plus one entry per task/plan file a rationale or observation
   leans on (`ref` is a locator, never copied content).
+- Entry `caveats` carry the `Placed by user (…)` and `Priority changed (…)` lines of
+  **Wave placement**; allowed at both depths, copied verbatim while they apply.
 - `freshness`: `{"state": "current", "checked_at": <now>}` at write time.
 - `rendering_hints`: `{"depth": "lite"}` or `{"depth": "deep"}` per Step 0 —
   written on every create and refresh, at both depths.

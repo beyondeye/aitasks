@@ -323,7 +323,21 @@ pattern) and the agent-side **reasoning** step:
 4. **Classify and order**: hard `depends` edges are respected topologically
    (facts); advisory waves are formed on top and each boundary must carry a
    narrative `purpose`/`why_now`. Every entry gets
-   `classification`, `rationale`, `confidence`.
+   `classification`, `rationale`, `confidence`. Placement follows the skill's
+   "Wave placement" section, at both depths:
+   - Order of authority: hard dependencies, then placements the user chose, then
+     reasoning. A dependency on a parent task includes that parent's unfinished
+     children.
+   - A follow-up (`followup_kind` set) goes before new work only when its
+     `rationale` names the later member that would suffer and how: it is blocked,
+     it is reworked, or its checks cannot be trusted. It then sits just before that
+     member. A later member that merely moves the code a follow-up edits does not
+     suffer from the wait. The rest form one final side-work wave.
+   - Among members that dependencies leave free, higher priority goes earlier. A
+     follow-up's priority is a creation default and does not count; every other
+     member's does, verification tasks included.
+   - Trails written by `aitask-backlog-roadmap` rank follow-ups on purpose and are
+     exempt.
 5. **Anti-fabrication rules**: no estimates, progress claims, or commitments;
    every observation cites evidence; `method_note` states what was *not*
    verified; snapshots are labeled as point-in-time copies.
@@ -379,6 +393,19 @@ reasons, and re-analyzes **only what changed**: completed entries are moved to
 an honored/landed presentation (their wave records the completion via the
 refreshed snapshot), newly created follow-up tasks are evaluated for
 membership, invalidated premises re-open the affected wave's reasoning.
+
+**Placement is the exception to "only what changed".** Every member that is not
+landed or in progress has its place re-checked against §7, with its live priority,
+whether or not it has a drift reason. Priority is outside the digest, so a priority
+change alone never makes a trail stale; the user reaches this re-check through
+"Refresh anyway". Text that states a changed placement is rewritten with it. Two
+entry `caveats` carry decisions from one version to the next, copied verbatim while they apply:
+`Placed by user (<date>): …` keeps a placement the user asked for or a move they
+declined (the line is removed when a hard dependency ends the placement, so it cannot
+come back later), and `Priority changed (<date>): <old> -> <new>` keeps the evidence that a
+follow-up's level was changed on purpose, which the next refresh could no longer see
+by comparing levels. The confirmation states how many follow-ups move to side work.
+
 Follow-up membership is not left to the scan alone **at `--deep`**: for every
 member that landed since the loaded version the skill also sweeps both
 post-landing relations by hand — the member's own `risk_mitigation_tasks`
@@ -594,6 +621,7 @@ Consequences, stated explicitly:
 | A8 (D) | **Passive t1162 bridge via column moves** | Report enrichment mode (couples to in-flight t1162 internals); trail-driven report membership (violates exact-membership contract) |
 | A9 (D) | Input digest + named drift reasons + targeted refresh subskill | TTL staleness (noisy both directions); manual-only (defeats the dynamic-trail requirement); every-board-change invalidation (repaints are not drift) |
 | A10 | Duplicating cards across topic lanes — rejected outright | Reintroduces the ambiguity `anchor` exists to prevent; trails project ordering in their own view instead |
+| A11 (D) | Follow-up placement is **skill guidance judged on real trails**, with its reason in `rationale` and user decisions in `caveats` | A checker plus a structured "helps" field (shows that a reason was given, not that it is a good one; revisit for failures the guidance cannot fix); ordering by priority alone (a follow-up's level is a creation default) |
 
 **B. Excluded from the shipped scope.** Three of those exclusions are still
 observable as behavior and are recorded as current limitations in §14: no

@@ -47,6 +47,48 @@ for profile in "${PROFILES[@]}"; do
     # path renders the full preview and stops without an attended question.
     create_review="$(awk '/^#### 2d:/{f=1; next} /^#### 2e:/{f=0} f' "$golden")"
     refresh="$(awk '/^### Step 3: Refresh Flow/{f=1; next} /^## /{f=0} f' "$golden")"
+    # Wave placement: the scheduling guidance itself is judged on real trails;
+    # these only pin that it is present and wired into both flows.
+    placement="$(awk '/^## Wave placement/{f=1; next} /^## /{f=0} f' "$golden")"
+    analyze="$(awk '/^#### 2c:/{f=1; next} /^#### 2d:/{f=0} f' "$golden")"
+    # The lite steps and the deep contract both live in 2c, and lite stops
+    # before the deep text, so each half needs its own pointer.
+    lite="${analyze%%Everything from here to the end of 2c*}"
+    deep="${analyze#*Everything from here to the end of 2c}"
+    assert_contains "$profile: lite create uses the placement section" "**Wave placement**" "$lite"
+    assert_contains "$profile: deep create uses the placement section" "**Wave placement**" "$deep"
+    assert_contains "$profile: refresh uses the placement section" "**Wave placement**" "$refresh"
+    assert_contains "$profile: a parent's children are part of a dependency" \
+        "**Parent completion is part of a hard dependency.**" "$placement"
+    assert_contains "$profile: the rationale names the later member" \
+        "name the later member and say what" "$placement"
+    assert_contains "$profile: the harm falls on the later member" \
+        "later member, not on the follow-up itself." "$placement"
+    assert_contains "$profile: early is relative to the member helped" \
+        "**Early means just before the first member it helps**" "$placement"
+    assert_contains "$profile: a priority change needs two valid levels" \
+        "is not evidence of a change:" "$placement"
+    assert_contains "$profile: user placement caveat form" 'Placed by user (<YYYY-MM-DD>):' "$placement"
+    assert_contains "$profile: priority change caveat form" 'Priority changed (<YYYY-MM-DD>):' "$placement"
+    assert_contains "$profile: caveats that still apply survive a refresh" \
+        "**On every refresh, copy each of these caveats verbatim while it still applies.**" "$placement"
+    assert_contains "$profile: an ended placement is not copied" \
+        "**Remove the line of a placement that has ended**" "$placement"
+    assert_contains "$profile: refresh re-checks members without drift" \
+        "progress, with or without a drift reason**" "$refresh"
+    assert_contains "$profile: refresh rewrites changed placement text" \
+        "**Rewrite the text whose placement reasoning changed**" "$refresh"
+    assert_contains "$profile: create states the side-work count" \
+        "how many follow-ups are in side work" "$create_review"
+    assert_contains "$profile: refresh states the side-work count" \
+        "how many follow-ups this refresh moves to side work" "$refresh"
+    assert_contains "$profile: refresh question carries the count" \
+        "It moves <n> follow-up(s) to side work;" "$refresh"
+    if [[ "$profile" != remote ]]; then
+        assert_contains "$profile: create question carries the count" \
+            "follow-ups are in side work." "$create_review"
+    fi
+
     assert_contains "$profile: create renders the proposal" \
         "Render the FULL proposed trail in your reply" "$create_review"
     assert_contains "$profile: refresh confirmation is mandatory" "NON-SKIPPABLE" "$refresh"
