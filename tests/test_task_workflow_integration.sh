@@ -816,6 +816,301 @@ assert_eq "control: base..branch is empty now" 0 "$(git -C "$R" rev-list --count
 run_int "$R" child-edits 25_1
 assert_eq "the base containing it hides nothing" "CHILD_EDITS:started|uncommitted=0|commits=1|repair=none" "$OUT"
 
+# === Step 9 (own): merge, verify, clean up, archive ==================================
+# own9 and verify_merged take the turns `## Step 9 (own)` takes, on the answers of
+# the real broker, gate engine and archive script. The `begin` and the archive
+# commands are the procedure's own text.
+src_block() {  # <needle> - the one ```bash block of the source that contains it
+    python3 - "$PROC" "$1" <<'PYEOF'
+import re, sys, textwrap
+hits = [m.group(2) for m in re.finditer(r"^( *)```bash\n(.*?)^\1```$", open(sys.argv[1]).read(), re.S | re.M)
+        if sys.argv[2] in m.group(2)]
+assert len(hits) == 1, (len(hits), sys.argv[2])
+print(textwrap.dedent(hits[0]), end="")
+PYEOF
+}
+BEGIN_CMD="$(src_block '--in-worktree')"; ARCHIVE_CMD="$(src_block 'aitask_archive.sh')"
+: > "$CFG"
+cat > "$R/aitasks/metadata/gates.yaml" <<YAML
+gates:
+  g_docs:
+    type: machine
+    kind: procedure
+    verifier: aitask-gate-g-docs
+    unlocks: [g_own]
+  g_sign:
+    type: human
+    unlocks: [g_own]
+  g_own:
+    type: machine
+    verifier: $RUN_TMPDIR/v_own.sh
+    max_retries: 9
+    unlocks: []
+YAML
+mk_verifier own 'echo own >> "'"$RUN_TMPDIR"'/own_runs"; ! test -f broken'
+# spawn_ap <var> - a live process that stands for one agent session.
+APS=()
+spawn_ap() { sleep 600 >/dev/null 2>&1 & APS+=("$!"); printf -v "$1" '%s' "$!"; }
+stop_aps() { local p; for p in "${APS[@]}"; do kill "$p" 2>/dev/null || true; done; }
+trap 'stop_aps; run_tmpdir_cleanup' EXIT
+spawn_ap S1; spawn_ap S2; AP="$S1"
+MBLOG="$RUN_TMPDIR/broker_calls"; : > "$MBLOG"
+LOCKM="$AITASKS_LOCK_DIR/merge"
+mb() { echo "$1" >> "$MBLOG"; ( cd "$R" && AIT_AGENT_PID="$AP" ./.aitask-scripts/aitask_merge_task.sh "$@" 2>"$ERRF" ); }
+mut_calls() { grep -cv '^status$' "$MBLOG" || true; }
+# own_child <N> <M> <gates or ""> - child, own plan, its fork, one commit.
+own_child() {
+    local id="$1_$2" name="t$1_$2_c$2" g=()
+    [[ -z "$3" ]] || g=("gates: [$3]")
+    child "$R" "$1" "$2" Implementing "${g[@]+"${g[@]}"}"
+    ext "$id" --integration-parent "$1" --integration-worktree own
+    git -C "$R" worktree add -q -b "aitask/$name" "$R/aiwork/$name" "refs/heads/feat/r$1" 2>/dev/null
+    own_commit "$id" "f$2.txt"
+    git -C "$R/.aitask-data" add -A; git -C "$R/.aitask-data" commit -qm "ait: data" || true
+}
+own_commit() {  # <child> <file>
+    local w="$R/aiwork/t$1_c${1##*_}"
+    echo x > "$w/$2"; git -C "$w" add "$2"; git -C "$w" commit -qm "feature: $2 (t$1)"
+}
+own_family() { pdecl "$R" "$1" "p$1" "feat/r$1" dev main "children_to_implement: [t$1_1, t$1_2, t$1_3, t$1_9]"; child "$R" "$1" 9 Ready; run_int "$R" ensure "$1"; W="$R/aiwork/t$1_p$1"; }
+root_state() { git -C "$R" rev-parse HEAD; git -C "$R" symbolic-ref HEAD; git -C "$R" status --porcelain -uno; }
+begin_doc() {  # <child> <parent>
+    local b="${BEGIN_CMD//<worktree= of child-plan>/aiwork/t$2_p$2}"
+    b="${b//<task_name>/t$1_c${1##*_}}"; b="${b//<task_id>/$1}"; b="${b//--wait-secs 120/--wait-secs 0}"
+    echo begin >> "$MBLOG"
+    ( cd "$R" && integration_branch="feat/r$2" AIT_AGENT_PID="$AP" bash -c "$b" 2>"$ERRF" )
+}
+att() { ( cd "$W" && AIT_INTEGRATION_PREVIEW=1 ./.aitask-scripts/aitask_run_gates.sh run "$1" --fresh-attempt 2>/dev/null ) | tail -n 1; }
+plain_run() { ( cd "$W" && ./.aitask-scripts/aitask_run_gates.sh run "$1" 2>/dev/null ); }
+archive_doc() {  # <child> <parent> <verified revision>
+    local b="${ARCHIVE_CMD//<the revision Step 3 printed>/$3}"; b="${b//<task_id>/$1}"
+    ( cd "$R" && integration_branch="feat/r$2" bash -c "$b" 2>&1 ) || true
+}
+status_of() { sed -n 's/^status: //p' "$(tfile "$1")" 2>/dev/null || echo archived; }
+# archived <child> - moved, and committed there: a failed archive commit is not one.
+archived() {
+    [[ ! -f "$(tfile "$1")" ]] &&
+        git -C "$R/.aitask-data" cat-file -e "HEAD:aitasks/archived/t${1%%_*}/t${1}_c${1##*_}.md" 2>/dev/null && echo yes || echo no
+}
+# reservation <child> - item 0.
+reservation() {
+    local s; s="$(mb status)" || { echo unknown; return; }
+    case "$s" in
+        "HELD:$1|"*) echo possible ;;
+        FREE|FREE_GUARD_PRESENT:*|HELD:*) echo none ;;
+        *) echo unknown ;;
+    esac
+}
+# enter9 <child> [no-item-0] - items 0 and 2: merge | merged | stop:<why>
+enter9() {
+    local id="$1" res f
+    if [[ "${2:-}" == no-item-0 ]]; then res=none; else res="$(reservation "$id")"; fi
+    [[ "$res" != unknown ]] || { echo stop:unknown; return; }
+    if ref_exists "$R" "aitask/t${id}_c${id##*_}"; then echo merge; return; fi
+    run_int "$R" child-edits "$id"
+    [[ "$(field "$OUT" commits)" =~ ^[1-9] ]] || { echo stop:evidence; return; }
+    [[ "$res" == possible ]] || { echo merged; return; }
+    f="$(mb finish "$id")" || { echo stop:unknown; return; }
+    case "$f" in
+        RELEASED|NOT_HELD|NOT_HOLDER:*) echo merged ;;
+        *) echo "stop:$f" ;;
+    esac
+}
+# dispatchable <child> - `### Dispatch an unmet procedure gate` item 1.
+dispatchable() {
+    local a b
+    a="$(gate procedure-gates "$1")" || { echo unknown; return; }
+    b="$( cd "$R" && ./.aitask-scripts/aitask_run_gates.sh unlocked "$1" 2>/dev/null )" || { echo unknown; return; }
+    { grep -Fxf <(printf '%s\n' "$a" | grep .) <<<"$b" || true; } | head -n 1
+}
+# verify_merged <child> <parent> [hook run between the attempt and the archive]
+verify_merged() {
+    local id="$1" v line ready out
+    v="$(tip "$R" "feat/r$2")"; line="$(att "$id")"
+    case "$line" in
+        ATTEMPT:*"|verdict=pass|"*|ATTEMPT:*"|set=empty|"*) ;;
+        ATTEMPT:*) echo "stop:$(field "$line" verdict)"; return ;;
+        *) echo stop:no-attempt; return ;;
+    esac
+    plain_run "$id" >/dev/null; ready="$(gate archive-ready "$id")"
+    [[ "$ready" == ALL_PASS || "$ready" == NO_GATES ]] || { echo "stop:$ready"; return; }
+    [[ -z "${3:-}" ]] || "$3"
+    out="$(archive_doc "$id" "$2" "$v")"
+    case "$out" in
+        BRANCH_MOVED:*) echo moved ;;
+        *) [[ "$(archived "$id")" == yes ]] && echo archived || { echo "stop:$out"; } ;;
+    esac
+}
+release_stop() {  # <child> <finish|abort> - `### Release, then stop` items 1-4
+    [[ "$(reservation "$1")" == possible ]] || { echo none; return; }
+    mb "$2" "$1"
+}
+
+# --- two own children, end to end
+echo rootedit >> "$R/README.md"; rs="$(root_state)"
+own_family 51; own_child 51 1 g_own; own_child 51 2 g_own
+rc=0; ( cd "$R" && AIT_AGENT_PID="$AP" ./.aitask-scripts/aitask_merge_task.sh begin 51_1 feat/r51 aitask/t51_1_c1 ) >/dev/null 2>&1 || rc=$?
+check "control: without --in-worktree nothing merges" bash -c "! git -C '$W' cat-file -e HEAD:f1.txt 2>/dev/null"
+for m in 1 2; do
+    id="51_$m"
+    assert_eq "$id: enters at the merge" merge "$(enter9 "$id")"
+    assert_contains "$id: the documented begin merges" "MERGE_OK:" "$(begin_doc "$id" 51)"
+    v="$(tip "$R" feat/r51)"
+    assert_contains "$id: verified in the integration worktree" "|verdict=pass|" "$(att "$id")"
+    assert_eq "$id: ready before anything is deleted" ALL_PASS "$(gate archive-ready "$id")"
+    assert_eq "$id: cleaned up" CLEANED "$(mb cleanup "$id" "t${id}_c$m" --task-complete)"
+    assert_eq "$id: released" RELEASED "$(mb finish "$id")"
+    archive_doc "$id" 51 "$v" >/dev/null
+    assert_eq "$id: archived" yes "$(archived "$id")"
+    assert_eq "$id: its branch is gone" no "$(ref_exists "$R" "aitask/t${id}_c$m" && echo yes || echo no)"
+done
+check "both children's work is on the integration branch" test -f "$W/f1.txt" -a -f "$W/f2.txt"
+assert_eq "the main checkout: HEAD, branch and edit as before" "$rs" "$(root_state)"
+git -C "$R" checkout -q -- README.md
+
+# --- a refused repeat of `begin` still ends released, or says that it is held
+own_family 52; own_child 52 1 g_own
+begin_doc 52_1 52 >/dev/null; own_commit 52_1 more.txt
+rc=0; mb begin 52_1 feat/r52 aitask/t52_1_c1 >/dev/null || rc=$?
+assert_eq "refused repeat: exit 2, still held" "2 possible" "$rc $(reservation 52_1)"
+assert_eq "... the documented stop releases it" RELEASED_NO_MERGE "$(release_stop 52_1 abort)"
+assert_eq "... and the mutex is free" FREE "$(mb status)"
+begin_doc 52_1 52 >/dev/null; git -C "$W" checkout -q -b elsewhere
+rc=0; begin_doc 52_1 52 >/dev/null || rc=$?
+assert_eq "worktree not usable any more: exit 2, still held" "2 possible" "$rc $(reservation 52_1)"
+assert_contains "... abort refuses to touch it" "ABORT_FAILED:" "$(release_stop 52_1 abort)"
+assert_eq "... 'keep it held' is what status reports" possible "$(reservation 52_1)"
+assert_eq "... 'release it' frees the mutex" RELEASED "$(mb finish 52_1)"
+git -C "$W" checkout -q feat/r52
+begin_doc 52_1 52 >/dev/null
+assert_eq "left over with the branch still there: goes to the approval" merge "$(enter9 52_1)"
+assert_eq "... and declining it releases" RELEASED_NO_MERGE "$(release_stop 52_1 abort)"
+
+# --- the own worktree is gone, or never got the task data
+restore_doc() {  # <child> <path of USABLE, or empty>
+    local b; b="$(src_block RESTORED_WORKTREE)"
+    b="${b//<the path of USABLE; empty for NONE>/$2}"; b="${b//<task_name>/t$1_c${1##*_}}"
+    ( cd "$R" && bash -c "$b" 2>"$ERRF" ) | tail -n 1
+}
+own_child 52 2 g_own; w="$R/aiwork/t52_2_c2"
+check "control: a plain worktree has no task data" test ! -e "$w/aitasks"
+assert_eq "a worktree that is there: linked" "RESTORED_WORKTREE:yes:$w" "$(restore_doc 52_2 "$w")"
+check "... and it reads the task data" test -f "$w/aitasks/t52/t52_2_c2.md" -a -d "$w/aiplans"
+git -C "$R" worktree remove --force "$w"
+assert_eq "a worktree that is gone: added back" "RESTORED_WORKTREE:yes:aiwork/t52_2_c2" "$(restore_doc 52_2 "")"
+check "... with the task data and its commit" test -f "$w/aitasks/t52/t52_2_c2.md" -a -f "$w/f2.txt"
+assert_eq "... on its own branch" refs/heads/aitask/t52_2_c2 "$(git -C "$w" symbolic-ref HEAD)"
+git -C "$R" worktree remove --force "$w"; mkdir -p "$w"; echo mine > "$w/mine"
+assert_contains "a directory in the way: refused" "RESTORED_WORKTREE:no:" "$(restore_doc 52_2 "")"
+assert_eq "... and left alone" mine "$(cat "$w/mine")"
+rm -rf "$w"; restore_doc 52_2 "" >/dev/null
+rm "$w/aitasks"; mkdir "$w/aitasks"; echo mine > "$w/aitasks/mine"
+assert_contains "a data link that is refused: not restored" "RESTORED_WORKTREE:no:" "$(restore_doc 52_2 "$w")"
+assert_eq "... and what blocked it is kept" mine "$(cat "$w/aitasks/mine")"
+
+# --- interrupted between cleanup and finish
+interrupted() {  # <N> - merged, verified, CLEANED, no finish
+    own_family "$1"; own_child "$1" 1 g_own
+    begin_doc "$1_1" "$1" >/dev/null; att "$1_1" >/dev/null
+    assert_eq "$1: cleaned up, then interrupted" CLEANED "$(mb cleanup "$1_1" "t$1_1_c1" --task-complete)"
+}
+interrupted 53
+assert_eq "re-entry settles the reservation first" "merged FREE" "$(enter9 53_1) $(mb status)"
+assert_eq "... then verifies and archives" "archived FREE" "$(verify_merged 53_1 53) $(mb status)"
+interrupted 54; mkdir "$LOCKM.gc"
+assert_eq "a failed release stops the run" "stop:RETAINED:release_failed" "$(enter9 54_1)"
+assert_eq "... nothing archived, still held" "no possible" "$(archived 54_1) $(reservation 54_1)"
+rmdir "$LOCKM.gc"; AP="$S2"
+assert_contains "another session of this task: refused" "stop:NOT_OWNER_SESSION:" "$(enter9 54_1)"
+AP="$S1"; assert_eq "... its lock is untouched, nothing archived" "possible no" "$(reservation 54_1) $(archived 54_1)"
+assert_eq "control: without item 0 the child archives while holding the mutex" "merged archived possible" \
+    "$(enter9 54_1 no-item-0) $(verify_merged 54_1 54) $(reservation 54_1)"
+mb finish 54_1 >/dev/null
+interrupted 55; mb finish 55_1 >/dev/null
+own_family 56; own_child 56 1 g_own; begin_doc 56_1 56 >/dev/null
+held="$(cat "$LOCKM"/* | cksum)"; W="$R/aiwork/t55_p55"
+assert_eq "another task holds the mutex: this child still archives" "merged archived" "$(enter9 55_1) $(verify_merged 55_1 55)"
+assert_eq "... and that lock is byte-identical" "$held" "$(cat "$LOCKM"/* | cksum)"
+mb finish 56_1 >/dev/null
+
+# --- the normal completion route: `finish` itself fails
+own_family 59; own_child 59 1 g_own; begin_doc 59_1 59 >/dev/null; att 59_1 >/dev/null
+# complete9 <child> [ignore] - item 7 step 4; `ignore` drops the RETAINED rule.
+complete9() {
+    local f
+    [[ "$(mb cleanup "$1" "t$1_c${1##*_}" --task-complete)" == CLEANED ]] || { echo not-cleaned; return; }
+    f="$(mb finish "$1")"
+    case "$f" in
+        RELEASED|NOT_HELD) echo archive ;;
+        RETAINED:*) if [[ -n "${2:-}" ]]; then release_stop "$1" finish; else echo failed-release; fi ;;
+        *) release_stop "$1" abort ;;
+    esac
+}
+mkdir "$LOCKM.gc"; : > "$MBLOG"
+assert_eq "a failed release ends the completion" failed-release "$(complete9 59_1)"
+assert_eq "... after exactly one finish" 1 "$(grep -c '^finish' "$MBLOG")"
+assert_eq "... still held, not archived, still in flight" "possible no Implementing" \
+    "$(reservation 59_1) $(archived 59_1) $(status_of 59_1)"
+: > "$MBLOG"; complete9 59_1 ignore >/dev/null
+assert_eq "control: the generic stop alone calls finish a second time" 2 "$(grep -c '^finish' "$MBLOG")"
+rmdir "$LOCKM.gc"
+assert_eq "guard cleared: the next run settles it and archives" "merged archived FREE" \
+    "$(enter9 59_1) $(verify_merged 59_1 59) $(mb status)"
+
+# --- the branch moves after the cleanup; every outcome of the next attempt
+interrupted 57; mb finish 57_1 >/dev/null
+sibling() { git -C "$W" commit -q --allow-empty -m "feature: sibling (t57_2)"; }
+assert_eq "a sibling commit after the attempt: not archived" "moved no" "$(verify_merged 57_1 57 sibling) $(archived 57_1)"
+: > "$MBLOG"
+mk_verifier own 'exit 3'
+assert_eq "then an error stops" "stop:error Implementing" "$(verify_merged 57_1 57) $(status_of 57_1)"
+mk_verifier own 'exit 1'
+assert_eq "then a fail stops" "stop:fail Implementing" "$(verify_merged 57_1 57) $(status_of 57_1)"
+mk_verifier own 'echo own >> "'"$RUN_TMPDIR"'/own_runs"'
+# The round limit: every pass meets another sibling commit.
+rounds=0; end=""
+while [[ -z "$end" ]]; do
+    [[ "$(verify_merged 57_1 57 sibling)" == moved ]] || end=unexpected
+    if [[ "$rounds" -ge "$BOUND" ]]; then end=limit; else rounds=$((rounds + 1)); fi
+done
+assert_eq "the round limit stops it in flight" "limit Implementing no" "$end $(status_of 57_1) $(archived 57_1)"
+assert_eq "a pass on a quiet branch archives" archived "$(verify_merged 57_1 57)"
+assert_eq "none of these called the broker" 0 "$(wc -l < "$MBLOG" | tr -d ' ')"
+
+# --- a procedure gate before a machine gate; then a human one in its place
+own_family 58; own_child 58 1 "g_docs, g_own"; begin_doc 58_1 58 >/dev/null
+: > "$RUN_TMPDIR/own_runs"; line="$(att 58_1)"
+assert_eq "procedure first: pending, naming the gate behind it" "pending g_own:upstream_pending" \
+    "$(field "$line" verdict) $(field "$line" not_run)"
+assert_eq "... nothing ran, and a second attempt cannot help" "0 pending" \
+    "$(wc -l < "$RUN_TMPDIR/own_runs" | tr -d ' ') $(field "$(att 58_1)" verdict)"
+assert_eq "... the documented probe names the procedure" g_docs "$(dispatchable 58_1)"
+run_proc() {  # <child> <status> - what a gate skill records
+    local o; o="$(gate begin-procedure "$1" g_docs)"
+    gate append "$1" g_docs "$2" "run=$(sed -n 's/^RUN_ID://p' <<<"$o")" "attempt=$(sed -n 's/^ATTEMPT://p' <<<"$o")" type=machine >/dev/null
+}
+run_proc 58_1 pass
+assert_eq "... after its pass a new attempt runs the machine gate" "pass 1" \
+    "$(field "$(att 58_1)" verdict) $(wc -l < "$RUN_TMPDIR/own_runs" | tr -d ' ')"
+assert_eq "... which satisfies the task" ALL_PASS "$(gate archive-ready 58_1)"
+mb finish 58_1 >/dev/null
+own_child 58 2 "g_sign, g_own"
+assert_eq "a human gate there: pending too" pending "$(field "$(att 58_2)" verdict)"
+assert_eq "... and nothing to dispatch, so it stops" "" "$(dispatchable 58_2)"
+
+# --- a procedure gate alone, which writes a file
+own_child 58 3 g_docs; begin_doc 58_3 58 >/dev/null; line="$(att 58_3)"
+assert_eq "procedure only: the attempt passes, the task is not ready" "pass BLOCKED:g_docs" \
+    "$(field "$line" verdict) $(gate archive-ready 58_3)"
+assert_contains "... the plain run says so" "g_docs: needs agent" "$(plain_run 58_3)"
+own_commit 58_3 page.md; run_proc 58_3 pass
+assert_contains "... what it wrote is merged again" "MERGE_OK:" "$(begin_doc 58_3 58)"
+check "... and is on the verified branch" test -f "$W/page.md"
+assert_eq "... before the task is ready" "pass ALL_PASS" "$(field "$(att 58_3)" verdict) $(gate archive-ready 58_3)"
+mb finish 58_3 >/dev/null
+run_int "$R" child-plan 58_9; assert_contains "control: with the gate open it is an integration child" "INTEGRATION:FRESH|" "$OUT"
+run_int_off "$R" child-plan 58_9; assert_eq "gate closed: a declared parent's child answers NONE" NONE "$OUT"
+
 # === the procedure's own command blocks ==============================================
 # shellcheck source=/dev/null
 source "$PROJECT_DIR/.aitask-scripts/lib/python_resolve.sh"
@@ -1061,6 +1356,76 @@ def mixed(t):
                    "git diff --cached -- ", "git diff -- ", "**commit none of the files.**")
 
 SHARED = "Step 9 verification (shared)"
+OWN = "Step 9 (own)"
+def own_order(t):
+    s = section(t, OWN).partition("\n### Fix and merge again")[0]
+    return ordered(s, "**0. Read the reservation**", "**1. Prove the workspace.**", "**2. Is there still a branch",
+                   "**settle the reservation first**", "**3. Commit, then ask.**", "**NON-SKIPPABLE** merge approval",
+                   "**4. Merge.**", "**5. Verify.**", "**6. Human and procedure gates.**", "**7. Complete**",
+                   "archive-ready <task_id>", "still be the `v_attempt`", "cleanup --task-complete",
+                   "after `CLEANED` **and** a `finish`", "The guarded archive command")
+
+def own_outcomes(t):
+    # Every row has a route, and no row stops without releasing.
+    s = section(t, OWN)
+    rows = [l for l in s.splitlines() if l.startswith("| ") and "Outcome" not in l]
+    need = ["verdict=error", "ga_rc", "NO_REVISION", "verdict=pending", "verdict=pass", "set=empty",
+            "caused by this task", "none of it caused", "legacy build `fail`"]
+    held = s.partition("\n### Fix and merge again")[0].partition("**4. Merge.**")[2].partition("**7. Complete**")[0]
+    return (len(rows) == 6 and all(any(n in r for r in rows) for n in need) and
+            all(re.search(r"item \d|###", r.split("|")[2]) for r in rows) and
+            "`### Stop in flight`" not in held and "## Evidence-preserving stop" not in held)
+
+def own_merged(t):
+    s = section(section(t, OWN), "Verify work already merged", 3)
+    return ("only with `reservation=none`, and make no broker call" in s and "aitask_merge_task.sh" not in s and
+            "Release, then stop" not in s and "Every stop is a plain\n`### Stop in flight`, the round limit" in s and
+            "item 7's steps 1, 2 and 5" in s)
+
+def own_release(t):
+    s = section(section(t, OWN), "Release, then stop", 3)
+    return (ordered(s, "Run the broker's `status`", '`finish "<task_id>"`', "MERGE_HEAD", '`abort "<task_id>"`', "**still held**") and
+            "with `reservation=possible` goes through\n`### Release, then stop`" in section(section(t, SHARED), "Authorize round", 3))
+
+def own_restore(t):
+    s = section(t, OWN)
+    item3 = s.partition("**3. Commit, then ask.**")[2].partition("**4. Merge.**")[0]
+    merged = section(s, "Verify work already merged", 3)
+    r = section(s, "Restore the own worktree", 3)
+    return (ordered(item3.replace("own\nworktree", "own worktree"), "### Restore the own worktree", "## Step 8 commit") and
+            ordered(merged, "`git branch aitask/", "### Restore the own worktree", "commit the fix there") and
+            ordered(r, "In **both** cases link", "--link-worktree", "[ \"$own\" = ", "RESTORED_WORKTREE:no:") and
+            "git worktree add" not in item3 + merged)
+
+def own_later_commit(t):
+    s = section(t, OWN)
+    later = section(s, "Merge a later commit", 3)
+    item3 = s.partition("**3. Commit, then ask.**")[2].partition("**4. Merge.**")[0]
+    item4 = s.partition("**4. Merge.**")[2].partition("**5. Verify.**")[0]
+    return (ordered(later, "merge-guard", "Exit 0", "Anything else", "**NON-SKIPPABLE** merge approval again", "record it",
+                    '"No, not yet"', "### Release, then stop") and
+            "In attended Codex leave that sentence out" in item3 and
+            ordered(item4[item4.find("- `APPROVAL_REFUSED:…`"):], "`APPROVAL_REFUSED:…`", "### Merge a later commit", "### Release, then stop") and
+            "### Merge a later commit" in section(s, "Fix and merge again", 3) and
+            "### Merge a later commit" in section(s, "Dispatch an unmet procedure gate", 3))
+
+def own_failed_release(t):
+    s = section(t, OWN)
+    failed = section(s, "A failed release", 3)
+    item2 = s.partition("**2. Is there still a branch")[2].partition("**3. Commit")[0]
+    item7 = s.partition("**7. Complete**")[2].partition("\n### ")[0]
+    stop = section(s, "Release, then stop", 3)
+    return ("Do **not** run `finish` or `abort` again" in failed and "archive nothing" in failed and
+            "Recovery ladder" in failed and "still held" in failed and
+            "`RETAINED:release_failed` → `### A failed release`" in item2 and
+            ordered(item7, "`RETAINED:…` → `### A failed release`", "Anything\n   else never archives") and
+            ordered(stop, "### A failed release", "Run the broker's `status`") and
+            s.count("(`RETAINED:…` → `### A failed release`)") == 1)
+
+def own_dispatch(t):
+    s = section(section(t, OWN), "Dispatch an unmet procedure gate", 3)
+    return ordered(s, "procedure-gates <task_id>", "unlocked <task_id>", "never the same gate twice", "`### Authorize round`",
+                   "### Merge a later commit", "**new** fresh attempt")
 def fresh(t):
     s = section(t, SHARED)
     before, _, after = s.partition("### Post-pass phase")
@@ -1129,6 +1494,27 @@ def move_done(t):
     return t[:i] + t[j:k] + t[i:j] + "\n" + t[k:]
 
 PINS = [
+    ("11 own: order", I, own_order, [sub("**settle the reservation first**", "go on"),
+                                     sub("after `CLEANED` **and** a `finish`", "after a `finish`")]),
+    ("12 own: every outcome has a route that releases", I, own_outcomes,
+     [sub("| `verdict=pending` | `### Dispatch an unmet procedure gate`; when none can be dispatched → `### Release, then stop`, naming the gates in `not_run=` |\n"),
+      sub("`### Release, then stop`: diagnose the verifier", "`### Stop in flight`: diagnose the verifier")]),
+    ("13 own: merged work is verified without the broker", I, own_merged,
+     [sub("Every stop is a plain\n`### Stop in flight`", "Every stop is\n`### Release, then stop`"), sub("only with `reservation=none`", "")]),
+    ("14 own: release before stopping", I, own_release, [sub("goes through\n`### Release, then stop`", "stops"),
+                                                         sub("MERGE_HEAD` succeeds", "x` succeeds")]),
+    ("17 own: a later commit is approved again where the approval is bound to one", I, own_later_commit,
+     [sub("`## Step 8 commit` →\n`### Merge a later commit`", "`## Step 8 commit` →\nitem 4"),
+      sub("`## Step 8 commit` → `### Merge a later commit`", "`## Step 8 commit` → item 4"),
+      sub("Anything else → the approval was", "Rarely, the approval was")]),
+    ("18 own: a failed release is not tried again", I, own_failed_release,
+     [sub(" A `finish` that said `RETAINED:…` → `### A failed release`.", ""),
+      sub("Do **not** run `finish` or `abort` again", "Run `finish` again"),
+      sub("(`RETAINED:…` → `### A failed release`)", "")]),
+    ("16 own: a restored worktree gets the task data", I, own_restore,
+     [sub("then `### Restore the own worktree`, commit", "commit"), sub("In **both** cases link", "Then link")]),
+    ("15 own: procedure gates are dispatched", I, own_dispatch, [sub("**never the same gate twice**", "any"),
+                                                                 sub("a **new** fresh attempt", "the old attempt")]),
     ("1 Entry order", I, entry, [sub("2. Execute `## Codex restriction`.\n"),
                                  swap("3. Marker `open` / `ambiguous` →", "4. `NONE` → set `integration`")]),
     ("2 hooks first", S, hooks, [move_hook, move_re, move_done]),
@@ -1169,7 +1555,7 @@ PYEOF
         [[ -n "$verdict" ]] || continue
         n=$((n + 1)); assert_eq "$name" ok "$verdict"
     done <<<"$PINS_OUT"
-    assert_eq "every pin and mutation reported" 74 "$n"
+    assert_eq "every pin and mutation reported" 116 "$n"
 else
     echo "SKIP: ordering pins (minijinja not installed)"
 fi

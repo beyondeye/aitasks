@@ -443,6 +443,47 @@ for variant in fixed prefix; do
     fi
 done
 
+echo "=== Case 24: --merged-into deletes against another worktree's branch ==="
+# mi_repo - $PRIMARY in the main checkout; `integ` in aiwork/integ has tA's commit.
+mi_repo() {
+    fresh_repo
+    git worktree add -q -b integ aiwork/integ "$PRIMARY"
+    git worktree add -q -b aitask/tA aiwork/tA integ
+    git -C aiwork/tA commit -q --allow-empty -m work
+    [[ "${1:-}" == unmerged ]] || git -C aiwork/integ merge -q --ff-only aitask/tA
+}
+has_tA() { git show-ref --verify --quiet refs/heads/aitask/tA && echo yes || echo no; }
+mi_repo; run_helper remove tA --strict
+assert_contains "24 control: without the option the main checkout decides" "BRANCH_KEPT unmerged_into:$PRIMARY" "$OUT"
+mi_repo; run_helper remove tA --strict --merged-into integ
+assert_eq "24: merged -> clean" "WORKTREE_REMOVED $REPO/aiwork/tA
+BRANCH_DELETED aitask/tA
+CLEAN" "$OUT"
+assert_eq "24: exit 0" "0" "$RC"; assert_eq "24: branch gone" "no" "$(has_tA)"
+mi_repo unmerged; run_helper remove tA --strict --merged-into integ
+assert_contains "24: unmerged is kept" "BRANCH_KEPT unmerged_into:integ aitask/tA
+PRESERVED" "$OUT"
+assert_eq "24: ...exit 1, branch there" "1:yes" "$RC:$(has_tA)"
+mi_repo; git worktree remove aiwork/integ; run_helper remove tA --strict --merged-into integ
+assert_contains "24: target checked out nowhere" "BRANCH_KEPT target_not_checked_out:integ aitask/tA" "$OUT"
+assert_eq "24: ...exit 1, branch there" "1:yes" "$RC:$(has_tA)"
+mi_repo; git branch up "$PRIMARY"; git branch -q --set-upstream-to=up aitask/tA
+run_helper remove tA --strict --merged-into integ
+assert_contains "24: an upstream without the commits: git's refusal stands" "BRANCH_KEPT unknown aitask/tA" "$OUT"
+assert_eq "24: ...branch there" "yes" "$(has_tA)"
+mi_repo unmerged; git branch up aitask/tA; git branch -q --set-upstream-to=up aitask/tA
+run_helper remove tA --strict --merged-into integ
+assert_contains "24: merged only into its upstream is not merged into the target" "BRANCH_KEPT unmerged_into:integ" "$OUT"
+mi_repo; git merge -q --ff-only aitask/tA; run_helper remove tA --strict --merged-into "$PRIMARY"
+assert_contains "24: the main checkout can be the target" "BRANCH_DELETED aitask/tA" "$OUT"
+for bad in 'a b' '-x' '' aitask-data; do
+    mi_repo; run_helper remove tA --merged-into "$bad"
+    assert_eq "24: '$bad' is a usage error that changes nothing" "2::yes" "$RC:$OUT:$(has_tA)"
+done
+run_helper resolve tA --merged-into integ
+assert_eq "24: not valid for resolve" "2:" "$RC:$OUT"
+cd "$PROJECT_DIR"
+
 echo
 echo "=== Results ==="
 echo "Total:  $TOTAL"

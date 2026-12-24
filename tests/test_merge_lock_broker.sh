@@ -1107,6 +1107,468 @@ fi
 chmod 644 "$RH8/clean.txt"
 free_lock
 
+# ---------------------------------------------------------------------------
+# --in-worktree: the merge runs in a linked worktree (a parent's integration
+# worktree) under the same mutex, and recovery acts on that directory only.
+# ---------------------------------------------------------------------------
+# new_int_repo <name> -> main with an uncommitted edit; aitask/tint checked out
+# in aiwork/tint; aitask/town (clean, own worktree) and aitask/tic (conflicts),
+# both cut from it.
+new_int_repo() {
+    local r="$TMP/$1"
+    rm -rf "$r"; mkdir -p "$r"
+    (
+        cd "$r" || exit 1
+        git init -q -b main .
+        git config user.email t@t; git config user.name t
+        printf 'aiwork/\n' > .gitignore; printf 'base\n' > shared.txt
+        git add -A; git commit -qm base
+        git worktree add -q -b aitask/tint aiwork/tint main
+        git worktree add -q -b aitask/town aiwork/town aitask/tint
+        ( cd aiwork/town && printf 'own\n' > own.txt && git add -A && git commit -qm own )
+        git worktree add -q -b aitask/tic aiwork/tic aitask/tint
+        ( cd aiwork/tic && printf 'theirs\n' > shared.txt && git commit -qam theirs )
+        ( cd aiwork/tint && printf 'ours\n' > shared.txt && git commit -qam ours )
+        printf 'root edit\n' >> shared.txt
+    ) >/dev/null 2>&1
+    ( cd "$r" && pwd -P )
+}
+# tree_state <dir> -> HEAD, its branch, the index and every tracked edit
+tree_state() {
+    ( cd "$1" && git rev-parse HEAD && git symbolic-ref -q HEAD; git ls-files -s | cksum; git diff HEAD | cksum )
+}
+branch_at() { git -C "$1" rev-parse --verify --quiet "refs/heads/$2" || echo missing; }
+IW=(--in-worktree aiwork/tint)
+# mutant <name> <sed expression> -> MUT, a broker that differs only there. An
+# expression that changes nothing would make its control vacuous, so that fails.
+mutant() {
+    local d="$TMP/mut_$1" f
+    mkdir -p "$d"
+    for f in "$PROJECT_DIR/.aitask-scripts/"*; do ln -s "$f" "$d/"; done
+    rm -f "$d/aitask_merge_task.sh"
+    sed "$2" "$BROKER" > "$d/aitask_merge_task.sh"; chmod +x "$d/aitask_merge_task.sh"
+    assert_eq "mutant $1: the broker really differs" "differs" \
+        "$(cmp -s "$BROKER" "$d/aitask_merge_task.sh" && echo same || echo differs)"
+    MUT="$d/aitask_merge_task.sh"
+}
+spawn_anchor AW; spawn_anchor BW
+
+echo "--- Case W1: merge in the worktree; the main checkout is untouched ---"
+free_lock; disable_seams
+RW="$(new_int_repo rw1)"; IT="$RW/aiwork/tint"; before="$(tree_state "$RW")"
+assert_contains "W1: the merge lands" "MERGE_OK:" "$(broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}")"
+assert_eq "W1: the integration branch has the work" "own" "$(git -C "$RW" show aitask/tint:own.txt 2>/dev/null)"
+assert_eq "W1: HEAD, index and edits of the main checkout are unchanged" "$before" "$(tree_state "$RW")"
+assert_eq "W1: the directory is recorded" "$IT" "$(cat "$LOCKD/merge_dir")"
+assert_contains "W1: a merge in the main checkout is excluded" "BUSY:tA:" "$(broker "$RW" "$BW" begin tB main aitask/tic)"
+( cd "$RW/aiwork/town" && printf 'more\n' > more.txt && git add -A && git commit -qm more ) >/dev/null 2>&1
+assert_contains "W1: the owner merges a second commit" "MERGE_OK:" "$(broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}")"
+assert_eq "W1: ...and it is there" "more" "$(git -C "$RW" show aitask/tint:more.txt 2>/dev/null)"
+rc=0; out="$(broker "$RW" "$AW" begin tA aitask/tint aitask/town)" || rc=$?
+assert_eq "W1: re-entry for another directory is a refusal, not a verdict" "2:" "$rc:$out"
+assert_contains "W1: ...and the reservation stays" "HELD:tA|" "$(broker "$RW" "$AW" status)"
+out="$(broker "$RW" "$AW" cleanup tA town --task-complete)"
+assert_eq "W1: cleanup deletes the branch although main lacks the work" "CLEANED" "$out"
+assert_eq "W1: the branch is gone" "missing" "$(branch_at "$RW" aitask/town)"
+assert_dir_not_exists "W1: its worktree is gone" "$RW/aiwork/town"
+assert_dir_exists "W1: the integration worktree stays" "$IT"
+assert_eq "W1: still nothing changed in the main checkout" "$before" "$(tree_state "$RW")"
+broker "$RW" "$AW" finish tA >/dev/null
+
+echo "--- Case W2: a merge in the main checkout excludes one in the worktree ---"
+free_lock
+RW="$(new_int_repo rw2)"; git -C "$RW" checkout -q -- shared.txt
+assert_contains "W2: root merge" "MERGE_OK:" "$(broker "$RW" "$AW" begin tA main aitask/town)"
+assert_contains "W2: the worktree merge waits" "BUSY:tA:" "$(broker "$RW" "$BW" begin tB aitask/tint aitask/town "${IW[@]}")"
+broker "$RW" "$AW" finish tA >/dev/null
+
+echo "--- Case W3: an unmerged commit keeps the branch ---"
+free_lock
+RW="$(new_int_repo rw3)"
+broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null
+( cd "$RW/aiwork/town" && printf 'late\n' > late.txt && git add -A && git commit -qm late ) >/dev/null 2>&1
+tip="$(branch_at "$RW" aitask/town)"
+assert_eq "W3: partial, naming the branch it is checked against" "CLEANED_PARTIAL:BRANCH_KEPT=unmerged_into:aitask/tint" \
+    "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
+assert_eq "W3: the commit is still reachable" "$tip" "$(branch_at "$RW" aitask/town)"
+broker "$RW" "$AW" finish tA >/dev/null
+
+echo "--- Case W4: refusals before the mutex ---"
+free_lock
+RW="$(new_int_repo rw4)"; git -C "$RW" branch aitask/tspare main
+for bad in "$RW/aiwork/tint" "aiwork/../aiwork/tint" "aiwork/town" "aiwork/nothing" "" "."; do
+    rc=0; out="$(broker "$RW" "$AW" begin tA aitask/tint aitask/town --in-worktree "$bad")" || rc=$?
+    assert_eq "W4: '$bad' -> exit 2, no verdict" "2:" "$rc:$out"
+    assert_dir_not_exists "W4: '$bad' takes no reservation" "$LOCKD"
+done
+git -C "$RW/aiwork/tint" checkout -q aitask/tspare
+rc=0; broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null || rc=$?
+assert_eq "W4: a worktree on another branch is refused" "2" "$rc"
+assert_eq "W4: ...and never switched" "refs/heads/aitask/tspare" "$(git -C "$RW/aiwork/tint" symbolic-ref HEAD)"
+assert_eq "W4: nothing was merged" "missing" "$(git -C "$RW" rev-parse -q --verify aitask/tint:own.txt || echo missing)"
+
+echo "--- Case W5: a dirty worktree; a conflict aborted from the main checkout ---"
+free_lock
+RW="$(new_int_repo rw5)"; IT="$RW/aiwork/tint"; before="$(tree_state "$RW")"
+printf 'sibling\n' >> "$IT/shared.txt"
+assert_eq "W5: the worktree's own edits refuse the merge" "DIRTY_TREE:1" "$(broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}")"
+assert_dir_not_exists "W5: ...and release" "$LOCKD"
+git -C "$IT" checkout -q -- shared.txt; clean="$(tree_state "$IT")"
+assert_eq "W5: a conflict parks" "MERGE_CONFLICT:shared.txt" "$(broker "$RW" "$AW" begin tA aitask/tint aitask/tic "${IW[@]}")"
+assert_eq "W5: abort cleans the worktree" "ABORTED" "$(broker "$RW" "$AW" abort tA)"
+assert_eq "W5: the worktree is as before" "$clean" "$(tree_state "$IT")"
+assert_eq "W5: the main checkout kept its edit" "$before" "$(tree_state "$RW")"
+
+# park_dead <repo> - a conflict parked in the worktree by a session that died.
+park_dead() {
+    local dead; free_lock; spawn_anchor dead
+    broker "$1" "$dead" begin tA aitask/tint aitask/tic "${IW[@]}" >/dev/null
+    stop_anchor "$dead"
+}
+echo "--- Case W6: recovery after a dead holder acts on the worktree only ---"
+RW="$(new_int_repo rw6)"; IT="$RW/aiwork/tint"; before="$(tree_state "$RW")"; clean="$(tree_state "$IT")"
+park_dead "$RW"
+dry="$(broker_err "$RW" "$BW" force-release)"
+assert_contains "W6: the dry run names the directory" "merge dir: $IT" "$dry"
+assert_contains "W6: ...and the remedy for the state THERE" "force-release --abort-merge --yes" "$dry"
+assert_eq "W6: abort-merge recovers" "FORCE_RELEASED:tA" "$(broker "$RW" "$BW" force-release --abort-merge --yes)"
+assert_eq "W6: the worktree is clean again" "$clean" "$(tree_state "$IT")"
+assert_eq "W6: the main checkout kept its edit" "$before" "$(tree_state "$RW")"
+park_dead "$RW"; rm -f "$(git -C "$IT" rev-parse --absolute-git-dir)/MERGE_HEAD"
+assert_eq "W6: reset-hard recovers" "FORCE_RELEASED:tA" "$(broker "$RW" "$BW" force-release --reset-hard --yes)"
+assert_eq "W6: reset-hard resets the worktree" "$clean" "$(tree_state "$IT")"
+assert_eq "W6: ...and not the main checkout" "$before" "$(tree_state "$RW")"
+# A damaged record must never read as "the main checkout". Each damage is applied
+# to a fresh parked merge; the main checkout's edit and the parked worktree stay.
+damage() {  # <kind>
+    case "$1" in
+        dir_empty)    : > "$LOCKD/merge_dir" ;;
+        dir_missing)  rm "$LOCKD/merge_dir" ;;
+        dir_relative) printf 'aiwork/tint\n' > "$LOCKD/merge_dir" ;;
+        mode_empty)   : > "$LOCKD/merge_mode" ;;
+        mode_missing) rm "$LOCKD/merge_mode" ;;
+        mode_linked)  printf 'linked\n' > "$LOCKD/merge_mode" ;;
+        mode_root)    printf 'root\n' > "$LOCKD/merge_mode" ;;
+        both_missing) rm "$LOCKD/merge_dir" "$LOCKD/merge_mode" ;;
+    esac
+}
+DAMAGES="dir_empty dir_missing dir_relative mode_empty mode_missing mode_root both_missing"
+for kind in $DAMAGES; do
+    park_dead "$RW"; damage "$kind"; parked="$(tree_state "$IT")"
+    dry="$(broker_err "$RW" "$BW" force-release)"
+    assert_not_contains "W6 $kind: the dry run arms no command" "--yes --expect" "$dry"
+    assert_contains "W6 $kind: recovery refuses" "RECOVERY_FAILED:" "$(broker "$RW" "$BW" force-release --reset-hard --yes)"
+    assert_eq "W6 $kind: the main checkout kept its edit" "$before" "$(tree_state "$RW")"
+    assert_eq "W6 $kind: the parked worktree is as it was" "$parked" "$(tree_state "$IT")"
+    assert_dir_exists "W6 $kind: the reservation is kept" "$LOCKD"
+    git -C "$IT" merge --abort
+done
+# A live owner's own verbs refuse as well.
+for kind in $DAMAGES; do
+    free_lock
+    broker "$RW" "$AW" begin tA aitask/tint aitask/tic "${IW[@]}" >/dev/null; damage "$kind"
+    assert_contains "W6 $kind: abort refuses" "ABORT_FAILED:" "$(broker "$RW" "$AW" abort tA)"
+    assert_eq "W6 $kind: handoff-repair refuses" "REPAIR_INTERNAL_ERROR:merge worktree unusable:none" "$(broker "$RW" "$AW" handoff-repair tA tic)"
+    rc=0; out="$(broker "$RW" "$AW" begin tA aitask/tint aitask/tic "${IW[@]}")" || rc=$?
+    assert_eq "W6 $kind: a repeated begin refuses" "2:" "$rc:$out"
+    assert_eq "W6 $kind: the main checkout is untouched" "$before" "$(tree_state "$RW")"
+    git -C "$IT" merge --abort
+done
+park_dead "$RW"; : > "$LOCKD/merge_dir"
+mutant trustempty 's/^    merge_lock_tree "$1" || return 3$/    merge_lock_tree "$1" || { _MERGE_LOCK_MODE=legacy; return 0; }/'
+( cd "$RW" && AIT_AGENT_PID="$BW" "$MUT" force-release --reset-hard --yes ) >/dev/null 2>&1
+assert_eq "W6 control: trusting the damaged record loses the main checkout's edit" "lost" \
+    "$([[ "$before" == "$(tree_state "$RW")" ]] && echo kept || echo lost)"
+free_lock; git -C "$IT" merge --abort 2>/dev/null || true
+# A reservation written before the mode was recorded: trusted only where the main
+# checkout is on the recorded output branch.
+RW="$(new_int_repo rw6l)"; git -C "$RW" checkout -q -- shared.txt
+spawn_anchor OLD6
+broker "$RW" "$OLD6" begin tA main aitask/tic >/dev/null; stop_anchor "$OLD6"
+rm "$LOCKD/merge_dir" "$LOCKD/merge_mode"; printf 'edit\n' >> "$RW/shared.txt"
+assert_eq "W6 legacy: recovery works on the recorded branch" "FORCE_RELEASED:tA" "$(broker "$RW" "$BW" force-release --reset-hard --yes)"
+# From a linked checkout "neither field" proves nothing, even when that checkout
+# has the recorded output branch.
+RW="$(new_int_repo rw6m)"; IT="$RW/aiwork/tint"
+for kind in $DAMAGES; do
+    park_dead "$RW"; damage "$kind"; parked="$(tree_state "$IT")"; mine="$(tree_state "$RW")"
+    assert_contains "W6 $kind, from the linked checkout: recovery refuses" "RECOVERY_FAILED:" "$(broker "$IT" "$BW" force-release --abort-merge --yes)"
+    assert_eq "W6 $kind, from the linked checkout: the parked merge is kept" "$parked" "$(tree_state "$IT")"
+    git -C "$IT" merge --abort
+    # The owner, back in the main checkout and without --in-worktree.
+    free_lock; git -C "$RW" checkout -q -- shared.txt
+    broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null; damage "$kind"
+    main="$(branch_at "$RW" main)"
+    for src in aitask/tic aitask/town; do
+        rc=0; out="$(broker "$RW" "$AW" begin tA main "$src")" || rc=$?
+        assert_eq "W6 $kind: a root-side repeat ($src) refuses" "2:" "$rc:$out"
+    done
+    assert_eq "W6 $kind: ...and merges nothing into main" "$main" "$(branch_at "$RW" main)"
+    assert_contains "W6 $kind: ...still held" "HELD:tA|" "$(broker "$RW" "$AW" status)"
+    git -C "$RW" checkout -q main -- . ; printf 'root edit\n' >> "$RW/shared.txt"
+done
+# A genuine old root reservation: its owner may repeat the same merge only.
+free_lock; RW="$(new_int_repo rw6n)"; git -C "$RW" checkout -q -- shared.txt
+broker "$RW" "$AW" begin tA main aitask/town >/dev/null; rm "$LOCKD/merge_dir" "$LOCKD/merge_mode"
+assert_contains "W6 legacy: the same merge can be repeated" "MERGE_OK:" "$(broker "$RW" "$AW" begin tA main aitask/town)"
+rc=0; out="$(broker "$RW" "$AW" begin tA main aitask/tic)" || rc=$?
+assert_eq "W6 legacy: another source is refused" "2:" "$rc:$out"
+free_lock
+
+echo "--- Case W6b: a merge in the main checkout, recovered from a linked one ---"
+RW="$(new_int_repo rw6b)"; IT="$RW/aiwork/tint"; git -C "$RW" checkout -q -- shared.txt
+( cd "$RW" && printf 'main line\n' > shared.txt && git commit -qam mainline ) >/dev/null 2>&1
+mainclean="$(tree_state "$RW")"
+printf 'linked edit\n' >> "$IT/shared.txt"; linked="$(tree_state "$IT")"
+# armed <dry-run stderr> -> the flags of the command it printed
+armed() { grep -o 'force-release .*--yes.*' <<<"$1" | tail -n 1 | tr -d "'\"" ; }
+for how in abort-merge reset-hard; do
+    spawn_anchor GONE6; broker "$RW" "$GONE6" begin tA main aitask/tic >/dev/null; stop_anchor "$GONE6"
+    [[ "$how" == abort-merge ]] || { git -C "$RW" merge --abort; printf 'main edit\n' >> "$RW/shared.txt"; }
+    dry="$(broker_err "$RW" "$BW" force-release)"
+    assert_contains "W6b $how: the dry run names the main checkout" "merge dir: $RW" "$dry"
+    assert_contains "W6b $how: ...and its remedy" "--$how" "$(armed "$dry")"
+    assert_contains "W6b $how: a dry run from the linked checkout names the same one" "merge dir: $RW" "$(broker_err "$IT" "$BW" force-release)"
+    # shellcheck disable=SC2046  # the printed flags, word by word
+    assert_eq "W6b $how: the armed command, run in the linked checkout" "FORCE_RELEASED:tA" "$(broker "$IT" "$BW" $(armed "$dry"))"
+    assert_eq "W6b $how: the linked checkout kept its edit" "$linked" "$(tree_state "$IT")"
+    assert_eq "W6b $how: the main checkout was the one repaired" "$mainclean" "$(tree_state "$RW")"
+done
+broker "$RW" "$AW" begin tA main aitask/tic >/dev/null
+assert_eq "W6b: the owner's abort from the linked checkout" "ABORTED" "$(broker "$IT" "$AW" abort tA)"
+assert_eq "W6b: ...repairs the main checkout" "$mainclean" "$(tree_state "$RW")"
+assert_eq "W6b: ...and not the linked one" "$linked" "$(tree_state "$IT")"
+for kind in dir_empty dir_missing mode_empty mode_missing mode_linked; do
+    spawn_anchor GONE6; broker "$RW" "$GONE6" begin tA main aitask/tic >/dev/null; stop_anchor "$GONE6"; damage "$kind"
+    for at in "$RW" "$IT"; do
+        assert_contains "W6b $kind: refused from ${at##*/}" "RECOVERY_FAILED:" "$(broker "$at" "$BW" force-release --abort-merge --yes)"
+    done
+    assert_eq "W6b $kind: the linked checkout kept its edit" "$linked" "$(tree_state "$IT")"
+    git -C "$RW" merge --abort; free_lock
+done
+
+echo "--- Case W7: the merge directory is gone, or is something else ---"
+RW="$(new_int_repo rw7)"; IT="$RW/aiwork/tint"; before="$(tree_state "$RW")"
+park_dead "$RW"; mv "$IT" "$TMP/rw7_moved"
+assert_eq "W7: gone -> released" "FORCE_RELEASED:tA" "$(broker "$RW" "$BW" force-release --yes)"
+assert_eq "W7: ...touching no tree" "$before" "$(tree_state "$RW")"
+mv "$TMP/rw7_moved" "$IT"; git -C "$IT" merge --abort
+park_dead "$RW"; mv "$IT" "$TMP/rw7_moved"
+F="$(new_int_repo rw7_foreign)"; git -C "$F" checkout -q -- .; git -C "$F" worktree remove --force aiwork/tint
+git -C "$F" checkout -q aitask/tint; printf 'foreign edit\n' >> "$F/shared.txt"; mv "$F" "$IT"
+foreign="$(tree_state "$IT")"
+assert_contains "W7: another repository there -> refused" "RECOVERY_FAILED:" "$(broker "$RW" "$BW" force-release --reset-hard --yes)"
+assert_eq "W7: its edits are untouched" "$foreign" "$(tree_state "$IT")"
+assert_dir_exists "W7: the reservation is kept" "$LOCKD"
+
+echo "--- Case W8: the worktree was switched to another branch ---"
+RW="$(new_int_repo rw8)"; IT="$RW/aiwork/tint"; git -C "$RW" branch aitask/tspare main
+switch_away() { git -C "$IT" checkout -qf aitask/tspare && printf 'precious\n' >> "$IT/shared.txt"; }
+free_lock
+broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null; switch_away
+moved="$(tree_state "$IT")"
+assert_contains "W8: abort refuses" "ABORT_FAILED:merge worktree unusable" "$(broker "$RW" "$AW" abort tA)"
+assert_dir_exists "W8: ...and keeps the reservation" "$LOCKD"
+assert_eq "W8: handoff-repair refuses" "REPAIR_INTERNAL_ERROR:merge worktree unusable:none" "$(broker "$RW" "$AW" handoff-repair tA town)"
+rc=0; out="$(broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}")" || rc=$?
+assert_eq "W8: a repeated begin refuses" "2:" "$rc:$out"
+assert_eq "W8: finish still releases" "RELEASED" "$(broker "$RW" "$AW" finish tA)"
+assert_eq "W8: the other branch's edits survive" "$moved" "$(tree_state "$IT")"
+git -C "$IT" checkout -qf aitask/tint
+park_dead "$RW"; switch_away
+dry="$(broker_err "$RW" "$BW" force-release)"
+assert_contains "W8: the dry run says the state is unknown" "residue  : UNKNOWN" "$dry"
+assert_not_contains "W8: ...and arms no command" "--yes --expect" "$dry"
+assert_contains "W8: switched before the dry run -> refused" "RECOVERY_FAILED:" "$(broker "$RW" "$BW" force-release --reset-hard --yes)"
+assert_eq "W8: the edits survive" "$moved" "$(tree_state "$IT")"
+git -C "$IT" checkout -qf aitask/tint
+park_dead "$RW"; enable_seams
+export IT; export -f switch_away
+out="$( cd "$RW" && AIT_AGENT_PID="$BW" AIT_MERGE_FORCE_HOOK_INGUARD=switch_away "$BROKER" force-release --reset-hard --yes 2>/dev/null )"
+assert_contains "W8: switched after the dry run -> refused" "RECOVERY_FAILED:" "$out"
+assert_eq "W8: the edits survive that too" "$moved" "$(tree_state "$IT")"
+assert_dir_exists "W8: the reservation is kept" "$LOCKD"
+mutant nobranch 's/ && \[\[ "$p" -ef \. \]\] \&\&$/ \&\&/; s/^    if p=.*_proven_worktree.*&&$/    if :  \&\&/'
+( cd "$RW" && AIT_AGENT_PID="$BW" "$MUT" force-release --reset-hard --yes ) >/dev/null 2>&1
+assert_eq "W8 control: comparing only the repository loses the edits" "lost" \
+    "$([[ "$moved" == "$(tree_state "$IT")" ]] && echo kept || echo lost)"
+disable_seams
+
+echo "--- Case W9: a tag named like the task branch ---"
+free_lock
+tag_repo() {
+    RW="$(new_int_repo "$1")"
+    ( cd "$RW" && git worktree add -q --detach aiwork/tagwork aitask/tint && cd aiwork/tagwork &&
+      printf 'tag\n' > tag.txt && git add -A && git commit -qm tag && git tag aitask/town ) >/dev/null 2>&1
+}
+tag_repo rw9
+assert_contains "W9: merges" "MERGE_OK:" "$(broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}")"
+assert_eq "W9: the branch's work is in" "own" "$(cat "$RW/aiwork/tint/own.txt" 2>/dev/null)"
+assert_file_not_exists "W9: the tag's is not" "$RW/aiwork/tint/tag.txt"
+assert_eq "W9: cleanup still works" "CLEANED" "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
+# A repeat from inside the integration checkout, without the flag, is still that
+# reservation's merge: the branch, never the tag.
+free_lock; tag_repo rw9r
+broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null
+( cd "$RW/aiwork/town" && printf 'fix\n' > fix.txt && git add -A && git commit -qm fix ) >/dev/null 2>&1
+assert_contains "W9 repeat without the flag: merges" "MERGE_OK:" "$(broker "$RW/aiwork/tint" "$AW" begin tA aitask/tint aitask/town)"
+assert_eq "W9 repeat without the flag: the child's fix is in" "fix" "$(cat "$RW/aiwork/tint/fix.txt" 2>/dev/null)"
+assert_file_not_exists "W9 repeat without the flag: the tag's content is not" "$RW/aiwork/tint/tag.txt"
+# The same for a first merge started inside a linked checkout.
+free_lock; tag_repo rw9s
+assert_contains "W9 flagless in a linked checkout: merges" "MERGE_OK:" "$(broker "$RW/aiwork/tint" "$AW" begin tA aitask/tint aitask/town)"
+assert_eq "W9 flagless in a linked checkout: the branch's work is in" "own" "$(cat "$RW/aiwork/tint/own.txt" 2>/dev/null)"
+assert_file_not_exists "W9 flagless in a linked checkout: the tag's content is not" "$RW/aiwork/tint/tag.txt"
+free_lock; tag_repo rw9b
+mutant shortname 's#"refs/heads/$task_branch" 2>&1#"$task_branch" 2>\&1#'
+( cd "$RW" && AIT_AGENT_PID="$AW" "$MUT" begin tA aitask/tint aitask/town "${IW[@]}" ) >/dev/null 2>&1
+assert_file_exists "W9 control: the short name merges the tag" "$RW/aiwork/tint/tag.txt"
+
+echo "--- Case W10: the worktree is replaced while begin waits ---"
+# swap_during_wait <name> <broker> - tH holds the mutex; tA's begin has printed
+# WAITING; the worktree becomes another repository with the same branch names;
+# then the mutex is freed. Sets OUT10 and the before states.
+swap_during_wait() {
+    local pid _
+    free_lock; enable_seams
+    RW="$(new_int_repo "$1")"; IT="$RW/aiwork/tint"
+    git -C "$RW" checkout -q -- shared.txt
+    F="$(new_int_repo "$1_f")"; git -C "$F" worktree remove --force aiwork/tint
+    git -C "$F" checkout -q -- .; git -C "$F" checkout -q aitask/tint
+    broker "$RW" "$BW" begin tH main aitask/tic >/dev/null
+    set -m
+    ( cd "$RW" && AIT_AGENT_PID="$AW" AIT_MERGE_LOCK_POLL_MS=300 "$2" begin tA aitask/tint aitask/town "${IW[@]}" \
+        --wait-secs 30 >"$TMP/o10" 2>"$TMP/e10" ) &
+    pid=$!; BGPIDS="$BGPIDS$pid "
+    set +m
+    for _ in $(seq 1 100); do grep -q '^WAITING:' "$TMP/e10" 2>/dev/null && break; sleep 0.1; done
+    assert_eq "$1: begin was waiting before the swap" "yes" "$(grep -q '^WAITING:' "$TMP/e10" && echo yes || echo no)"
+    mv "$IT" "$TMP/$1_moved"; mv "$F" "$IT"
+    foreign="$(tree_state "$IT")"; mine="$(tree_state "$RW")"
+    refs="$(git -C "$RW" for-each-ref; git -C "$IT" for-each-ref)"
+    broker "$RW" "$BW" finish tH >/dev/null
+    reap_bounded "$pid"
+    OUT10="$(cat "$TMP/o10")"
+    disable_seams
+}
+swap_during_wait rw10 "$BROKER"
+assert_contains "W10: refused as a released pre-flight" "PREFLIGHT_CHECKOUT_FAILED:merge worktree changed while waiting" "$OUT10"
+assert_eq "W10: the mutex is free" "FREE" "$(broker "$RW" "$AW" status)"
+assert_eq "W10: the other repository is untouched" "$foreign" "$(tree_state "$IT")"
+assert_eq "W10: the main checkout is untouched" "$mine" "$(tree_state "$RW")"
+assert_eq "W10: no ref moved in either" "$refs" "$(git -C "$RW" for-each-ref; git -C "$IT" for-each-ref)"
+mutant noprove 's/^    if ! _enter_merge_dir "$merge_dir" "$out_branch"; then$/    if [[ -n "$merge_dir" ]] \&\& ! cd "$merge_dir"; then/'
+swap_during_wait rw10c "$MUT"
+assert_eq "W10 control: without the second proof the other repository gets the merge" "changed" \
+    "$([[ "$foreign" == "$(tree_state "$IT")" ]] && echo untouched || echo changed)"
+
+echo "--- Case W11: cleanup --branch, and the foreign-worktree refusal ---"
+free_lock
+RW="$(new_int_repo rw11)"; git -C "$RW" checkout -q -- shared.txt
+assert_eq "W11: without the flag the held branch is refused" "PREFLIGHT_FOREIGN_WORKTREE:$RW/aiwork/tint" \
+    "$(broker "$RW" "$AW" begin tP aitask/tint aitask/town)"
+assert_dir_not_exists "W11: ...and released" "$LOCKD"
+broker "$RW" "$AW" begin tP main aitask/tint >/dev/null
+assert_eq "W11: the default name does not match the record" "TARGET_MISMATCH:aitask/tint" "$(broker "$RW" "$AW" cleanup tP tparent --task-complete)"
+assert_eq "W11: neither does another branch" "TARGET_MISMATCH:aitask/tint" "$(broker "$RW" "$AW" cleanup tP tparent --task-complete --branch aitask/town)"
+rc=0; broker "$RW" "$AW" cleanup tP tparent --task-complete --branch 'a b' >/dev/null || rc=$?
+assert_eq "W11: an invalid name is a usage error" "2" "$rc"
+rec="$(cat "$LOCKD/task_branch")"; : > "$LOCKD/task_branch"
+assert_eq "W11: nothing recorded proves nothing" "TARGET_MISMATCH:none" "$(broker "$RW" "$AW" cleanup tP tparent --task-complete --branch aitask/tint)"
+printf '%s\n' "$rec" > "$LOCKD/task_branch"
+assert_eq "W11: the recorded branch is torn down" "CLEANED" "$(broker "$RW" "$AW" cleanup tP tparent --task-complete --branch aitask/tint)"
+assert_eq "W11: branch gone" "missing" "$(branch_at "$RW" aitask/tint)"
+free_lock
+
+echo "--- Case W12: cleanup removes only the worktree that holds the branch ---"
+free_lock
+RW="$(new_int_repo rw12)"
+( cd "$RW" && git worktree move aiwork/town aiwork/elsewhere && git worktree add -q -b other aiwork/town main &&
+  printf 'secret.env\n' >> "$(git rev-parse --git-common-dir)/info/exclude" && printf 'keep\n' > aiwork/town/secret.env ) >/dev/null 2>&1
+broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null
+assert_eq "W12: cleaned" "CLEANED" "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
+assert_dir_not_exists "W12: the child's moved worktree is gone" "$RW/aiwork/elsewhere"
+assert_eq "W12: ...and its branch" "missing" "$(branch_at "$RW" aitask/town)"
+assert_eq "W12: an ignored file in the unrelated directory survives" "keep" "$(cat "$RW/aiwork/town/secret.env" 2>/dev/null)"
+assert_contains "W12: its registration survives" "worktree $RW/aiwork/town" "$(git -C "$RW" worktree list --porcelain)"
+broker "$RW" "$AW" finish tA >/dev/null
+RW="$(new_int_repo rw12b)"
+broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null
+: > "$LOCKD/task_branch"
+assert_eq "W12: no recorded source -> nothing is removed" "TARGET_MISMATCH:none" "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
+assert_dir_exists "W12: ...the worktree stays" "$RW/aiwork/town"
+
+for kind in $DAMAGES; do
+    free_lock; RW="$(new_int_repo "rw12_$kind")"
+    ( cd "$RW" && git worktree move aiwork/town aiwork/elsewhere && git worktree add -q -b other aiwork/town main &&
+      printf 'secret.env\n' >> "$(git rev-parse --git-common-dir)/info/exclude" && printf 'keep\n' > aiwork/town/secret.env ) >/dev/null 2>&1
+    broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null; damage "$kind"
+    assert_eq "W12 $kind: cleanup does not run" "CLEANED_PARTIAL:cleanup_did_not_run" "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
+    assert_eq "W12 $kind: the unrelated worktree survives" "keep" "$(cat "$RW/aiwork/town/secret.env" 2>/dev/null)"
+    assert_dir_exists "W12 $kind: so does the child's" "$RW/aiwork/elsewhere"
+    assert_eq "W12 $kind: nor from the integration checkout" "CLEANED_PARTIAL:cleanup_did_not_run" "$(broker "$RW/aiwork/tint" "$AW" cleanup tA town --task-complete)"
+    assert_eq "W12 $kind: the unrelated worktree survives that too" "keep" "$(cat "$RW/aiwork/town/secret.env" 2>/dev/null)"
+done
+
+echo "--- Case W13: a repeated begin may not change the source ---"
+free_lock
+RW="$(new_int_repo rw13)"; git -C "$RW" branch aitask/tother "$(git -C "$RW" commit-tree -p aitask/tint -m other 'aitask/tint^{tree}')"
+broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null
+tip="$(branch_at "$RW" aitask/tint)"
+rc=0; out="$(broker "$RW" "$AW" begin tA aitask/tint aitask/tother "${IW[@]}")" || rc=$?
+assert_eq "W13: another source is a refusal, not a verdict" "2:" "$rc:$out"
+assert_eq "W13: nothing was merged" "$tip" "$(branch_at "$RW" aitask/tint)"
+assert_contains "W13: the reservation stays" "HELD:tA|" "$(broker "$RW" "$AW" status)"
+assert_eq "W13: ...and records the first source" "aitask/town" "$(cat "$LOCKD/task_branch")"
+broker "$RW" "$AW" finish tA >/dev/null
+
+echo "--- Case W14: a relative lock base is one mutex for every worktree ---"
+# The base is resolved against the main checkout the SCRIPT belongs to, so these
+# repositories need the framework installed: in the main checkout and, as in any
+# real worktree, in the linked one.
+install_fw() {  # <checkout>
+    local f
+    mkdir -p "$1/.aitask-scripts/lib"
+    for f in "$PROJECT_DIR/.aitask-scripts/"*; do [[ -f "$f" ]] && ln -s "$f" "$1/.aitask-scripts/"; done
+    for f in "$PROJECT_DIR/.aitask-scripts/lib/"*; do [[ -f "$f" ]] && ln -s "$f" "$1/.aitask-scripts/lib/"; done
+}
+# rel_broker <TMPDIR|AITASKS_LOCK_DIR> <checkout> <anchor> <args...>
+rel_broker() {
+    local var="$1" at="$2" pid="$3"; shift 3
+    ( cd "$at" && unset AITASKS_LOCK_DIR && export "$var=reltmp" &&
+      AIT_AGENT_PID="$pid" ./.aitask-scripts/aitask_merge_task.sh "$@" 2>/dev/null )
+}
+for var in TMPDIR AITASKS_LOCK_DIR; do
+    RW="$(new_int_repo "rw14_$var")"; IT="$RW/aiwork/tint"; mkdir "$RW/reltmp"
+    printf '.aitask-scripts/\nreltmp/\n' >> "$RW/.git/info/exclude"
+    install_fw "$RW"; install_fw "$IT"; git -C "$RW" checkout -q -- shared.txt
+    printf 'edit\n' >> "$IT/shared.txt"
+    assert_eq "W14 $var: a dirty worktree refuses" "DIRTY_TREE:1" "$(rel_broker "$var" "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}")"
+    assert_eq "W14 $var: ...and really releases" "FREE" "$(rel_broker "$var" "$RW" "$AW" status)"
+    git -C "$IT" checkout -q -- shared.txt
+    assert_contains "W14 $var: a conflict parks" "MERGE_CONFLICT:" "$(rel_broker "$var" "$RW" "$AW" begin tA aitask/tint aitask/tic "${IW[@]}")"
+    assert_contains "W14 $var: held" "HELD:tA|" "$(rel_broker "$var" "$RW" "$AW" status)"
+    assert_eq "W14 $var: abort" "ABORTED" "$(rel_broker "$var" "$RW" "$AW" abort tA)"
+    assert_eq "W14 $var: ...and really releases" "FREE" "$(rel_broker "$var" "$RW" "$AW" status)"
+    spawn_anchor GONE14
+    rel_broker "$var" "$RW" "$GONE14" begin tA aitask/tint aitask/tic "${IW[@]}" >/dev/null
+    stop_anchor "$GONE14"
+    assert_eq "W14 $var: recovery after a dead holder" "FORCE_RELEASED:tA" "$(rel_broker "$var" "$RW" "$BW" force-release --abort-merge --yes)"
+    assert_eq "W14 $var: ...and really releases" "FREE" "$(rel_broker "$var" "$RW" "$AW" status)"
+    # The other session runs its own copy, from inside the linked checkout.
+    assert_contains "W14 $var: a merge from the main checkout" "MERGE_OK:" "$(rel_broker "$var" "$RW" "$AW" begin tA main aitask/town)"
+    assert_contains "W14 $var: the linked checkout sees it held" "HELD:tA|" "$(rel_broker "$var" "$IT" "$BW" status)"
+    tip="$(branch_at "$RW" aitask/tint)"
+    assert_contains "W14 $var: a competing begin there waits" "BUSY:tA:" "$(rel_broker "$var" "$IT" "$BW" begin tB aitask/tint aitask/town)"
+    assert_eq "W14 $var: ...and merges nothing" "$tip" "$(branch_at "$RW" aitask/tint)"
+    rel_broker "$var" "$RW" "$AW" finish tA >/dev/null
+    assert_contains "W14 $var: once free it merges" "MERGE_OK:" "$(rel_broker "$var" "$IT" "$BW" begin tB aitask/tint aitask/town)"
+    assert_contains "W14 $var: ...and excludes the main checkout" "BUSY:tB:" "$(rel_broker "$var" "$RW" "$AW" begin tA main aitask/tic)"
+    rel_broker "$var" "$IT" "$BW" finish tB >/dev/null
+    assert_dir_not_exists "W14 $var: no second lock base in the worktree" "$IT/reltmp"
+done
+free_lock
+
 echo "========================="
 echo "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ "$FAIL" -gt 0 ]] && exit 1

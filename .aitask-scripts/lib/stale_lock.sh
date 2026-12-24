@@ -206,10 +206,21 @@ _STALE_LOCK_GC_MARK_PREFIX="h."
 # linked worktree whose topology could not be established — every caller
 # already handles a failed resolution, and a private base would split the
 # repository's merge / child locks.
+#
+# A RELATIVE base ($AITASKS_LOCK_DIR or $TMPDIR) is taken from the lock root (the
+# main checkout), never from the caller's directory: sessions in two worktrees
+# would otherwise each hold "the" lock. The printed path is always absolute.
 ait_lock_dir() {
     local name="$1" base
     if [[ -n "${AITASKS_LOCK_DIR:-}" ]]; then
         base="$AITASKS_LOCK_DIR"
+        if [[ "$base" != /* ]]; then
+            [[ -n "$_AIT_STALE_LOCK_ROOT" ]] || {
+                warn "stale_lock: ${_AIT_STALE_LOCK_ROOT_ERR:-cannot determine the lock root} — set AITASKS_LOCK_DIR to an absolute path"
+                return 1
+            }
+            base="$_AIT_STALE_LOCK_ROOT/$base"
+        fi
         if [[ ! -d "$base" ]]; then
             mkdir -p "$base" 2>/dev/null || { warn "stale_lock: cannot create AITASKS_LOCK_DIR '$base'"; return 1; }
         fi
@@ -221,6 +232,7 @@ ait_lock_dir() {
         local cks
         cks="$(printf '%s' "$_AIT_STALE_LOCK_ROOT" | cksum | awk '{print $1}')"
         base="${TMPDIR:-/tmp}/aitask-locks-$(id -u)-${cks}"
+        [[ "$base" == /* ]] || base="$_AIT_STALE_LOCK_ROOT/$base"
         # Atomic owner-only creation: a plain mkdir honors the caller's umask,
         # and a permissive umask would expose a world-writable window.
         if ! (umask 077; mkdir "$base" 2>/dev/null); then

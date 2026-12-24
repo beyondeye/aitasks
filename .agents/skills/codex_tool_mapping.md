@@ -279,8 +279,9 @@ accepted:
   into the branch it bound. When the profile does not record gates, pass the
   receipt to the broker instead: `begin ... --approval
   <session_id>:<receipt_id>`. Exit 2 with `APPROVAL_REFUSED:<reason>` on
-  stderr and no verdict means nothing was merged and no reservation is held:
-  the task branch gained a commit after the approval
+  stderr and no verdict means nothing was merged and no reservation was taken;
+  one this task already held from an earlier `begin` is still held, so release
+  it when you stop. The reason: the task branch gained a commit after the approval
   (`merge_source_differs`), the target is another branch, or no approval
   exists. Ask for the merge approval again under a new `opening`.
 - **Archiving.** `aitask_archive.sh` refuses (`APPROVAL_BLOCKED`, exit 2)

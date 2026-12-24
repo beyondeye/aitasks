@@ -314,7 +314,10 @@ A refusal is `MERGE_REFUSED:<reason>` from the guard (`merge_approval_missing`,
 `merge_destination_differs`, `merge_source_differs`, `stale_approval`). The
 broker reports it as exit 2 with `APPROVAL_REFUSED:<reason>` on stderr, before
 it takes the merge reservation, and prints no verdict: its verdict vocabulary,
-which every agent's rendered Step 9 branches on, is unchanged. Outside a
+which every agent's rendered Step 9 branches on, is unchanged. A reservation
+the task already holds from an earlier `begin` stays held. A later commit on
+the same branch therefore needs a new merge approval before the next `begin`;
+`integration-child.md` `### Merge a later commit` asks for it. Outside a
 Codex tool shell the guard is not consulted at all.
 
 ### Archiving

@@ -46,6 +46,14 @@ else is still using.
   variable** to every broker call; never paste the branch name.
 - The broker requires a resolvable **session anchor**. Without one it refuses
   before acquiring anything (`NO_SESSION_ANCHOR`).
+- **An integration child** (`integration-child.md` `## Step 9 (own)`) merges into a
+  branch that another worktree has checked out. Its `begin` adds
+  `--in-worktree <path>`: the path of that worktree, relative to the main checkout.
+  The mutex is the same one. The reservation **records the directory**, so
+  `cleanup`, `abort`, `handoff-repair` and `force-release` act there without being
+  told, whichever directory they are run from. The main checkout's branch and
+  edits do not matter and are never touched. A path that is not the registered
+  worktree of the output branch is refused with exit 2, before the mutex.
 
 ## Invariant
 
@@ -267,13 +275,17 @@ Another task holds the mutex; nothing was acquired, so `terminal-release` is
 A `MERGE_HEAD` from an earlier, abandoned merge is present. The lock was
 released, so `terminal-release` is `none` and `continues-to` is `stop`. Surface
 the residue and the `force-release --abort-merge --yes` remedy from
-`## Recovery ladder`; do not merge.
+`## Recovery ladder`; do not merge. With `--in-worktree` the residue is in the
+integration worktree and no reservation points there any more: the user inspects it,
+then runs `git -C <worktree> merge --abort`.
 
 #### begin / DIRTY_TREE
 
 The shared tree has the reported number of modified tracked files. The lock was
 released: `terminal-release` `none`, `continues-to` `stop`. List the files and
-ask the user to commit or stash them. **No automatic retry.**
+ask the user to commit or stash them. **No automatic retry.** With
+`--in-worktree` the count is of the integration worktree, and the edits belong to
+sibling tasks: do not ask anybody to stash them, follow `## Step 9 (own)`.
 
 #### begin / PREFLIGHT_MISSING
 
@@ -291,7 +303,8 @@ Another worktree, at the reported path, holds `$output_branch`, so checkout woul
 refuse. The lock was released: `terminal-release` `none`, `continues-to` `stop`.
 Surface the path and ask. The broker rejects **only** when that path differs from
 the repo root — the root is itself listed among the worktrees, and the case where
-the root already holds the output branch is a safe no-op, not a conflict.
+the root already holds the output branch is a safe no-op, not a conflict. With
+`--in-worktree` the compared directory is the integration worktree.
 
 #### begin / PREFLIGHT_CHECKOUT_FAILED
 
@@ -299,7 +312,9 @@ the root already holds the output branch is a safe no-op, not a conflict.
 truncated. **The lock was released** — this verdict exists precisely so it is not
 confused with `MERGE_FAILED`, which retains. `terminal-release` is `none`:
 calling `abort` here would run held-lock recovery against a free lock.
-`continues-to` is `stop`.
+`continues-to` is `stop`. "merge worktree changed while waiting" means that the
+`--in-worktree` directory stopped being the output branch's worktree during the
+wait: nothing was merged, there or anywhere else.
 
 #### begin / PREFLIGHT_HEAD_MISMATCH
 
@@ -780,6 +795,17 @@ task can merge until it is cleared. Then:
    is refused rather than silently overridden. Where a verdict named a remedy
    flag (`ABORT_UNSAFE`), that flag is the one to use — take it from the verdict
    or the dry run, never from memory.
+
+   The dry run also names the **merge directory** the remedy acts on. When that is
+   an integration worktree, `--reset-hard` discards the uncommitted edits of
+   **every** task working there: have the user confirm each entry it lists first.
+   `RECOVERY_FAILED:merge worktree is not the recorded one` means that another
+   branch or repository is there now, and nothing was reset. Check the output
+   branch out there again, or move that directory away, then repeat step 3.
+   `RECOVERY_FAILED:the reservation record does not prove which tree …` means that
+   the lock's `merge_mode` / `merge_dir` fields are damaged, or belong to an older
+   version and prove nothing from this checkout. Nothing was reset. The dry run
+   says what the fields must hold; never guess them.
 
 `force-release` refuses a provably live holder, and its own verdicts are the
 human's to read — they are documented with the lock model rather than rendered

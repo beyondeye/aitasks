@@ -16,6 +16,15 @@
 # a caller can parse stdout as data. Run `--list-verdicts` for the full
 # vocabulary - t1560_2's rendered Step 9 must define a branch for every one.
 #
+# THE MERGE DIRECTORY. By default `begin` merges in the caller's checkout (the
+# main one). `begin --in-worktree <path>` merges in a linked worktree that
+# already has the output branch checked out - a parent's integration worktree -
+# under the SAME mutex. Every reservation records its checkout (merge_mode and
+# merge_dir, see merge_lock_tree); a record that does not prove it is refused.
+# abort, handoff-repair, cleanup and force-release read it from there, so no later
+# call names it and a recovery can never reach the main checkout by mistake. The
+# directory is proven before every use (_enter_merge_dir), never trusted.
+#
 # TEST-ONLY SEAMS are gated on a MARKER FILE, never on AITASKS_LOCK_DIR:
 # stale_lock.sh documents AITASKS_LOCK_DIR as a DEPLOYMENT seam ("point it at an
 # admin-created shared base") for multi-user shared checkouts - precisely where
@@ -31,6 +40,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/terminal_compat.sh"
 # shellcheck source=lib/merge_lock.sh
 source "$SCRIPT_DIR/lib/merge_lock.sh"
+# The merge may run in another directory, so a relative TMPDIR is pinned, to the
+# same root ait_lock_dir resolves a relative lock base against. With no root the
+# lock lookup fails closed on its own.
+[[ -z "${TMPDIR:-}" || "$TMPDIR" == /* || -z "$_AIT_STALE_LOCK_ROOT" ]] ||
+    export TMPDIR="$_AIT_STALE_LOCK_ROOT/$TMPDIR"
 # shellcheck source=lib/python_resolve.sh
 source "$SCRIPT_DIR/lib/python_resolve.sh"   # resolve_python (sync-target's bounded fetch)
 
@@ -111,6 +125,90 @@ _head_branch() {
     esac
 }
 
+# _proven_worktree <output_branch> — print the directory of the registered linked
+# worktree that really has <output_branch> checked out, or return 1. The proof is
+# the canonical classifier's (admin dir, backlink, HEAD).
+_proven_worktree() {
+    local out
+    out="$("$SCRIPT_DIR/aitask_task_worktree.sh" resolve merge --branch "$1" 2>/dev/null)" || return 1
+    [[ "$out" == "USABLE "* ]] || return 1
+    printf '%s' "${out#USABLE }"
+}
+
+# _enter_merge_dir <merge_dir> <output_branch> — make <merge_dir> the current
+# directory, but only when it is still this repository's worktree of
+# <output_branch>. An empty <merge_dir> means "the caller's directory": nothing
+# moves. Returns 0 entered, 1 the directory is gone, 2 it is something else now
+# (another branch, detached, moved, or another repository); on 1 and 2 the
+# current directory is unchanged and no git command has written anywhere.
+#
+# It enters FIRST and proves the directory it stands in afterwards, from the
+# original one: checking the path before entering it would leave a gap in which
+# the path can be swapped.
+_enter_merge_dir() {
+    local want="$1" branch="$2" orig="$PWD" p c_here c_orig
+    [[ -n "$want" ]] || return 0
+    [[ -d "$want" ]] || return 1
+    cd "$want" 2>/dev/null || return 2
+    if p="$(cd "$orig" && _proven_worktree "$branch")" && [[ "$p" -ef . ]] &&
+       c_here="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+       c_orig="$(cd "$orig" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+       [[ "$c_here" -ef "$c_orig" ]]; then
+        return 0
+    fi
+    cd "$orig" || infra "could not return to $orig"
+    return 2
+}
+# _enter_main_checkout <dir> — the same for a merge that ran in the main checkout:
+# enter <dir>, and prove from inside that it is this repository's main checkout.
+# Its branch is not compared: a merge or a sync there may have left another one.
+_enter_main_checkout() {
+    local orig="$PWD" c_here c_orig
+    [[ -d "$1" ]] || return 1
+    cd "$1" 2>/dev/null || return 2
+    if merge_lock_is_main . &&
+       c_here="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+       c_orig="$(cd "$orig" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+       [[ "$c_here" -ef "$c_orig" ]]; then
+        return 0
+    fi
+    cd "$orig" || infra "could not return to $orig"
+    return 2
+}
+
+# _recorded_tree <lock_dir> — does the reservation say which checkout its merge
+# runs in? Sets _MERGE_LOCK_MODE / _MERGE_LOCK_TREE. Returns 0 yes, 3 it is
+# damaged or proves nothing here, 4 it names no merge at all (an acquisition that
+# never completed).
+#
+# A record with neither field is accepted as an old one, of a merge in the main
+# checkout, only when the caller IS the main checkout and is on the recorded
+# output branch, as every such merge leaves it. That evidence does not come from
+# the lock directory: git keeps a branch that a linked worktree has checked out
+# from being checked out in the main checkout as well. In a linked checkout the
+# same comparison would prove nothing.
+_recorded_tree() {
+    local out
+    merge_lock_tree "$1" || return 3
+    [[ "$_MERGE_LOCK_MODE" == "legacy" ]] || return 0
+    out="$(merge_lock_read "$1" output_branch)"
+    [[ -n "$out" ]] || return 4
+    merge_lock_is_main . && [[ "$(_head_branch)" == "$out" ]] || return 3
+}
+# _enter_recorded_dir <lock_dir> — _recorded_tree, then enter and prove that
+# checkout, from wherever the verb was called. Returns as those two do.
+_enter_recorded_dir() {
+    local rc=0
+    _recorded_tree "$1" || rc=$?
+    [[ "$rc" -eq 0 ]] || return "$rc"
+    case "$_MERGE_LOCK_MODE" in
+        legacy) return 0 ;;
+        root)   _enter_main_checkout "$_MERGE_LOCK_TREE" ;;
+        linked) _enter_merge_dir "$_MERGE_LOCK_TREE" "$(merge_lock_read "$1" output_branch)" ;;
+        *)      return 3 ;;
+    esac
+}
+
 # _cleanup_lock_and_report <lock_dir> <verdict> — release then emit. Used on
 # every PRE-MERGE refusal: the reservation is only retained once a merge was
 # actually attempted.
@@ -172,27 +270,34 @@ _acquire_with_wait() {
     return 1
 }
 
-# _begin_attempt <lock_dir> <task_id> <out_branch> <task_branch> — one acquire
-# attempt, then the same-owner re-entry: a reservation this task and session
+# _begin_attempt <lock_dir> <task_id> <out_branch> <task_branch> <merge_dir> — one
+# acquire attempt, then the same-owner re-entry: a reservation this task and session
 # already hold (a repeated begin after a lost response) is ours to resume, not
 # a holder to wait on. A different session on the same task id still fails
-# merge_lock_authorize and stays busy.
+# merge_lock_authorize and stays busy. _BEGIN_REENTERED tells the two apart: a
+# re-entered reservation may cover an earlier merge, so it is never released on
+# a refusal that this attempt caused.
+_BEGIN_REENTERED=0
 # shellcheck disable=SC2329  # invoked indirectly (attempt fn / EXIT trap)
 _begin_attempt() {
     local d="$1" task_id="$2"
-    merge_lock_acquire "$task_id" "$3" "$4" "merge lock" && return 0
-    merge_lock_authorize "$d" "$task_id" >/dev/null 2>&1
+    merge_lock_acquire "$task_id" "$3" "$4" "merge lock" "${5:-}" && return 0
+    merge_lock_authorize "$d" "$task_id" >/dev/null 2>&1 || return 1
+    _BEGIN_REENTERED=1
 }
 
 # ============================ begin ========================================
 cmd_begin() {
     local task_id="${1:-}" out_branch="${2:-}" task_branch="${3:-}"
     shift 3 || usage_err "begin needs <task_id> <output_branch> <task_branch>"
-    local wait_secs=0 approval=""
+    local wait_secs=0 approval="" in_wt="" in_wt_set=0 merge_dir=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --wait-secs) wait_secs="${2:-0}"; shift 2 ;;
             --approval) approval="${2:-}"; shift 2 ;;
+            --in-worktree)
+                [[ $# -ge 2 ]] || usage_err "--in-worktree needs a path"
+                in_wt="$2"; in_wt_set=1; shift 2 ;;
             *) usage_err "unknown begin flag: $1" ;;
         esac
     done
@@ -230,6 +335,15 @@ cmd_begin() {
         esac
     fi
 
+    # Merge in a linked worktree: name it relative to the main checkout, and
+    # prove it before the mutex, so a wrong path never takes a reservation.
+    if [[ "$in_wt_set" -eq 1 ]]; then
+        [[ "$in_wt" =~ $BRANCH_RE && "$in_wt" != /* && "/$in_wt/" != */../* ]] ||
+            usage_err "--in-worktree: unsafe path '$in_wt' (repo-relative, no '..')"
+        merge_dir="$(_proven_worktree "$out_branch")" && [[ "$merge_dir" -ef "$in_wt" ]] ||
+            usage_err "--in-worktree: '$in_wt' is not a usable worktree of '$out_branch'"
+    fi
+
     # The release capability must exist at ACQUIRE time, or we hand out a
     # reservation whose owner can never be proven.
     _anchor_or_refuse >/dev/null || { verdict "NO_SESSION_ANCHOR"; exit 0; }
@@ -242,12 +356,46 @@ cmd_begin() {
     else
         local holder
         if ! _acquire_with_wait "$dir" "$wait_secs" _begin_attempt \
-                "$task_id" "$out_branch" "$task_branch"; then
+                "$task_id" "$out_branch" "$task_branch" "$merge_dir"; then
             waited="$_ACQ_WAITED"
             holder="$(merge_lock_read "$dir" task_id)"
             [[ -n "$holder" ]] || holder="unknown"
             verdict "BUSY:$holder:$waited"; exit 0
         fi
+    fi
+
+    if [[ "$_BEGIN_REENTERED" -eq 1 ]]; then
+        # Recovery acts on what the reservation RECORDS, so a re-entry may not
+        # merge anywhere else. A merge in a linked worktree, and an old record
+        # that does not name its checkout, must also repeat the recorded branches:
+        # cleanup deletes the recorded source only.
+        # Proven in a subshell: where this begin merges is decided below.
+        { _recorded_tree "$dir" && ( _enter_recorded_dir "$dir" ); } ||
+            usage_err "the reservation record in $dir does not prove which checkout its merge ran in (merge_mode / merge_dir) - nothing was merged, and it is STILL HELD"
+        local want="$merge_dir" rec_out rec_src
+        [[ -n "$want" ]] || want="$(merge_lock_own_tree)"
+        rec_out="$(merge_lock_read "$dir" output_branch)"
+        rec_src="$(merge_lock_read "$dir" task_branch)"
+        if [[ "$_MERGE_LOCK_MODE" == "legacy" ]]; then
+            [[ -z "$merge_dir" ]] ||
+                usage_err "this task already holds the reservation for a merge in the main checkout - it is STILL HELD; finish or abort it first"
+        elif [[ "$_MERGE_LOCK_TREE" != "$want" ]]; then
+            usage_err "this task already holds the reservation for a merge in '$_MERGE_LOCK_TREE' - it is STILL HELD; finish or abort it first"
+        fi
+        if [[ "$_MERGE_LOCK_MODE" != "root" && ( "$rec_out" != "$out_branch" || "$rec_src" != "$task_branch" ) ]]; then
+            usage_err "this task already holds the reservation for merging '${rec_src:-an unrecorded branch}' into '$rec_out', not '$task_branch' into '$out_branch' - it is STILL HELD; finish or abort it first"
+        fi
+        # The reservation decides how to merge, not this call's flags: a repeat
+        # without --in-worktree continues the same linked merge.
+        if [[ "$_MERGE_LOCK_MODE" == "linked" ]]; then merge_dir="$_MERGE_LOCK_TREE"; fi
+    fi
+    # The wait above can last minutes: prove the worktree again, now that nobody
+    # else can start a merge.
+    if ! _enter_merge_dir "$merge_dir" "$out_branch"; then
+        if [[ "$_BEGIN_REENTERED" -eq 1 ]]; then
+            usage_err "the merge worktree '${in_wt:-$merge_dir}' changed - nothing was merged, and the reservation is STILL HELD"
+        fi
+        _release_and_verdict "$dir" "PREFLIGHT_CHECKOUT_FAILED:merge worktree changed while waiting: $in_wt"
     fi
 
     # ---- critical section, in order ----
@@ -276,8 +424,11 @@ cmd_begin() {
     # reported as MERGE_FAILED, whose contract is that the reservation is
     # RETAINED. A caller told MERGE_FAILED runs the held-lock recovery path
     # (abort / force-release) against a lock that is already free.
-    local co_out co_rc=0
-    co_out="$(git checkout "$out_branch" -- 2>&1)" || co_rc=$?
+    # A linked worktree is never switched: its HEAD is checked below instead.
+    local co_out="" co_rc=0
+    if [[ -z "$merge_dir" ]]; then
+        co_out="$(git checkout "$out_branch" -- 2>&1)" || co_rc=$?
+    fi
     if [[ "$co_rc" -ne 0 ]]; then
         _release_and_verdict "$dir" \
             "PREFLIGHT_CHECKOUT_FAILED:$(printf '%s' "$co_out" | tr '\n' ' ' | cut -c1-200)"
@@ -295,6 +446,11 @@ cmd_begin() {
     if [[ -n "$approved_rev" ]]; then
         merge_out="$(git merge -m "Merge branch '$task_branch' into $out_branch" \
             "$approved_rev" 2>&1)" || merge_rc=$?
+    elif [[ -n "$merge_dir" ]] || ! merge_lock_is_main .; then
+        # Any merge in a linked worktree. The full ref: git prefers a tag over a
+        # branch of the same short name.
+        merge_out="$(git merge -m "Merge branch '$task_branch' into $out_branch" \
+            "refs/heads/$task_branch" 2>&1)" || merge_rc=$?
     else
         merge_out="$(git merge "$task_branch" 2>&1)" || merge_rc=$?
     fi
@@ -492,6 +648,9 @@ cmd_abort() {
     fi
 
     local out_branch; out_branch="$(merge_lock_read "$dir" output_branch)"
+    if ! _enter_recorded_dir "$dir"; then
+        verdict "ABORT_FAILED:merge worktree unusable: $(merge_lock_read "$dir" merge_dir)"; exit 0
+    fi
     # Branch on the OBSERVED state: `git merge` fails BEFORE creating MERGE_HEAD
     # for a whole class of errors, and `git merge --abort` on that state exits
     # non-zero - on a path whose only job is to release, that would strand the
@@ -521,10 +680,18 @@ cmd_abort() {
 cmd_cleanup() {
     local task_id="${1:-}" task_name="${2:-}"
     shift 2 2>/dev/null || usage_err "cleanup needs <task_id> <task_name>"
-    local complete=0
+    local complete=0 ref=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --task-complete) complete=1; shift ;;
+            --branch)
+                # A merged branch that is not aitask/<task_name> (a parent's
+                # integration branch, after its final merge).
+                ref="${2:-}"
+                if ! [[ "$ref" =~ $BRANCH_RE ]] || ! git check-ref-format --branch "$ref" >/dev/null 2>&1; then
+                    usage_err "cleanup: invalid --branch '$ref'"
+                fi
+                shift 2 ;;
             *) shift ;;                      # legacy positional path: ignored
         esac
     done
@@ -542,8 +709,32 @@ cmd_cleanup() {
         verdict "CLEANUP_REQUIRES_COMPLETION"; exit 0
     fi
     local recorded; recorded="$(merge_lock_read "$dir" task_branch)"
-    if [[ -n "$recorded" && "$recorded" != "aitask/$task_name" ]]; then
+    if [[ -n "$ref" ]]; then
+        # An explicit branch must be exactly the recorded one; an absent record
+        # proves nothing.
+        if [[ "$recorded" != "$ref" ]]; then
+            verdict "TARGET_MISMATCH:${recorded:-none}"; exit 0
+        fi
+    elif [[ -n "$recorded" && "$recorded" != "aitask/$task_name" ]]; then
         verdict "TARGET_MISMATCH:$recorded"; exit 0
+    fi
+    # Which tree was merged into decides what is checked before the delete, so a
+    # record that does not say it removes nothing.
+    # The checkout is proven in a subshell: the removal itself starts from here.
+    if ! _recorded_tree "$dir" || ! ( _enter_recorded_dir "$dir" ); then
+        warn "aitask_merge_task: cleanup: the reservation record in $dir does not prove which checkout the merge ran in - nothing was removed"
+        verdict "CLEANED_PARTIAL:cleanup_did_not_run"; exit 0
+    fi
+    local -a rm_args=(--strict)
+    [[ -z "$ref" ]] || rm_args+=(--branch "$ref")
+    # Merged in a linked worktree: the main checkout's HEAD does not contain the
+    # work, so the delete is checked against the branch it was merged into.
+    # The source is always named too: then only the worktree git has registered for
+    # that branch is removed, never whatever else sits at aiwork/<task_name>.
+    if [[ "$_MERGE_LOCK_MODE" == "linked" ]]; then
+        [[ -n "$recorded" ]] || { verdict "TARGET_MISMATCH:none"; exit 0; }
+        [[ -n "$ref" ]] || rm_args+=(--branch "$recorded")
+        rm_args+=(--merged-into "$(merge_lock_read "$dir" output_branch)")
     fi
 
     # Delegate to the canonical classifier/teardown (t1548). It resolves the
@@ -551,7 +742,7 @@ cmd_cleanup() {
     # than silently missed - which is why no worktree path is accepted here.
     # It never runs `git worktree prune` and never uses `git branch -D`.
     local out rc=0
-    out="$("$SCRIPT_DIR/aitask_task_worktree.sh" remove "$task_name" --strict 2>/dev/null)" || rc=$?
+    out="$("$SCRIPT_DIR/aitask_task_worktree.sh" remove "$task_name" "${rm_args[@]}" 2>/dev/null)" || rc=$?
     local n; n="$(printf '%s' "$out" | grep -c . || true)"
     if [[ "$rc" -gt 1 || "$n" -ne 3 ]]; then
         # exit 2/3 print NOTHING to stdout: the cleanup did not run. Never
@@ -602,12 +793,14 @@ _FR_EXPECT=""
 # Snapshot of exactly the fields the dry-run prints.
 _fr_snapshot() {
     local d="$1"
-    printf '%s|%s|%s|%s|%s|%s' \
+    printf '%s|%s|%s|%s|%s|%s|%s|%s' \
         "$(merge_lock_read "$d" task_id)" \
         "$(merge_lock_read "$d" pid)" \
         "$(merge_lock_read "$d" anchor_token)" \
         "$(merge_lock_read "$d" anchor_kind)" \
         "$(merge_lock_read "$d" acquired_at)" \
+        "$(merge_lock_read "$d" merge_mode)" \
+        "$(merge_lock_read "$d" merge_dir)" \
         "$(merge_lock_liveness "$d")"
 }
 
@@ -650,8 +843,25 @@ _fr_guarded() {
         _FR_VERDICT="REFUSED_LIVE_HOLDER:$holder:$(merge_lock_read "$d" pid)"; return 0
     fi
 
+    # Repair only the tree the merge ran in, proven again under the guard. A
+    # directory that is gone leaves nothing to repair; one that is something
+    # else now holds somebody's work, so nothing there is reset.
+    local enter_rc=0
+    _enter_recorded_dir "$d" || enter_rc=$?
+    if [[ "$enter_rc" -eq 2 ]]; then
+        _FR_VERDICT="RECOVERY_FAILED:merge worktree is not the recorded one: $(merge_lock_read "$d" merge_dir)"
+        return 0
+    elif [[ "$enter_rc" -eq 3 ]]; then
+        _FR_VERDICT="RECOVERY_FAILED:the reservation record does not prove which tree the merge ran in: $d"
+        return 0
+    fi
+
     # Two distinct remedies; a mismatched flag is REFUSED, never attempted.
-    if _merge_head_present; then
+    if [[ "$enter_rc" -eq 4 ]]; then
+        warn "force-release: the reservation records no merge - no tree is touched"
+    elif [[ "$enter_rc" -eq 1 ]]; then
+        warn "force-release: the merge worktree $(merge_lock_read "$d" merge_dir) no longer exists - no tree is touched"
+    elif _merge_head_present; then
         if [[ "$_FR_REMEDY" != "--abort-merge" ]]; then
             _FR_VERDICT="RESIDUE_PRESENT:merge_head:--abort-merge"; return 0
         fi
@@ -711,7 +921,30 @@ cmd_force_release() {
         progress "  holder   : $(merge_lock_read "$dir" task_id)"
         progress "  anchor   : pid=$(merge_lock_read "$dir" pid) liveness=$(merge_lock_liveness "$dir")"
         progress "  acquired : $(merge_lock_read "$dir" acquired_at)"
-        if _merge_head_present; then
+        local here enter_rc=0
+        here="$(pwd)"
+        _enter_recorded_dir "$dir" || enter_rc=$?
+        case "$enter_rc" in
+            3) progress "  merge dir: UNKNOWN - the record is damaged, or is an old one that proves nothing from this checkout" ;;
+            4) progress "  merge dir: none recorded" ;;
+            *) progress "  merge dir: ${_MERGE_LOCK_TREE:-$here} ($([[ "$_MERGE_LOCK_MODE" == linked ]] && echo "a linked worktree" || echo "the main checkout"))" ;;
+        esac
+        if [[ "$enter_rc" -eq 3 ]]; then
+            progress "  residue  : UNKNOWN - nothing will be reset on this record. Look at the worktree of $(merge_lock_read "$dir" output_branch) yourself."
+            progress "  To repair the record in $dir: merge_dir is the absolute path of the checkout the merge ran in,"
+            progress "  and merge_mode is 'root' for the main checkout or 'linked' for a linked worktree. A holder that is provably gone needs no repair: the next merge reclaims it."
+            verdict "DRY_RUN:$(_digest "$_FR_READ1")"
+            exit 0
+        elif [[ "$enter_rc" -eq 2 ]]; then
+            progress "  residue  : UNKNOWN - that directory is no longer the recorded checkout, on $(merge_lock_read "$dir" output_branch)."
+            progress "  Recovery refuses until it is again (check the branch out there, or move the directory away)."
+            verdict "DRY_RUN:$(_digest "$_FR_READ1")"
+            exit 0
+        elif [[ "$enter_rc" -eq 1 ]]; then
+            progress "  residue  : none - the merge worktree no longer exists; no tree will be touched"
+        elif [[ "$enter_rc" -eq 4 ]]; then
+            progress "  residue  : not checked - no merge is recorded; no tree will be touched"
+        elif _merge_head_present; then
             progress "  residue  : MERGE_HEAD present -> remedy --abort-merge"
         elif [[ -n "$(_unmerged_paths)" ]] || [[ "$(_tree_dirty_tracked)" -gt 0 ]]; then
             progress "  residue  : unmerged index / dirty tree, no MERGE_HEAD -> remedy --reset-hard"
@@ -722,7 +955,8 @@ cmd_force_release() {
         progress "  If a leaked .gc guard blocks recovery: rmdir '${dir}.gc'/h.* '${dir}.gc' (never rm -rf)"
         local tok remedy_hint
         tok="$(_digest "$_FR_READ1")"
-        if _merge_head_present; then remedy_hint=" --abort-merge"
+        if [[ "$enter_rc" -eq 1 || "$enter_rc" -eq 4 ]]; then remedy_hint=""
+        elif _merge_head_present; then remedy_hint=" --abort-merge"
         elif [[ -n "$(_unmerged_paths)" ]] || [[ "$(_tree_dirty_tracked)" -gt 0 ]]; then remedy_hint=" --reset-hard"
         else remedy_hint=""; fi
         progress "  holder token: $tok"
@@ -828,6 +1062,9 @@ cmd_handoff_repair() {
     local recorded; recorded="$(merge_lock_read "$dir" task_branch)"
     if [[ -n "$recorded" && "$recorded" != "aitask/$task_name" ]]; then
         verdict "TARGET_MISMATCH:$recorded"; exit 0
+    fi
+    if ! _enter_recorded_dir "$dir"; then
+        verdict "REPAIR_INTERNAL_ERROR:merge worktree unusable:none"; exit 0
     fi
     if _merge_head_present || [[ -n "$(_unmerged_paths)" ]]; then
         verdict "STALE_MERGE_RESIDUE"; exit 0

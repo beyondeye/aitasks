@@ -179,6 +179,8 @@ planning.md|If the procedure ends the workflow ("Stop and re-verify plan" or "Ab
 planning.md|If it ends the workflow ("Stop and re-verify plan" or "Abort task")
 remote-drift-check.md|The shared sequence ends the workflow
 parallel-admission.md|sequence ends the workflow — do NOT proceed to Step 7
+# Its last step is `### Stop in flight`, which shows the banner.
+integration-child.md|### Release, then stop
 # --- descriptive prose ---
 SKILL.md|This check never ends the workflow
 SKILL.md|that *end the workflow* when they fire

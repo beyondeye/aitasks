@@ -53,6 +53,7 @@ through on `NONE` with no open repair marker, and only then.
 | `integration_abort` | `teardown` or `keep`, set by `## Abort guard` before the plan can be deleted. |
 | `repair_paths` | The paths a verification repair wrote, relative to the integration worktree. Empty except inside a repair. |
 | `verify_round` | Repair / re-verify rounds authorized in this session. Starts at 0. |
+| `reservation` | Own mode, Step 9 only: `possible` or `none` — may this task hold the merge mutex? See `## Step 9 (own)`. |
 
 ## Codex restriction
 
@@ -540,6 +541,9 @@ fi
 
 ### Authorize round
 
+Own mode: "Stop in flight" with `reservation=possible` goes through
+`### Release, then stop`.
+
 Runs **before** every return to Step 1. When `verify_round` is 3 or more:
 {% if profile.headless is defined and profile.headless %}`### Stop in flight`.
 {% else %}use `AskUserQuestion` — "Verification has already been repeated 3 times. Keep
@@ -629,10 +633,12 @@ it in the plan's Final Implementation Notes. **Do not archive.**
 {% else %}Use `AskUserQuestion`, header "Gates": "Retry after fixing the cause outside this
 child" (→ `### Authorize round` → Step 1) / "Defer — keep in-flight" (→
 `### Stop in flight`).
-{% endif %}
+{% endif %}In own mode the retry returns to the place that `## Step 9 (own)` names.
+
 ### Stop in flight
 
-The code is committed on the integration branch; only the ending is missing. Keep
+The code is committed (own mode: on `aitask/<task_name>` until it is merged); only
+the ending is missing. Keep
 the lock and the status. Execute the **Task-Data Push Procedure** (see
 `task-data-push.md`), then **Step 9b**, then show the **Stopped** banner (see
 `workflow-end.md`) with `outcome=in-flight`, the reason, next
@@ -640,12 +646,268 @@ the lock and the status. Execute the **Task-Data Push Procedure** (see
 
 ## Step 9 (own)
 
-The child's branch has to be merged into the integration branch, and that merge
-is not available yet. **Do not start Step 9's merge**: the broker merges in the
-main checkout, which must never be switched to an integration branch. Tell the
-user that the work is committed on `aitask/<task_name>` and stays there, then take
-`### Stop in flight` with the reason "merging a child's own branch into the
-integration branch is not available yet".
+The child's branch `aitask/<task_name>` is merged into the integration branch,
+**in the parent's integration worktree** and under the merge mutex, then verified
+there. The main checkout is never switched. This runs instead of Step 9's
+separate-branch block.
+
+**A fix is always made and committed in the child's own worktree, then merged
+again.** Nobody edits the integration worktree here, so `repair-open`,
+`handoff-repair` and `repair_paths` are not used. `verify_round` starts at 0.
+
+**`reservation` decides how to stop.** It says whether this task may hold the
+merge mutex: `possible` or `none`. Never assume it. Item 0 reads it, the first
+`begin` of item 4 sets it to `possible`, and only a `finish` or `abort` that
+reports the release sets it back to `none`.
+
+- `possible` → every stop goes through `### Release, then stop`. The other stops
+  release nothing, and a live session's reservation blocks every other merge.
+- `none` → stop directly, with **no broker call**.
+
+**0. Read the reservation**, before anything can stop. An earlier run of this
+session may have been interrupted while holding it: `cleanup` never releases.
+
+```bash
+./.aitask-scripts/aitask_merge_task.sh status
+```
+
+- `FREE`, `FREE_GUARD_PRESENT:…`, or `HELD:` with **another** task id first →
+  `none`. Leave another holder alone.
+- `HELD:<task_id>|…` → `possible`, whichever session holds it.
+- `HOLDER_INCOMPLETE:…`, a non-zero exit or any other line → **unknown**, never
+  `none` → `### Stop in flight`, showing `merge-broker.md` `## Recovery ladder`.
+
+**1. Prove the workspace.** Shared Step 1, with `mode=own` instead of
+`mode=shared`. When it fails → `## Evidence-preserving stop`. `verification_dir` =
+`<main root>/<worktree= of child-plan>`: the **integration** worktree.
+
+**2. Is there still a branch to merge?** Look for `refs/heads/aitask/<task_name>`
+with `git show-ref --verify --quiet`.
+
+- It exists → item 3.
+- Missing, and `aitask_integration.sh child-edits <task_id>` reports `commits=`
+  above 0 → an earlier run merged it and cleaned up. With `reservation=none` →
+  `### Verify work already merged`. With `possible`, that run stopped between
+  `cleanup` and `finish`, so **settle the reservation first**:
+  `./.aitask-scripts/aitask_merge_task.sh finish "<task_id>"`
+  - `RELEASED` / `NOT_HELD` / `NOT_HOLDER:…` → not held by this task any more →
+    `none` → `### Verify work already merged`.
+  - `RETAINED:release_failed` → `### A failed release`.
+  - `NOT_OWNER_SESSION:…` → another session of this task holds it. Never force it
+    → `### Stop in flight`, showing the recovery ladder.
+  - `HOLDER_INCOMPLETE`, or a non-zero exit → unknown → the same stop.
+- Missing otherwise → `## Evidence-preserving stop`.
+
+**3. Commit, then ask.** Prove the own worktree first: `### Restore the own
+worktree`. Uncommitted work of this task there is then committed through
+`## Step 8 commit`: only commits are merged.
+
+Then run Step 9's **Probe the merge queue**, its **NON-SKIPPABLE** merge approval
+and its merge-approved record, with `$output_branch` = the integration branch.
+Add to the question: "This also covers merging this task's own follow-up fixes
+again in this session." In attended Codex leave that sentence out: there an
+approval is bound to one commit, and `### Merge a later commit` asks again. On
+"No, not yet" → stop.
+
+**4. Merge.** Execute `merge-broker.md` `## Entry — acquire the reservation and
+merge` from the main root, with the integration worktree named:
+
+```bash
+./.aitask-scripts/aitask_merge_task.sh begin "<task_id>" "$integration_branch" "aitask/<task_name>" --in-worktree "<worktree= of child-plan>" --wait-secs 120
+```
+
+Its verdict table applies, with these differences:
+
+- `verification` in its `continues-to` column means item 5. Every stop it names
+  is `### Release, then stop`.
+- `DIRTY_TREE` → the edits are in the **integration worktree** and belong to
+  siblings working there. Never commit, stash or undo them. List them.
+{% if profile.headless is defined and profile.headless %}  Then stop.
+{% else %}  Use `AskUserQuestion`, header "Uncommitted": "Retry" (→ item 4) / "Stop in flight".
+{% endif %}- `MERGE_CONFLICT` → resolve and commit **in the integration worktree**, or abort.
+- `APPROVAL_REFUSED:…` on stderr (exit 2) → `### Merge a later commit`, once. The
+  same answer again → `### Release, then stop`.
+- **Any other non-zero exit is not a verdict**, and on a repeated `begin` the reservation
+  can still be held → `### Release, then stop`, showing stderr.
+
+**5. Verify.** Shared Step 3 in `verification_dir`, still holding the reservation.
+This table replaces the stops and routes named there. The first matching row
+applies:
+
+| Outcome | Then |
+|---|---|
+| `verdict=error`, `ga_rc` not 0, no single `ATTEMPT:` line, `NO_REVISION`, or build §2 | `### Release, then stop`: diagnose the verifier, not the code |
+| `verdict=pending` | `### Dispatch an unmet procedure gate`; when none can be dispatched → `### Release, then stop`, naming the gates in `not_run=` |
+| `verdict=pass`, or `set=empty` with build `pass` / `skip` / `none` | item 6 |
+| `fail` caused by this task | `### Fix and merge again` |
+| gate `fail`, none of it caused by this task | `finish` by `merge-broker.md`'s table (`RETAINED:…` → `### A failed release`), then `### Pre-existing gate failure`; its retry returns to item 4 |
+| legacy build `fail`, not caused by this task | log it under "Build verification" in the plan's Final Implementation Notes → item 6 |
+
+**6. Human and procedure gates.** A fresh attempt never runs these, and says
+`pass` when a task has no others. So run plain `./ait gates run <task_id>` once in
+`verification_dir`, still holding the reservation:
+
+- a procedure gate (`needs agent`) → `### Dispatch an unmet procedure gate`;
+- a pending human gate → surface it, never self-signal → `### Release, then stop`;
+- `fail`, `error` or `blocked:` → the matching row of item 5's table.
+
+**7. Complete**, in exactly this order:
+
+1. Step 9's plan-completeness check; commit the plan.
+2. `./.aitask-scripts/aitask_gate.sh archive-ready <task_id>` must print `ALL_PASS`
+   or `NO_GATES`. Otherwise → `### Release, then stop`, **before** the cleanup:
+   the branch is what a later run merges.
+3. `git rev-parse "refs/heads/$integration_branch"` must still be the `v_attempt`
+   that Step 3 printed. Otherwise a sibling committed → `### Authorize round` →
+   item 4.
+4. `cleanup --task-complete`, then `finish`, by `merge-broker.md` `## Exit —
+   cleanup and release`. No `--in-worktree` here: the reservation remembers it. Go
+   on **only** after `CLEANED` **and** a `finish` that said `RELEASED` or
+   `NOT_HELD`. A `finish` that said `RETAINED:…` → `### A failed release`. Anything
+   else never archives → `### Release, then stop`.
+5. The guarded archive command of `### Post-pass phase` item 4, and nothing else,
+   archives. `BRANCH_MOVED` there → `### Authorize round` →
+   `### Verify work already merged`. `NO_REVISION` or `GATE_PENDING:` →
+   `### Stop in flight`. Otherwise read its output as Step 9 describes.
+
+### Restore the own worktree
+
+Run `aitask_task_worktree.sh resolve <task_name>`. `USABLE <path>` → reuse it;
+`NONE` → it is added back below; any other answer → `## Evidence-preserving stop`.
+In **both** cases link the task data and confirm the result, in one command from
+the main root. Without the link, `./ait` and `./ait git` find no task data there.
+
+```bash
+wt_path="<the path of USABLE; empty for NONE>"
+own_ok=no
+if [ -n "$wt_path" ] || {
+  mkdir -p aiwork && git worktree add "aiwork/<task_name>" "aitask/<task_name>"
+}; then
+  [ -n "$wt_path" ] || wt_path="aiwork/<task_name>"
+  if ./.aitask-scripts/aitask_init_data.sh --link-worktree "$wt_path"; then
+    if own="$(./.aitask-scripts/aitask_task_worktree.sh resolve <task_name>)" &&
+       [ "$own" = "USABLE $(cd "$wt_path" && pwd -P)" ]; then
+      own_ok=yes
+    fi
+  fi
+fi
+echo "RESTORED_WORKTREE:$own_ok:$wt_path"
+```
+
+- `RESTORED_WORKTREE:yes:<path>` → `<path>` is the own worktree. With
+  `NOT_INITIALIZED` above it, warn that `ait setup` repairs the task-data checkout.
+- `RESTORED_WORKTREE:no:…` → `## Evidence-preserving stop`, showing the output.
+  Commit, repair and dispatch nothing there, and never clear a directory that was
+  in the way.
+
+### Fix and merge again
+
+`### Authorize round` → fix it in the child's own worktree → `## Step 8 commit` →
+`### Merge a later commit`.
+
+### Merge a later commit
+
+Used for **every** commit this task makes on its branch after the merge approval: a
+fix, or what a procedure gate wrote. `begin` re-enters the reservation this task
+already holds.
+
+1. Ask whether the standing approval covers the branch as it is now. It only reads:
+   ```bash
+   ./.aitask-scripts/aitask_gate.sh merge-guard "<task_id>" "$integration_branch" "aitask/<task_name>"
+   ```
+   - Exit 0 (`MERGE:unguarded`, or `MERGE:approved|…`) → item 4.
+   - Anything else → the approval was for another commit. Ask item 3's
+     **NON-SKIPPABLE** merge approval again, naming the new commit, and record it.
+     "Yes" → item 4. Never go to item 4 without it: `begin` would refuse.
+2. "No, not yet", or an approval that could not be asked or recorded →
+   `### Release, then stop`: the earlier merge of this run still holds the mutex.
+
+### Dispatch an unmet procedure gate
+
+No attempt ever runs a procedure gate. One that comes **before** a machine gate
+therefore leaves every fresh attempt `pending` (`upstream_pending`) until it is
+dispatched here.
+
+1. A gate can be dispatched when **both** of these name it. The first lists the
+   unmet procedure gates, the second the gates whose predecessors are met:
+   ```bash
+   ./.aitask-scripts/aitask_gate.sh procedure-gates <task_id>
+   ./.aitask-scripts/aitask_run_gates.sh unlocked <task_id>
+   ```
+   A non-zero exit from either → unknown → stop. No common gate → return: what
+   is missing is a human signal or a blocked gate.
+2. Take the first one — **never the same gate twice** without a new commit of this
+   task in between. Run `aitask_gate.sh begin-procedure <task_id> <gate>`, then
+   follow its skill as Step 8 does, writing only **in the child's own worktree**.
+   Before its first real write: `### Authorize round`.
+3. Then, by what it recorded:
+   - `pass` or `skip`, and it wrote files → commit them there through
+     `## Step 8 commit` → `### Merge a later commit`, then verify them.
+   - `pass` or `skip`, and it wrote nothing → item 5, with a **new** fresh attempt:
+     machine gates behind it can run now.
+   - `fail`, or nothing → stop, naming the gate.
+
+### Verify work already merged
+
+The branch was merged and cleaned up, and this task holds no reservation. **Enter
+only with `reservation=none`, and make no broker call**: no `begin`, `cleanup`,
+`finish` or `abort`, here or in a section this one uses. Every stop is a plain
+`### Stop in flight`, the round limit of `### Authorize round` included.
+
+Run item 1, then shared Step 3 in `verification_dir`.
+
+- `pass` (or `set=empty` with build `pass` / `skip` / `none`, or an unrelated legacy
+  build `fail` that you logged) → plain `./ait gates run <task_id>` once, as in item
+  6 → item 7's steps 1, 2 and 5.
+- An unmet procedure gate that can be dispatched → `### Dispatch an unmet
+  procedure gate`, reading the change in `verification_dir`. **Stop before its
+  first write**: no own branch is left to commit on. After a `pass` or `skip` that
+  wrote nothing → this section again.
+- `BRANCH_MOVED` → `### Authorize round` → this section again.
+- A gate `fail` that this task did not cause → `### Pre-existing gate failure`; its
+  retry returns to this section.
+- **Everything else stops, and archives nothing:** `error`, `pending` with nothing
+  to dispatch, no single `ATTEMPT:` line, `NO_REVISION`, a pending human gate, a
+  gate that is not satisfied, or a `fail` this task caused. For that last one name
+  the remedy: `git branch aitask/<task_name> refs/heads/<integration branch>`,
+  then `### Restore the own worktree`, commit the fix there, re-pick.
+
+### A failed release
+
+A `finish` or `abort` answered `RETAINED:…`: the release was tried and failed, so
+the merge mutex is **still held**. Do **not** run `finish` or `abort` again in this
+run, and archive nothing. Show `merge-broker.md` `## Recovery ladder` and the
+broker's `status`, which names a leaked guard and the command that clears it. Then
+`### Stop in flight`, its reason saying that the mutex is still held. After the
+guard is cleared, a re-pick settles the reservation in items 0 and 2.
+
+### Release, then stop
+
+`RETAINED:…` from any `finish` or `abort` of this run, here included →
+`### A failed release` instead.
+
+1. Run the broker's `status`. `FREE`, or `HELD:` by another task → nothing of ours
+   is held → `### Stop in flight`. Unreadable → `### Stop in flight`, saying the
+   mutex state is **unknown** and showing the recovery ladder.
+2. Held by this task:
+   - **this run** saw `MERGE_OK` or committed the conflict resolution, and no later
+     `begin` parked a merge → `finish "<task_id>"`;
+   - an earlier run left it, and `git -C "<verification_dir>" rev-parse -q --verify
+     MERGE_HEAD` succeeds → somebody may have resolved part of that conflict. Do
+     not abort it → step 4;
+   - anything else, a refused repeat of `begin` included → `abort "<task_id>"`. It
+     acts only on the directory the reservation records.
+3. `RELEASED`, `ABORTED` or `RELEASED_NO_MERGE` → `### Stop in flight`.
+4. `ABORT_FAILED` / `ABORT_UNSAFE`, or an unfinished merge from step 2 → the mutex
+   is **still held**. Show the verdict and `git -C "<verification_dir>" status`.
+   `force-release` refuses while this session lives, so it is no way out here.
+{% if profile.headless is defined and profile.headless %}   Keep it held.
+{% else %}   Use `AskUserQuestion`, header "Merge mutex":
+   - "Keep it held" (description: "No other task can merge until you recover the worktree by hand and run `finish`")
+   - "Release it, leave the worktree as it is" (description: "Runs `finish`. The next merge there is refused until the worktree is cleaned")
+{% endif %}   Any other verdict → by `merge-broker.md`'s tables.
+5. `### Stop in flight`. Its reason says what was **observed**: the mutex is
+   released, or it is **still held** and how to release it.
 
 ## Early archival guard
 

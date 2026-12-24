@@ -977,6 +977,40 @@ assert_eq "source moved inside the broker: the later commit did not" "1" \
     "$(git -C "$PROJ" merge-base --is-ancestor "$late" main; echo $?)"
 broker finish 143 >/dev/null 2>&1
 
+# A child merged in its parent's integration worktree, then a later commit: the
+# approval is bound to the first one, so it is asked again before `begin`.
+make_task 144
+branch_with aitask/t144 merged144.txt approved
+git -C "$PROJ" branch integ144 main
+git -C "$PROJ" worktree add -q "$PROJ/aiwork/integ144" integ144
+iw144() { CODEX_THREAD_ID=thread-1 broker begin 144 integ144 aitask/t144 --in-worktree aiwork/integ144 "$@"; }
+later144() {  # <text> - a fix, or what a procedure gate wrote
+    git -C "$PROJ" checkout -q aitask/t144; printf '%s\n' "$1" >> "$PROJ/merged144.txt"
+    git -C "$PROJ" commit -q -am "$1"; git -C "$PROJ" checkout -q main
+}
+in144() { git -C "$PROJ" merge-base --is-ancestor aitask/t144 integ144 && echo merged || echo no; }
+m144="$(ask t144 merge_approved o1 approve_start merge:aitask/t144:integ144)"
+assert_contains "worktree merge: the approved commit" "MERGE_OK:" "$(iw144 --approval "$m144" 2>/dev/null)"
+assert_contains "worktree merge: a repeat without a new commit stays covered" "MERGE:approved|" "$(guard 144 integ144 aitask/t144)"
+later144 fix
+out="$(guard 144 integ144 aitask/t144)"; rc=$?
+assert_eq "later commit: the documented check says ask again" "3:MERGE_REFUSED:merge_source_differs" "$rc:$out"
+out="$(iw144 2>&1)"; rc=$?
+assert_eq "later commit: begin without a new approval, exit 2" "2" "$rc"
+assert_contains "later commit: ...its reason" "APPROVAL_REFUSED:merge_source_differs" "$out"
+assert_eq "later commit: ...nothing merged" "no" "$(in144)"
+assert_contains "later commit: ...and the reservation is still held" "HELD:144|" "$(broker status 2>/dev/null)"
+m144="$(ask t144 merge_approved o2 approve_start merge:aitask/t144:integ144)"
+assert_contains "later commit: approved again, it merges" "MERGE_OK:" "$(iw144 --approval "$m144" 2>/dev/null)"
+assert_eq "later commit: ...the new commit" "merged" "$(in144)"
+later144 procedure-output
+assert_contains "a second later commit needs its own approval" "merge_source_differs" "$(guard 144 integ144 aitask/t144)"
+assert_eq "declined: the documented release frees the mutex" "RELEASED:FREE" \
+    "$(broker finish 144 2>/dev/null):$(broker status 2>/dev/null)"
+assert_eq "declined: ...and the commit stays unmerged on its branch" "no" "$(in144)"
+assert_eq "outside Codex a later commit is covered" "MERGE:unguarded" "$("$GATE" merge-guard 144 integ144 aitask/t144 2>/dev/null)"
+git -C "$PROJ" worktree remove --force "$PROJ/aiwork/integ144"
+
 # Outside Codex the broker is unchanged.
 make_task 142
 branch_with aitask/t142 merged142.txt plain

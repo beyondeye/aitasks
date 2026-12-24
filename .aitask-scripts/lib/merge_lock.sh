@@ -16,7 +16,7 @@
 #
 # Provides:
 #   merge_lock_dir                                        -> resolved lock dir
-#   merge_lock_acquire <task_id> <out_branch> <task_branch> [label]
+#   merge_lock_acquire <task_id> <out_branch> <task_branch> [label] [merge_dir]
 #                                                         -> 0 held / 1 busy (ONE attempt)
 #   merge_lock_poll_delay_ms <base_ms>                    -> sets _MERGE_LOCK_POLL_DELAY_MS
 #   merge_lock_release <lock_dir>                         -> 0 released / 1 kept
@@ -114,14 +114,17 @@ _MERGE_LOCK_ATTEMPT_SLEEP=0.05
 
 # Fields the publish fn records, in one place so the writer and every reader
 # agree. `state` is deliberately NOT here: it is written after acquire and is
-# purely advisory - no decision reads it.
-_MERGE_LOCK_FIELDS="anchor_token anchor_kind task_id output_branch task_branch acquired_at"
+# purely advisory - no decision reads it. `merge_mode` and `merge_dir` say which
+# tree the merge runs in; read them only through merge_lock_tree.
+_MERGE_LOCK_FIELDS="anchor_token anchor_kind task_id output_branch task_branch merge_mode merge_dir acquired_at"
 
 # Set by merge_lock_acquire, consumed by the publish fn (which stale_lock calls
 # with only <lock_dir>, under the guard).
 _merge_lock_task_id=""
 _merge_lock_output_branch=""
 _merge_lock_task_branch=""
+_merge_lock_merge_mode=""
+_merge_lock_merge_dir=""
 _merge_lock_anchor_pid=""
 _merge_lock_anchor_token=""
 _merge_lock_anchor_kind=""
@@ -139,6 +142,50 @@ merge_lock_read() {
     local v
     v="$(cat "$1/$2" 2>/dev/null || true)"
     printf '%s' "$v"
+}
+
+# merge_lock_tree <lock_dir> — which tree the recorded merge runs in. Sets
+#   _MERGE_LOCK_MODE  root    the repository's main checkout
+#                     linked  a linked worktree
+#                     legacy  neither field exists: written before they did
+#   _MERGE_LOCK_TREE  the absolute path of that checkout (empty for legacy)
+# Returns 1, with both empty, when a field is missing, unreadable or malformed.
+# A lost field never comes to mean "the caller's directory": sessions in every
+# checkout see the same lock, and a recovery would then reset a tree the merge
+# never touched. Whether the path still IS that checkout is the caller's to prove.
+_MERGE_LOCK_MODE=""
+_MERGE_LOCK_TREE=""
+merge_lock_tree() {
+    local d="$1" m t
+    _MERGE_LOCK_MODE=""; _MERGE_LOCK_TREE=""
+    if [[ ! -e "$d/merge_mode" && ! -e "$d/merge_dir" ]]; then
+        _MERGE_LOCK_MODE="legacy"
+        return 0
+    fi
+    m="$(cat "$d/merge_mode" 2>/dev/null)" || return 1
+    t="$(cat "$d/merge_dir" 2>/dev/null)" || return 1
+    case "$m:$t" in
+        root:/*|linked:/*) ;;
+        *)                 return 1 ;;
+    esac
+    _MERGE_LOCK_MODE="$m"
+    _MERGE_LOCK_TREE="$t"
+}
+
+# merge_lock_own_tree — print the absolute path of the caller's checkout.
+merge_lock_own_tree() {
+    local t
+    t="$(git rev-parse --show-toplevel 2>/dev/null)" || t=""
+    ( cd "${t:-$PWD}" && pwd -P )
+}
+
+# merge_lock_is_main <dir> — is <dir> in a main checkout (not a linked worktree)?
+# Anything git cannot answer is "no".
+merge_lock_is_main() {
+    local g c
+    g="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+    [[ -n "$g" && "$g" -ef "$c" ]]
 }
 
 # merge_lock_liveness <lock_dir> — the holder verdict over the RECORDED triple.
@@ -201,6 +248,8 @@ _merge_lock_publish() {
             task_id)        v="$_merge_lock_task_id" ;;
             output_branch)  v="$_merge_lock_output_branch" ;;
             task_branch)    v="$_merge_lock_task_branch" ;;
+            merge_mode)     v="$_merge_lock_merge_mode" ;;
+            merge_dir)      v="$_merge_lock_merge_dir" ;;
             acquired_at)    v="$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
             *)              v="" ;;
         esac
@@ -210,7 +259,7 @@ _merge_lock_publish() {
     return 0
 }
 
-# merge_lock_acquire <task_id> <output_branch> <task_branch> [label]
+# merge_lock_acquire <task_id> <output_branch> <task_branch> [label] [merge_dir]
 # ONE attempt (delta 4): 0 = held (STALE_LOCK_TOKEN is NOT the release
 # capability across processes — see merge_lock_authorize), 1 = busy. Waiting
 # and polling are the caller's job.
@@ -227,6 +276,11 @@ merge_lock_acquire() {
     _merge_lock_task_id="$task_id"
     _merge_lock_output_branch="$out_branch"
     _merge_lock_task_branch="$task_branch"
+    # The checkout the merge runs in: the named one, else the caller's.
+    _merge_lock_merge_dir="${5:-}"
+    [[ -n "$_merge_lock_merge_dir" ]] || _merge_lock_merge_dir="$(merge_lock_own_tree)" || return 1
+    _merge_lock_merge_mode="linked"
+    if merge_lock_is_main "$_merge_lock_merge_dir"; then _merge_lock_merge_mode="root"; fi
     _merge_lock_anchor_pid="$(get_session_anchor_pid)"
     read -r _merge_lock_anchor_kind _merge_lock_anchor_token \
         <<<"$(get_pid_identity "$_merge_lock_anchor_pid")"

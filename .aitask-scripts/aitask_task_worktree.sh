@@ -24,6 +24,7 @@
 # Usage:
 #   aitask_task_worktree.sh resolve <task_name> [--branch <name>]
 #   aitask_task_worktree.sh remove  <task_name> [--force] [--strict] [--branch <name>]
+#                                   [--merged-into <branch>]
 #
 #   --branch <name>  classify / remove the worktree holding branch <name>
 #             (a branch name, not refs/heads/...) instead of aitask/<task_name>.
@@ -35,6 +36,11 @@
 #             The main worktree root is resolved with a same-repository check
 #             (lib/data_symlinks.sh ait_main_worktree_root --same-repo); a root
 #             that cannot be proven is an environment error (exit 3).
+#   --merged-into <branch>   (remove only) the branch being deleted was merged
+#             into <branch>, which another worktree has checked out, not into the
+#             main checkout's HEAD. It must be an ancestor of <branch>, and
+#             `git branch -d` then runs in that worktree, so git's own merged and
+#             in-use checks still apply. Same name rules as --branch.
 #
 # resolve - prints exactly one line, state first and path last:
 #   NONE
@@ -61,6 +67,7 @@
 #     is kept. Other candidates in the same run (e.g. an unregistered
 #     conventional leftover) are still processed.
 #   branch   reasons: checked_out skipped unmerged_into:<ref> unknown
+#                     target_not_checked_out:<branch> (--merged-into only)
 #
 #   --force   pass --force to `git worktree remove` (abort semantics: discard).
 #             Omit it for Step 9, where uncommitted work must still block removal.
@@ -95,10 +102,14 @@ usage() {
 Usage:
   aitask_task_worktree.sh resolve <task_name> [--branch <name>]
   aitask_task_worktree.sh remove  <task_name> [--force] [--strict] [--branch <name>]
+                                  [--merged-into <branch>]
 
   --branch <name>  act on the worktree holding branch <name> instead of
                    aitask/<task_name>; remove never falls back to the
                    conventional aiwork/<task_name> path with this option.
+  --merged-into <branch>
+                   check and delete the branch against <branch>, in the worktree
+                   that has it checked out, instead of the main checkout's HEAD.
 EOF
     exit 2
 }
@@ -114,6 +125,8 @@ FORCE=false
 STRICT=false
 BRANCH_OPT=""
 BRANCH_OPT_SET=false
+MERGED_INTO=""
+MERGED_INTO_SET=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --force)  FORCE=true;  shift ;;
@@ -121,6 +134,9 @@ while [[ $# -gt 0 ]]; do
         --branch)
             [[ $# -ge 2 ]] || { echo "aitask_task_worktree: --branch needs a value" >&2; usage; }
             BRANCH_OPT="$2"; BRANCH_OPT_SET=true; shift 2 ;;
+        --merged-into)
+            [[ $# -ge 2 ]] || { echo "aitask_task_worktree: --merged-into needs a value" >&2; usage; }
+            MERGED_INTO="$2"; MERGED_INTO_SET=true; shift 2 ;;
         *) echo "aitask_task_worktree: unknown option '$1'" >&2; usage ;;
     esac
 done
@@ -128,8 +144,8 @@ case "$CMD" in
     resolve|remove) ;;
     *) echo "aitask_task_worktree: unknown subcommand '$CMD'" >&2; usage ;;
 esac
-if [[ "$CMD" == "resolve" ]] && { $FORCE || $STRICT; }; then
-    echo "aitask_task_worktree: --force / --strict are only valid for 'remove'" >&2
+if [[ "$CMD" == "resolve" ]] && { $FORCE || $STRICT || $MERGED_INTO_SET; }; then
+    echo "aitask_task_worktree: --force / --strict / --merged-into are only valid for 'remove'" >&2
     usage
 fi
 
@@ -140,24 +156,26 @@ git rev-parse --git-dir >/dev/null 2>&1 \
 [[ "$(git rev-parse --is-bare-repository 2>/dev/null)" == "false" ]] \
     || envdie "bare repository - task worktrees are not supported here"
 
-if $BRANCH_OPT_SET; then
-    if [[ ! "$BRANCH_OPT" =~ ^[A-Za-z0-9._/-]+$ ]] \
-        || ! git check-ref-format --branch "$BRANCH_OPT" >/dev/null 2>&1; then
-        echo "aitask_task_worktree: invalid --branch value '$BRANCH_OPT'" >&2
+check_branch_opt() {   # <option> <value>
+    if [[ ! "$2" =~ ^[A-Za-z0-9._/-]+$ ]] \
+        || ! git check-ref-format --branch "$2" >/dev/null 2>&1; then
+        echo "aitask_task_worktree: invalid $1 value '$2'" >&2
         usage
     fi
-    if [[ "$BRANCH_OPT" == "$AIT_DATA_BRANCH_NAME" ]]; then
-        echo "aitask_task_worktree: --branch $BRANCH_OPT is the task-data branch, never a task worktree" >&2
+    if [[ "$2" == "$AIT_DATA_BRANCH_NAME" ]]; then
+        echo "aitask_task_worktree: $1 $2 is the task-data branch, never a task worktree" >&2
         usage
     fi
-fi
+}
+if $BRANCH_OPT_SET; then check_branch_opt --branch "$BRANCH_OPT"; fi
+if $MERGED_INTO_SET; then check_branch_opt --merged-into "$MERGED_INTO"; fi
 BRANCH="${BRANCH_OPT:-aitask/$TASK_NAME}"
 BRANCH_REF="refs/heads/$BRANCH"
 
 GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
     || envdie "could not resolve --git-common-dir"
 MAIN_ROOT="$(dirname "$GIT_COMMON_DIR")"
-if $BRANCH_OPT_SET; then
+if $BRANCH_OPT_SET || $MERGED_INTO_SET; then
     # An explicit branch is acted on only in a main root PROVEN to belong to
     # this repository (t2510_2). dirname(common-dir) is <super>/.git/modules in
     # a submodule -- cd'ing there runs every later git call against the
@@ -165,7 +183,7 @@ if $BRANCH_OPT_SET; then
     main_rc=0
     ait_main_worktree_root "." --same-repo || main_rc=$?
     [[ "$main_rc" -eq 0 && -n "${AIT_WT_MAIN_ROOT:-}" ]] \
-        || envdie "cannot establish this repository's main worktree root - refusing to act on --branch"
+        || envdie "cannot establish this repository's main worktree root - refusing to act on an explicit branch"
     MAIN_ROOT="$AIT_WT_MAIN_ROOT"
 fi
 GIT_COMMON_DIR_CANON="$(ait_canon_path "$GIT_COMMON_DIR" 2>/dev/null)" \
@@ -421,6 +439,37 @@ cmd_resolve() {
 
 # --- remove -----------------------------------------------------------------
 
+# target_worktree - print the directory that has $MERGED_INTO checked out, or
+# return 1. The same classifier as for the task branch, run on the other ref; the
+# locals keep its answer out of cmd_remove's own.
+target_worktree() {
+    local BRANCH_REF="refs/heads/$MERGED_INTO"
+    local BRANCH_REF_FIELD="branch $BRANCH_REF" REC_STATE="" REC_PATH=""
+    local -a ALL_REC_PATHS=()
+    classify_record
+    case "$REC_STATE" in
+        USABLE) printf '%s' "$REC_PATH" ;;
+        MAIN)   printf '%s' "$MAIN_ROOT" ;;
+        *)      return 1 ;;
+    esac
+}
+
+# delete_merged_into - delete $BRANCH after proving it is part of $MERGED_INTO.
+# Prints nothing when it is gone, else the reason it was kept.
+delete_merged_into() {
+    local dir anc_rc=0
+    dir="$(target_worktree)" || { printf 'target_not_checked_out:%s' "$MERGED_INTO"; return 0; }
+    git merge-base --is-ancestor "$BRANCH_REF" "refs/heads/$MERGED_INTO" >/dev/null 2>&1 || anc_rc=$?
+    case "$anc_rc" in
+        0) ;;
+        1) printf 'unmerged_into:%s' "$MERGED_INTO"; return 0 ;;
+        *) printf 'unknown'; return 0 ;;
+    esac
+    git -C "$dir" branch -d "$BRANCH" >/dev/null 2>&1 && return 0
+    classify_record
+    if [[ "$REC_STATE" != "NONE" ]]; then printf 'checked_out'; else printf 'unknown'; fi
+}
+
 cmd_remove() {
     # Once the target directory is unlinked this process's cwd may no longer
     # exist and every later git call fails. Stand in the main worktree root.
@@ -531,6 +580,18 @@ cmd_remove() {
     elif $skip_branch; then
         br_line="BRANCH_KEPT skipped $BRANCH"
         verdict="RESIDUE"
+    elif $MERGED_INTO_SET; then
+        local kept; kept="$(delete_merged_into)"
+        if [[ -z "$kept" ]] && ! branch_exists; then
+            br_line="BRANCH_DELETED $BRANCH"
+        else
+            br_line="BRANCH_KEPT ${kept:-unknown} $BRANCH"
+            if [[ "$kept" == unmerged_into:* && "$verdict" == "CLEAN" ]]; then
+                verdict="PRESERVED"
+            else
+                verdict="RESIDUE"
+            fi
+        fi
     else
         if git branch -d "$BRANCH" >/dev/null 2>&1; then
             br_line="BRANCH_DELETED $BRANCH"
