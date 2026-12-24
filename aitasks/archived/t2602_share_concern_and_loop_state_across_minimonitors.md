@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [minimonitor, shadow, monitor, review_loop]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-22 13:23
-updated_at: 2026-12-24 11:05
+updated_at: 2026-12-24 12:38
+completed_at: 2026-12-24 12:38
+archival_id: arc_881ba55bee8b647b
 ---
 
 Compute each shadow's concern count and stale verdict once per tmux server, share the `L` auto-recheck loop state the same way, and show the loop state on the agent line of every minimonitor.
@@ -96,3 +98,14 @@ Example: `◆2∞·`. Colour only reinforces the status; the glyphs must be read
 > **✅ gate:review_requested** run=2026-12-24T09:45:28Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-24T10:11:05Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-24T10:38:47Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:db6e933e82269000
+
+> **✅ gate:risk_evaluated** run=2026-12-24T10:38:47Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2602/risk_evaluated_2026-12-24T10:38:47Z-risk_evaluated-a1.log`
