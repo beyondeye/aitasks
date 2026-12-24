@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-23 17:47
+updated_at: 2026-12-24 19:25
 ---
 
 ## Context
@@ -100,3 +101,8 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - The changes made during review were tested offline only; no live run has used the committed version. Each live run needs the user's consent for its turns.
 
 > **👁 note:read** id=2026-12-23T15:46:47Z.34549d8b06e8052c53a8cf5d by=t2554_4 at=2026-12-23T15:46:47Z mode=explicit ids=2026-12-17T10:02:26Z.f8863ee56751d6e247e35821,2026-12-22T08:04:43Z.6c290727cf978caec6fdbc07,2026-12-22T20:57:13Z.bff24bf00b78f2e2ed295675
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T17:25:28Z status=pass attempt=1 type=human
