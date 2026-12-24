@@ -1,0 +1,48 @@
+---
+priority: medium
+effort: medium
+depends: [t2525_1]
+issue_type: feature
+status: Ready
+labels: [statistics, stats_ui, task_metadata]
+gates: [risk_evaluated]
+anchor: 2525
+created_at: 2026-12-24 07:59
+updated_at: 2026-12-24 07:59
+---
+
+## Goal
+
+Let `ait stats` (text, CSV and TUI) leave out tasks whose priority was never
+verified, because they skew the real task statistics. Requested by the user on
+2026-12-24.
+
+## What to build
+
+- A filter on the backlog level, net-flow and completion tables, in the CLI and
+  the stats TUI, using the shared state reader of t2525_1. The active filter is
+  always visible beside the numbers.
+- **Past weeks use the date, not today's state.** `priority_verified_at` says when
+  a task became verified, so a task verified last week still counts as unverified
+  in the weeks before.
+- **Completions split by verified / unverified / assumed.** Finished unverified
+  tasks are real work, so by default they are shown split rather than hidden. The
+  split measures how much effort went to work nobody had ranked.
+
+## Points the plan must settle
+
+- Tasks archived before the field existed: a follow-up among them reads
+  `unverified` by the rule, which is true but says nothing about the user's
+  choices. Consider a visible start date for the split.
+- How this combines with the follow-up / new-work partition already in
+  `lib/backlog_view.py`. `stats_data.py` does not read `priority` today.
+- One derivation shared by the CLI and the TUI
+  (`tests/test_backlog_view_is_single_sourced.py`).
+
+## Acceptance
+
+- With the filter on, unverified tasks are absent from the filtered tables in the
+  text, CSV and TUI output, and the three agree.
+- Verified, unverified and assumed counts add up to the unfiltered total for every
+  week.
+- A fixture task verified mid-series moves between groups in the right week.
