@@ -756,8 +756,22 @@ one meaning; the picker shows it. The encoding lives once, in
 `format_concern_cell` renders it (the bare character when the style is empty,
 never an empty `[]` tag) for both `format_shadow_glyph(concern=…)` and the `H`
 legend. `ait monitor` keeps `◆!` (t1448 can adopt the helper).
+- **Derived once, in the producer.** `TmuxMonitor` derives the verdict and puts it
+  on the shadow's snapshot (`PaneSnapshot.shadow_concerns`), for the status server
+  and the in-process fallback alike. A minimonitor only draws it, so two of them
+  never disagree and a freshly started one shows a standing stale verdict. A
+  snapshot with no verdict draws a yellow `?`, never a bare `◆`. The verdict is
+  judged whenever either side changes: a partial refresh of only the agent
+  re-judges the retained reading (`_judge_shadow_concerns`) without parsing again.
+- **Tolerance per project.** The block-age compare allows for the refresh interval
+  of the project the row belongs to (`refresh_seconds` in the session config), not
+  the server's tick interval, which is the minimum over all projects. The
+  in-process fallback has no per-project config and uses its own interval.
+- **Only the newest shadow counts.** When an agent has two shadows and the newest
+  one's capture fails, the older one's record is shown with no verdict and no loop
+  state (`_newest_bound_shadows`).
 - **Zero extra tmux traffic.** The tally is read from the raw tick capture the
-  shadow snapshot already holds (`concern_parser.read_raw_concerns`, which
+  producer already holds (`concern_parser.read_raw_concerns`, which
   rebuilds tmux soft wraps from the pane width; measured against real tmux in
   `tests/data/concern_wrap/`). Freshness is **block age only**:
   `compute_block_age_staleness` against `get_last_change_wall`, an in-process
@@ -765,7 +779,7 @@ legend. `ait monitor` keeps `◆!` (t1448 can adopt the helper).
   option read per shadow per tick. The residual: a shadow that read the pane
   before the agent's change but wrote its block after it reads fresh.
 - **A retained verdict, under the same preserve rule.** The cell keeps a record
-  per followed pane (`minimonitor_app._next_concern_row_record`): a standing
+  per followed pane (`shadow_status.next_concern_row_record`): a standing
   stale verdict survives a tick that cannot tell (a narrow pane whose fences
   wrapped, an unreadable last change), a current one degrades to unknown. The
   feedback key is the validated round identity (`concern_parser.round_identity`),
@@ -974,6 +988,39 @@ This does not touch the advisory-only guardrail: the guardrail binds the
 **shadow** (it never drives the followed pane); the loop is minimonitor
 driving the shadow, which is the safe direction. Concern forwarding stays
 clipboard-only.
+
+### Published loop state
+
+The armed minimonitor writes its loop's status to the pane option
+`@aitask_shadow_loop` on the **shadow** pane, and the producer reads it with the
+pane listing, so every minimonitor shows it after the concern cell: `∞·` waiting,
+`∞→` delivering, `∞…` fired, `∞!` holding, `∞?` a status this version does not
+know, a yellow `-` when the producer reported nothing, and no mark when no loop is
+armed. **The option is a display copy.** `ReviewLoopController` is the only
+authority: nothing arms, disarms or drives a loop from the option, including the
+minimonitor that wrote it.
+
+- **Value.** `1|<status>|<followed pane>|<pid>.<start time>`
+  (`shadow_status.format_loop_state`). The producer validates it
+  (`read_loop_state`): a malformed value, a followed pane other than the shadow's
+  current one, or an owner process that is gone all read as "no loop". A zombie
+  owner is gone. Off Linux there is no start time to compare, so a reused or not yet
+  reaped pid can keep a mark on screen.
+- **A dispatch is not a landing.** The write is an `if-shell` guarded on the
+  shadow's binding, which exits 0 whether or not it wrote. `LoopStatePublisher`
+  (`monitor/shadow_loop_publisher.py`) therefore believes only what it reads back,
+  retries once per refresh, and re-reads the pane when the producer's state
+  disagrees with its own on two consecutive refreshes. A confirmed, unchanged state
+  costs no tmux call.
+- **Two armed minimonitors on one shadow.** The last real state change is shown.
+  Only a real change may replace another live owner's value; a retry or repair
+  never does (it is also a compare-and-set), so the two cannot overwrite each other
+  in turns. When the shown owner goes, the other publishes again.
+- **Removal.** Disarm, auto-disarm and a normal exit clear the value, guarded on the
+  writer's own owner token. After a crash the owner check removes the mark at the
+  next listing.
+
+### Loop safety contract
 
 **Safety contract** (test-pinned). This section is the contract of record;
 `review_loop.py`'s module docstring carries a five-item "Contract highlights"

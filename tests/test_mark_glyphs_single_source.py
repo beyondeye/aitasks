@@ -684,6 +684,42 @@ class CodepointPolicyTests(unittest.TestCase):
                 self.assertEqual(unicodedata.east_asian_width(glyph), "N",
                                  f"U+{key} ({glyph}) is not width-Neutral")
 
+    @staticmethod
+    def _loop_glyphs() -> set[str]:
+        """The non-ASCII glyphs of the auto-recheck loop mark, from source (see
+        :meth:`_phase_glyphs` for why not an import)."""
+        tree = ast.parse((SCRIPTS / "monitor" / "monitor_shared.py")
+                         .read_text(encoding="utf-8"))
+        found = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in ("LOOP_GLYPH", "LOOP_CHAR_UNKNOWN", "LOOP_MARK_NOT_KNOWN"):
+                    found[name] = {node.value.value}
+                elif name == "LOOP_STATUS_GLYPHS":
+                    found[name] = {v.value for v in node.value.values}
+        if len(found) != 4:
+            raise AssertionError(f"loop mark constants not found: {sorted(found)}")
+        return {g for glyphs in found.values() for g in glyphs if not g.isascii()}
+
+    def test_the_loop_mark_evidence_is_recorded(self):
+        """Held to the phase glyphs' policy, except that these are width-Ambiguous
+        like the row's other glyphs (the budget comment in ``minimonitor_app``)."""
+        sys.path.insert(0, str(PROJECT_DIR / "tests" / "tools"))
+        import regen_font_coverage as regen
+
+        glyphs = self._loop_glyphs()
+        self.assertEqual(glyphs, set("∞·→…"),
+                         "the loop mark's glyphs changed — re-measure them")
+        for glyph in glyphs:
+            key = f"{ord(glyph):04X}"
+            with self.subTest(glyph=glyph):
+                self.assertIn(ord(glyph), regen.EXTRA_MEASURED_CODEPOINTS)
+                self.assertIn(key, self.coverage)
+                for family in SUPPORTED_FONTS:
+                    self.assertTrue(self.coverage[key][family], f"{key}/{family}")
+                self.assertNotIn(ord(glyph), _EMOJI_CAPABLE)
+
     def test_the_manifest_covers_exactly_the_supported_fonts(self):
         self.assertEqual(set(self.manifest["fonts"]), set(SUPPORTED_FONTS))
         for key, families in self.coverage.items():

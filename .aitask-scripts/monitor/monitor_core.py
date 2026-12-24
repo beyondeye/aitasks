@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -126,8 +126,20 @@ try:
     from .ansi_utils import strip_ansi
     from .concern_parser import (
         contains_block_evidence,
+        fence_absence_is_evidence,
         parse_block_meta,
         parse_reviewed_at_epoch,
+        read_raw_concerns,
+        RawConcernView,
+    )
+    from .shadow_status import (
+        DEFAULT_REFRESH_SECONDS,
+        ConcernRowRecord,
+        ShadowConcerns,
+        freshness_epsilon,
+        next_concern_row_record,
+        normalize_refresh_seconds,
+        read_loop_state,
     )
 except ImportError:  # imported top-level (tests put MONITOR_DIR on PYTHONPATH)
     from prompt_patterns import (  # noqa: E402
@@ -140,8 +152,20 @@ except ImportError:  # imported top-level (tests put MONITOR_DIR on PYTHONPATH)
     from ansi_utils import strip_ansi  # noqa: E402
     from concern_parser import (  # noqa: E402
         contains_block_evidence,
+        fence_absence_is_evidence,
         parse_block_meta,
         parse_reviewed_at_epoch,
+        read_raw_concerns,
+        RawConcernView,
+    )
+    from shadow_status import (  # noqa: E402
+        DEFAULT_REFRESH_SECONDS,
+        ConcernRowRecord,
+        ShadowConcerns,
+        freshness_epsilon,
+        next_concern_row_record,
+        normalize_refresh_seconds,
+        read_loop_state,
     )
 
 
@@ -217,11 +241,12 @@ DEFAULT_AGENT_PREFIXES = ["agent-"]
 DEFAULT_TUI_NAMES = TUI_NAMES
 
 #: The ``tmux.monitor`` keys a per-session config published to a
-#: ``TmuxMonitor`` may carry — exactly the :func:`load_monitor_config` shape
-#: (t2037_1, ``TmuxMonitor.set_session_configs``).
+#: ``TmuxMonitor`` may carry (t2037_1, ``TmuxMonitor.set_session_configs``): the
+#: :func:`load_monitor_config` shape, plus the project's ``refresh_seconds``,
+#: which its shadows' freshness tolerance is derived from.
 SESSION_CONFIG_KEYS = (
     "capture_lines", "idle_threshold", "agent_prefixes", "tui_names",
-    "compare_mode_default",
+    "compare_mode_default", "refresh_seconds",
 )
 
 
@@ -356,6 +381,10 @@ class ClassifyResult:
     #: `@aitask_frozen`, carried in the discovery row, rather than an
     #: App-published set. That difference is why no publish-down is needed.
     frozen: bool = False
+    #: A shadow pane's concern reading (`concern_parser.read_raw_concerns`),
+    #: parsed off-loop with the rest. ``None`` on every other pane, and when the
+    #: parse failed.
+    concerns: "RawConcernView | None" = None
 
 
 def classify_content(
@@ -434,6 +463,26 @@ def _classify_one(
         return ClassifyResult(compare_value=content)
 
 
+def _classify_pane(
+    pane: "TmuxPaneInfo",
+    content: str,
+    mode: str,
+    prompt_patterns: list[PromptPattern],
+) -> ClassifyResult:
+    """Everything one capture is parsed for, off-loop and fail-closed.
+
+    The ONE place a capture is read for concerns, so a tick parses each shadow
+    once however many clients render it.
+    """
+    result = _classify_one(
+        content, mode, prompt_patterns, pane.category,
+        agent_key_from_pane(pane.current_command, pane.pane_pid, pane.pane_id))
+    if pane.shadow_target:
+        with contextlib.suppress(Exception):
+            result.concerns = read_raw_concerns(content, pane.width)
+    return result
+
+
 def _classify_batch(
     items: list[tuple["TmuxPaneInfo", str, str]],
     prompt_patterns: list[PromptPattern],
@@ -447,10 +496,7 @@ def _classify_batch(
     cycle, not per-pane fan-out).
     """
     return [
-        (pane, content, _classify_one(content, mode, prompt_patterns, pane.category,
-                                      agent_key_from_pane(pane.current_command,
-                                                          pane.pane_pid,
-                                                          pane.pane_id)))
+        (pane, content, _classify_pane(pane, content, mode, prompt_patterns))
         for pane, content, mode in items
     ]
 
@@ -555,6 +601,12 @@ SHADOW_ANALYZED_AT_OPTION = "@aitask_shadow_analyzed_at"
 # at every refetch rather than frozen at spawn — the property argv could not
 # offer. Advisory only: nothing may refuse an action because of what it holds.
 SHADOW_PHASE_OPTION = "@aitask_shadow_phase"
+
+# Pane-scoped user-option carrying the auto-recheck loop state of the minimonitor
+# that armed one, in ``shadow_status.format_loop_state`` form. Written on the
+# SHADOW pane by ``shadow_loop_publisher`` and validated by the discovery parse.
+# Display only: nothing may drive a loop from it.
+SHADOW_LOOP_OPTION = "@aitask_shadow_loop"
 
 # --- frozen code agents (t1705) ---------------------------------------------
 #
@@ -1134,7 +1186,7 @@ def compute_block_age_staleness(
     live banner, whose every write goes through
     ``MiniMonitorApp._record_combined_staleness``, and each list row's concern
     cell (t2526), whose every write goes through
-    ``minimonitor_app._next_concern_row_record`` — the same rule, one home each.
+    ``shadow_status.next_concern_row_record`` — the same rule, one home each.
 
     ``eps`` is the caller's refresh epsilon — the same value the read-recency
     compare uses, absorbing up-to-one-tick change-detection lag.
@@ -1357,6 +1409,10 @@ class TmuxPaneInfo:
     # `#{pane_dead}`: the pane's process exited but `remain-on-exit` kept the
     # pane. A dead stand-in is what reconcile respawns.
     pane_dead: bool = False
+    # Shadow panes only: the validated auto-recheck loop status
+    # (`shadow_status.read_loop_state`). "" = no loop armed; None = not known,
+    # which must never be shown as off.
+    shadow_loop: str | None = None
 
 
 #: Category ranks for the leading slot of :func:`tmux_index_key`. The category
@@ -1551,6 +1607,23 @@ class PaneSnapshot:
     #: is "no verdict": render no badge. A state this version does not know
     #: must render as unknown, never as safe.
     frozen_sitrep: str = ""
+    #: Shadow panes only: the verdict on the newest concern block, derived by
+    #: the producer. ``None`` = no verdict, which must render as unknown and
+    #: never as "no concerns".
+    shadow_concerns: "ShadowConcerns | None" = None
+
+
+@dataclass
+class _ShadowReview:
+    """The producer's retained reading of one shadow's concern block.
+
+    Kept per FOLLOWED pane so the verdict can be judged again when only the
+    agent changed, and so a standing stale verdict outlives a failed capture.
+    """
+    shadow_pane: str
+    view: "RawConcernView | None"       # None: this capture could not be parsed
+    absence_is_evidence: bool
+    record: "ConcernRowRecord | None" = None
 
 
 # %begin / %end / %error <epoch> <cmd_id> <flags>
@@ -2747,6 +2820,7 @@ class TmuxMonitor:
         prompt_patterns: list[PromptPattern] | None = None,
         question_watcher=None,
         frozen_sitrep: bool = False,
+        refresh_seconds: float = DEFAULT_REFRESH_SECONDS,
     ):
         # Opt-in: the pass reads the user's session and sitrep stores, which
         # one-shot callers, applink and tests have no use for. The two TUIs
@@ -2769,6 +2843,11 @@ class TmuxMonitor:
         if compare_mode_default not in COMPARE_MODES:
             compare_mode_default = DEFAULT_COMPARE_MODE
         self.compare_mode_default = compare_mode_default
+        # How often this producer's captures are taken: only the tolerance of the
+        # shadow freshness verdict (`freshness_epsilon`), never a schedule. A
+        # session's published config overrides it, so a server ticking faster
+        # for another project does not tighten this one's verdict.
+        self.refresh_seconds = normalize_refresh_seconds(refresh_seconds)
         self.prompt_patterns = list(prompt_patterns) if prompt_patterns is not None else all_patterns()
 
         self._last_content: dict[str, str] = {}
@@ -2830,6 +2909,11 @@ class TmuxMonitor:
         self._shadow_write_seq: int = 0
         self._shadow_snapshot_seq: dict[str, int] = {}
         self._full_shadow_seq: tuple[int, int] | None = None
+        # Concern verdicts: the retained reading per followed pane, and the
+        # newest pane bound to each followed pane in the last committed
+        # discovery — the only one whose verdict and loop state are published.
+        self._shadow_reviews: dict[str, _ShadowReview] = {}
+        self._newest_shadow: dict[str, str] = {}
         self._sessions_cache: tuple[float, list[AitasksSession]] | None = None
         self._compare_mode_overrides: dict[str, str] = {}
         # Per-session `tmux.monitor` config (t2037_1). Empty for every
@@ -3177,6 +3261,8 @@ class TmuxMonitor:
         """
         self._shadow_snapshots = {}
         self._shadow_snapshot_seq = {}
+        self._shadow_reviews = {}
+        self._newest_shadow = {}
 
     async def _run_offloaded(self, fn):
         """Run pure CPU work `fn` off the event loop (t1111_4).
@@ -3522,10 +3608,12 @@ class TmuxMonitor:
         # Sitrep TUI stamp (t2211_2); "" when unset. APPENDED likewise. Not a
         # helper marker: the pane is dropped from discovery, never routed.
         f"#{{{SITREP_TUI_ROOT_OPTION}}}",
+        # Published auto-recheck loop state; "" when unset. APPENDED likewise.
+        f"#{{{SHADOW_LOOP_OPTION}}}",
     ])
 
-    #: Accepted `list-panes` record arities. 17 = current (t2211_2 sitrep TUI
-    #: stamp); 16 = pre-TUI (t2073_3 scratchpad
+    #: Accepted `list-panes` record arities. 18 = current (the shadow loop state);
+    #: 17 = pre-loop-state (t2211_2 sitrep TUI stamp); 16 = pre-TUI (t2073_3 scratchpad
     #: target); 15 = pre-scratchpad (t1705_4's four frozen fields); 11 =
     #: pre-frozen (t1686 marker); 10 = pre-marker; 9 = pre-`history_size`
     #: (t1159_2). The set is CLOSED on purpose: an unexpected
@@ -3537,7 +3625,7 @@ class TmuxMonitor:
     #: one: every record parses to a rejected arity, discovery returns nothing,
     #: and monitor / minimonitor / board show no agents at all rather than
     #: erroring. Pinned by `test_list_panes_arity_characterization.py`.
-    _LIST_PANES_ARITIES = (9, 10, 11, 15, 16, 17)
+    _LIST_PANES_ARITIES = (9, 10, 11, 15, 16, 17, 18)
 
     def _parse_list_panes(
         self, stdout: str, session_name: str,
@@ -3661,6 +3749,9 @@ class TmuxMonitor:
                     record_id=record_id,
                     standin_ready=standin_ready,
                     pane_dead=pane_dead,
+                    # A record without the field says nothing about a loop.
+                    shadow_loop=(read_loop_state(parts[17], bound_to)
+                                 if len(parts) > 17 else None),
                 ))
                 continue
             category = self.classify_pane(window_name, session_name)
@@ -4071,7 +4162,9 @@ class TmuxMonitor:
             agent_key_from_pane(pane.current_command, pane.pane_pid,
                                     pane.pane_id))
         self._next_generation()
-        return self._apply_bookkeeping(pane, content, result, now)
+        snap = self._apply_bookkeeping(pane, content, result, now)
+        self._judge_shadow_concerns(pane.pane_id)
+        return snap
 
     def _capture_args(
         self, pane_id: str, capture_lines: int | None = None,
@@ -4194,10 +4287,7 @@ class TmuxMonitor:
         mode = self.get_compare_mode(pane.pane_id)
         patterns = self.prompt_patterns
         result = await self._run_offloaded(
-            lambda: _classify_one(
-                content, mode, patterns, pane.category,
-                agent_key_from_pane(pane.current_command, pane.pane_pid,
-                                    pane.pane_id))
+            lambda: _classify_pane(pane, content, mode, patterns)
         )
         return self._merge_shadow_snapshot(
             followed_pane_id, captured_pane_id, seq, pane, content, result
@@ -4237,10 +4327,58 @@ class TmuxMonitor:
             return None  # removed by a full refresh, or rebound to a new shadow
         if seq <= self._shadow_snapshot_seq.get(key, -1):
             return None  # a newer read already landed for this key
+        # This read captured content, not options: keep the loop state of the
+        # record it replaces, which a full refresh may have updated meanwhile.
+        if pane.shadow_loop != cur.pane.shadow_loop:
+            pane = replace(pane, shadow_loop=cur.pane.shadow_loop)
         snap = self._apply_bookkeeping(pane, content, result, time.monotonic())
         self._shadow_snapshots[key] = snap
         self._shadow_snapshot_seq[key] = seq
-        return snap
+        self._retain_shadow_review(key, pane, result)
+        self._judge_shadow_concerns(key)
+        return self._shadow_snapshots[key]
+
+    # -- the shadow concern verdict -------------------------------------------
+
+    def _retain_shadow_review(
+        self, key: str, pane: TmuxPaneInfo, result: "ClassifyResult"
+    ) -> None:
+        """Keep this capture's reading. An older duplicate's is not kept: it
+        would replace the current shadow's retained verdict."""
+        if self._newest_shadow.get(key, pane.pane_id) != pane.pane_id:
+            return
+        prev = self._shadow_reviews.get(key)
+        self._shadow_reviews[key] = _ShadowReview(
+            shadow_pane=pane.pane_id, view=result.concerns,
+            absence_is_evidence=fence_absence_is_evidence(pane.width),
+            record=prev.record if prev is not None else None)
+
+    def _judge_shadow_concerns(self, key: str) -> None:
+        """Publish the verdict on ``key``'s shadow from its retained reading and
+        the agent's current last change. Called whenever either may have moved.
+        Never parses a capture; a no-op when ``key`` has no published shadow.
+        """
+        snap = self._shadow_snapshots.get(key)
+        if snap is None:
+            return
+        review = self._shadow_reviews.get(key)
+        concerns = None
+        if (review is not None and review.view is not None
+                and review.shadow_pane == snap.pane.pane_id):
+            view = review.view
+            stale_now = None
+            if view.tally is not None:
+                eps = freshness_epsilon(
+                    self._cfg(snap.pane.session_name, "refresh_seconds"))
+                age = compute_block_age_staleness(
+                    view.text, self.get_last_change_wall(key), eps)
+                stale_now = age.stale if age.applicable else None
+            review.record, tally, stale = next_concern_row_record(
+                review.record, review.shadow_pane, view.identity, view.tally,
+                stale_now, review.absence_is_evidence)
+            concerns = ShadowConcerns(tally, stale)
+        if snap.shadow_concerns != concerns:
+            self._shadow_snapshots[key] = replace(snap, shadow_concerns=concerns)
 
     def commit_snapshot(
         self,
@@ -4265,7 +4403,11 @@ class TmuxMonitor:
                                     self._frozen_state_for(pane))
         if result is not None and result.parked:
             return _parked_snapshot(pane, time.monotonic())
-        return self._apply_bookkeeping(pane, content, result, time.monotonic())
+        snap = self._apply_bookkeeping(pane, content, result, time.monotonic())
+        # The agent's change time may have moved with no shadow capture to
+        # follow it: judge the retained reading again.
+        self._judge_shadow_concerns(pane.pane_id)
+        return snap
 
     async def capture_pane_async(
         self, pane_id: str, capture_lines: int | None = None
@@ -4611,6 +4753,7 @@ class TmuxMonitor:
         # recorded (t1326). Doing it here — atomically with the snapshots — is
         # what guarantees the mark purge can never pair one tick's snapshots
         # with another tick's view of which sessions and agents exist.
+        self._newest_shadow = self._newest_bound_shadows(gen, classified)
         self._publish_discovery_facts(gen)
         self._clean_stale({pane.pane_id for pane, _, _ in classified})
         # Cache-boundary enforcement (t1133): a shadow pane discovered BEFORE
@@ -4701,17 +4844,60 @@ class TmuxMonitor:
                 and prior_seq > batch_seq
             ):
                 # This batch lost: leave both the snapshot AND the idle
-                # bookkeeping exactly as the newer read left them.
-                merged[key] = prior_snap
+                # bookkeeping exactly as the newer read left them. The loop
+                # state is the exception: only discovery reads it, so this
+                # batch's is always the newer one.
+                snap = prior_snap
                 merged_seq[key] = prior_seq
             else:
-                merged[key] = self._apply_bookkeeping(pane, content, result, now)
+                snap = self._apply_bookkeeping(pane, content, result, now)
                 merged_seq[key] = batch_seq
+                self._retain_shadow_review(key, pane, result)
+            # An older duplicate, shown because the current shadow's capture
+            # failed, says nothing about the current shadow's loop.
+            loop = (pane.shadow_loop
+                    if self._newest_shadow.get(key) == pane.pane_id else None)
+            if snap.pane.shadow_loop != loop:
+                snap = replace(snap, pane=replace(snap.pane, shadow_loop=loop))
+            merged[key] = snap
         self._shadow_snapshots = merged
         self._shadow_snapshot_seq = merged_seq
+        # A reading outlives a failed capture, but not its agent: a parked,
+        # frozen or vanished agent has no verdict to keep.
+        live = {
+            pane.pane_id for pane, _, result in classified
+            if not pane.shadow_target
+            and not (result is not None and (result.parked or result.frozen))
+        }
+        for key in [k for k in self._shadow_reviews if k not in live]:
+            del self._shadow_reviews[key]
+        # After every agent's bookkeeping above, so each verdict sees this
+        # tick's last change — for a shadow whose newer fast read was kept too.
+        for key in merged:
+            self._judge_shadow_concerns(key)
         if self._frozen_pass is not None:
             self._frozen_pass.kick(self._frozen_ids(snapshots.values()))
         return snapshots
+
+    def _newest_bound_shadows(self, gen: int, classified) -> dict[str, str]:
+        """``{followed pane: newest pane bound to it}`` as this generation
+        discovered it, whether or not that pane's capture succeeded.
+
+        The same rule as ``MonitorClient.published_shadow``: the discovery
+        evidence counts every marker, a frozen stand-in's included. The batch's
+        own shadows cover a caller that supplied no evidence.
+        """
+        bound = {pane.pane_id: pane.shadow_target
+                 for pane, _, _ in classified if pane.shadow_target}
+        facts = self._discovery_facts.get(gen)
+        if facts is not None and facts[3] is not None:
+            bound.update(facts[3]["bindings"])
+        newest: dict[str, str] = {}
+        for pane_id, target in bound.items():
+            held = newest.get(target)
+            if held is None or _pane_id_num(pane_id) > _pane_id_num(held):
+                newest[target] = pane_id
+        return newest
 
     async def capture_all_async(self) -> dict[str, PaneSnapshot] | None:
         """Live all-pane capture with the classify CPU work off the event loop.
@@ -5530,6 +5716,92 @@ async def refresh_shadow_phase_stamp_async(
     except Exception:
         return False
     return rc == 0
+
+
+# -- Published auto-recheck loop state ------------------------------------------
+#
+# The tmux half of ``shadow_loop_publisher``. The writers answer "dispatched",
+# never "written" (``if-shell`` answers 0 either way), so a caller must read the
+# pane back. None of them raises.
+
+
+class ShadowLoopReading(NamedTuple):
+    """One read of a shadow pane. ``vanished``: tmux knows no such pane."""
+
+    vanished: bool
+    bound_to: str      # the followed pane it is bound to now, "" when none
+    value: str         # the raw option value
+
+
+#: Values this module can splice into a tmux format without escaping. Every
+#: well-formed loop value qualifies.
+_FORMAT_SAFE_RE = re.compile(r"[A-Za-z0-9_|%.\-]*")
+
+
+async def _dispatched(monitor, args: list[str]) -> bool:
+    try:
+        rc, _ = await monitor.tmux_run_async(args)
+    except Exception:
+        return False
+    return rc == 0
+
+
+async def write_shadow_loop_state_async(
+    monitor, shadow_pane: str, followed_pane: str, value: str,
+    replacing: str | None = None,
+) -> bool:
+    """Set the loop state while ``shadow_pane`` is bound to ``followed_pane``.
+
+    ``replacing`` (what the caller just read) makes it a compare-and-set, so a
+    retry cannot overwrite a value another minimonitor wrote in between.
+    """
+    if (not shadow_pane
+            or normalize_shadow_target(followed_pane or "") != followed_pane):
+        return False
+    condition = shadow_binding_condition(followed_pane)
+    if replacing is not None and _FORMAT_SAFE_RE.fullmatch(replacing):
+        condition = (f"#{{&&:{condition},"
+                     f"#{{==:#{{{SHADOW_LOOP_OPTION}}},{replacing}}}}}")
+    return await _dispatched(monitor, [
+        "if-shell", "-F", "-t", shadow_pane, condition,
+        f"set-option -p -t {shadow_pane} {SHADOW_LOOP_OPTION} {tmux_quote(value)}",
+    ])
+
+
+async def clear_shadow_loop_state_async(
+    monitor, shadow_pane: str, owner: str
+) -> bool:
+    """Unset the loop state if ``owner`` wrote it, whatever the shadow is bound
+    to now."""
+    if not shadow_pane or not owner:
+        return False
+    return await _dispatched(monitor, [
+        "if-shell", "-F", "-t", shadow_pane,
+        f"#{{m:*|{owner},#{{{SHADOW_LOOP_OPTION}}}}}",
+        f"set-option -p -u -t {shadow_pane} {SHADOW_LOOP_OPTION}",
+    ])
+
+
+async def read_shadow_loop_state_async(
+    monitor, shadow_pane: str
+) -> ShadowLoopReading | None:
+    """What the pane holds now, or ``None`` when it could not be read."""
+    try:
+        rc, out = await monitor.tmux_run_async([
+            "display-message", "-p", "-t", shadow_pane,
+            f"#{{pane_id}}\t#{{{SHADOW_TARGET_OPTION}}}\t#{{{SHADOW_LOOP_OPTION}}}",
+        ])
+    except Exception:
+        return None
+    if rc != 0:
+        return None
+    parts = out.rstrip("\n").split("\t")
+    if len(parts) != 3:
+        return None
+    if parts[0] != shadow_pane:
+        return ShadowLoopReading(True, "", "") if not parts[0] else None
+    return ShadowLoopReading(
+        False, normalize_shadow_target(parts[1]) or "", parts[2])
 
 
 # -- Scratchpad spawn (t2073_4) -------------------------------------------------

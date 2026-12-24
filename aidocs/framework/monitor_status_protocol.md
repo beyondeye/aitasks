@@ -416,6 +416,7 @@ every required member; a **patch** is any subset.
 | `frozen` | bool | yes | `frozen`: a frozen agent's stand-in viewer. Takes precedence over `parked`. |
 | `frozen_record_id` | string | yes | `frozen_record_id`: the store record id when `frozen`, else `""`. |
 | `frozen_sitrep` | string | no | `frozen_sitrep`: the frozen agent's sitrep badge state (a `lib/frozen_sitrep.py` state name), already bound to this stand-in. `""` or absent is "no verdict": show no badge. Open string: a client shows a value it does not know as *unknown*, never as safe to drop. A producer that sends it always sends it, with `""` for no verdict, because a patch cannot remove a member. See [Frozen-agent badges](#frozen-agent-badges). |
+| `shadow_concerns` | object or null | no | `shadow_concerns` (below), on shadow records only: the producer's verdict on the shadow's newest concern block. `null` or absent is "no verdict": show it as unknown, never as "no concerns". Always sent on a shadow record, because a patch cannot remove a member. See [Shadow verdict and loop state](#shadow-verdict-and-loop-state). |
 | `compare_mode` | enum | yes | Producer: `get_compare_mode(pane)` — `stripped` or `raw`. |
 | `compare_override` | bool | yes | Producer: `is_compare_mode_overridden(pane)`. |
 | `last_change` | seconds or null | yes | Producer: `get_last_change_wall(pane)` — wall clock of the last content change, or `null` if none was ever observed. |
@@ -439,6 +440,15 @@ every required member; a **patch** is any subset.
 | `record_id` | string | yes | `record_id` (`@aitask_record`) |
 | `standin_ready` | string | yes | `standin_ready` (`@aitask_standin_ready`) |
 | `pane_dead` | bool | yes | `pane_dead` |
+| `shadow_loop` | string or null | no | `shadow_loop`, on shadow records only: the status of the auto-recheck loop armed for the followed agent, already validated. `""` is "no loop armed"; `null` or absent is "not known" and must not be shown as off. Open string: `waiting`, `delivering`, `fired`, `holding`; show any other as armed with an unknown status. |
+
+<!-- schema:object record.shadow_concerns -->
+| Member | Type | Required | From `ShadowConcerns` |
+|---|---|---|---|
+| `state` | string | yes | `none`: no complete concern block. `counted`: the two counts are valid. `unreadable`: a block is there but could not be counted. Open string: read any other as `unreadable`. |
+| `actionable` | integer | yes | Concerns that need addressing; `0` unless `counted`. |
+| `blocking` | integer | yes | How many of those are blocking; `0` unless `counted`. |
+| `stale` | bool or null | yes | `true` when the agent changed after the block was written, `null` when that cannot be told. |
 
 Not on the wire:
 
@@ -838,6 +848,8 @@ Coverage of `basic.jsonl`:
 | Awaiting input, four kinds | `%3` plan approval, `%4` a question (cleared mid-stream), `%5` a permission (`codex`, scoped), `%6` a question with `scoped=false` |
 | Completed | `%7` from the start; `%4` from gen 5 |
 | Shadow bound to a pane | `%12` → `%1`, appearing at gen 2 |
+| Shadow verdict | `%12` — `shadow_concerns` is `null`, then `none` at gen 3, two concerns from gen 4, stale from gen 5 |
+| Auto-recheck loop state | `%12` — `shadow_loop` is `null`, `""` at gen 3, `waiting` at gen 4, `fired` from gen 5 |
 | TUI and OTHER panes | `%10`, `%11` |
 | Parked placeholder and the global parked set | `%8` |
 | Frozen stand-in | `%9` — its `frozen_sitrep` is `""`, then `triage_open` from gen 3 and `triaged` from gen 5 |
@@ -1021,6 +1033,24 @@ socket path from the one it was keyed under (`--tmux-socket-path`, exit 4).
   tick cadence rather than in a loop. The server keeps running.
 - **Oversized values.** A `refresh_seconds` integer of any size is compared as an
   integer, and capped at the 60 s clamp before conversion.
+
+### Shadow verdict and loop state
+
+Both are derived by the producer, so every client shows the same thing for one
+shadow. The rules are in `shadow_agent.md` ("The list-row concern cell" and
+"Published loop state").
+
+- **One parse per capture.** Each shadow capture is parsed once per tick,
+  however many clients are subscribed. When only the agent changed, the verdict
+  is judged again from the retained reading, without a capture or a parse.
+- **Per-project tolerance.** `stale` allows for the change-detection lag of the
+  project's own `refresh_seconds`, published in its session config. The tick
+  interval, the minimum over all projects, does not tighten it.
+- **Only the newest shadow speaks.** When an agent has two shadows and the newest
+  one's capture failed, the older one's record is served with both members
+  `null`.
+- **Always present on a shadow record, never on an agent record.** "Not known" is
+  `null` and "no loop" is `""`, because a patch cannot remove a member.
 
 ### Frozen-agent badges
 

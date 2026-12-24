@@ -89,13 +89,26 @@ The list holds every other agent, then an `other (N)` section for other panes, i
 | `1` to `9` | That many concerns need addressing. Informational concerns are not counted |
 | `+` | Ten or more concerns need addressing |
 | `0` | The review found nothing to address |
-| `?` | A block is there, but the card cannot read it, for example because it is cut off at the top or its markers are malformed. To read it, switch to that agent with `s` and press `c` in the minimonitor there |
+| `?` | A block is there, but the card cannot read it, for example because it is cut off at the top or its markers are malformed. To read it, switch to that agent with `s` and press `c` in the minimonitor there. A yellow `?` that stays on every card with a shadow means the concern count is not available: run `ait monitor --restart-server` |
 
 The character's colour says whether the feedback is still current: the same colour as the agent's name when the block was written after the agent last changed, red when the agent has changed since (the feedback is stale), and yellow when that cannot be told yet. The colour does not say how serious the concerns are; the concern picker in that agent's own minimonitor shows it. While the shadow is still writing a block, or has written none, `◆` stands alone. When the shadow's pane is narrower than 24 columns, a block's fences can wrap out of what the card reads. The card then keeps the character it last read, red if the feedback was stale and yellow otherwise, until it reads a block again or the capture shows a different round being written.
 
+While the [auto-recheck loop](#auto-recheck-loop) is armed for an agent, `∞` and a status character follow:
+
+| Mark | Meaning |
+|------|---------|
+| `∞·` | Armed: watching the agent, or waiting for the shadow to settle |
+| `∞→` | Sending a recheck to the shadow |
+| `∞…` | A recheck was sent; waiting for the shadow to read the new output |
+| `∞!` | Armed, but the recheck is on hold. The minimonitor where the loop was armed says why |
+| `∞?` | Armed, with a status this version does not know |
+| yellow `-` | Whether a loop is armed cannot be told |
+
+A card that shows `◆` and no loop mark has no loop armed. The mark only reports the loop: `L` arms and disarms it in that agent's own minimonitor.
+
 A live agent's card has up to three lines:
 
-1. `<mark> <dot> [◆[<c>]] <≈ or => <name>  <status>`, where `<c>` is the concern character described above. The name is the window name without the agent prefix that classified it, shortened with `…` when it does not fit.
+1. `<mark> <dot> [◆[<c>][<loop>]] <≈ or => <name>  <status>`, where `<c>` is the concern character and `<loop>` the loop mark described above. The name is the window name without the agent prefix that classified it, shortened with `…` when it does not fit.
 2. The task title, dimmed, when the window name carries a task ID and the task file can be read.
 3. The workflow phase and gate summary, merged onto one line without labels.
 
@@ -180,7 +193,7 @@ This applies to a minimonitor started by hand too, including one in a window wit
 - **When it fires.** The followed agent must be waiting for input with output the shadow has not read, on 3 consecutive refreshes. At least 45 seconds pass between two rechecks. The loop never fires while the [shadow concern picker](#shadow-concern-picker-in-minimonitor) is open.
 - **Arming.** `Auto-recheck loop armed — press 'L' again to disarm` confirms it. When the loop cannot be armed, a message starting `Auto-recheck unavailable` says why, for example `Auto-recheck unavailable: no shadow pane — press 'e' to launch one`. For a followed agent the loop does not support, the message names the supported agents: `Auto-recheck unavailable for '<agent>' — the recheck loop supports claude, codex, opencode`. `L` again disarms it with `Auto-recheck loop disarmed`.
 
-While armed, a line above the list shows the loop's state:
+While armed, a line above the list shows the loop's state. A minimonitor that lists this agent shows a short form of the state on the agent's [card](#list-cards):
 
 | Line | Meaning |
 |------|---------|

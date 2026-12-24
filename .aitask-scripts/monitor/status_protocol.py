@@ -37,7 +37,13 @@ try:  # imported as part of the `monitor` package
         PaneSnapshot,
         TmuxPaneInfo,
     )
+    from .concern_parser import TALLY_COUNTED, TALLY_UNREADABLE, ConcernTally
+    from .shadow_status import ShadowConcerns
 except ImportError:  # imported top-level (script run / MONITOR_DIR on sys.path)
+    from concern_parser import (  # noqa: E402
+        TALLY_COUNTED, TALLY_UNREADABLE, ConcernTally,
+    )
+    from shadow_status import ShadowConcerns  # noqa: E402
     from monitor_core import (  # noqa: E402
         COMPARE_MODES,
         DEFAULT_COMPARE_MODE,
@@ -361,8 +367,20 @@ PANE_SCHEMA = {
     "record_id": (REQ, _v_str()),
     "standin_ready": (REQ, _v_str()),
     "pane_dead": (REQ, _v_bool),
+    "shadow_loop": (OPT, _v_nullable(_v_str(32))),
 }
 _v_pane = _v_object(PANE_SCHEMA)
+
+#: ``shadow_concerns`` of a shadow record. ``state`` is an open string, so a new
+#: one reaches an older client as "unreadable" instead of failing the frame.
+SHADOW_CONCERNS_SCHEMA = {
+    "state": (REQ, _v_str(32, nonempty=True)),
+    "actionable": (REQ, _v_int()),
+    "blocking": (REQ, _v_int()),
+    "stale": (REQ, _v_nullable(_v_bool)),
+}
+#: The ``state`` of a verdict that found no complete concern block.
+CONCERNS_NONE = "none"
 
 #: Pane / shadow record (a full record; a patch is any subset of it).
 RECORD_SCHEMA = {
@@ -378,6 +396,7 @@ RECORD_SCHEMA = {
     "frozen": (REQ, _v_bool),
     "frozen_record_id": (REQ, _v_str()),
     "frozen_sitrep": (OPT, _v_str(64)),
+    "shadow_concerns": (OPT, _v_nullable(_v_object(SHADOW_CONCERNS_SCHEMA))),
     "compare_mode": (REQ, _v_enum(COMPARE_MODE_VALUES)),
     "compare_override": (REQ, _v_bool),
     "last_change": (REQ, _v_nullable(_v_num)),
@@ -447,6 +466,7 @@ OPTIONS_SCHEMA = {
 OBJECT_SCHEMAS = {
     "pane": PANE_SCHEMA,
     "record": RECORD_SCHEMA,
+    "record.shadow_concerns": SHADOW_CONCERNS_SCHEMA,
     "hello.client": CLIENT_INFO_SCHEMA,
     "welcome.server": SERVER_INFO_SCHEMA,
     "welcome.server.job": SERVER_JOB_SCHEMA,
@@ -765,8 +785,9 @@ def _round_s(value: float | None) -> float | None:
 
 
 def pane_info_member(pane: TmuxPaneInfo) -> dict:
-    """The ``pane`` member: every ``TmuxPaneInfo`` field."""
-    return {
+    """The ``pane`` member: every ``TmuxPaneInfo`` field. ``shadow_loop`` is
+    written for shadow panes only."""
+    member = {
         "window_index": str(pane.window_index),
         "window_name": pane.window_name,
         "pane_index": str(pane.pane_index),
@@ -784,6 +805,35 @@ def pane_info_member(pane: TmuxPaneInfo) -> dict:
         "standin_ready": pane.standin_ready,
         "pane_dead": bool(pane.pane_dead),
     }
+    if pane.shadow_target:
+        member["shadow_loop"] = pane.shadow_loop
+    return member
+
+
+def shadow_concerns_member(concerns: ShadowConcerns | None) -> dict | None:
+    """The ``shadow_concerns`` member; ``None`` is "no verdict"."""
+    if concerns is None:
+        return None
+    tally = concerns.tally
+    return {
+        "state": CONCERNS_NONE if tally is None else tally.state,
+        "actionable": 0 if tally is None else tally.actionable,
+        "blocking": 0 if tally is None else tally.blocking,
+        "stale": concerns.stale,
+    }
+
+
+def shadow_concerns_value(member: dict | None) -> ShadowConcerns | None:
+    """Inverse of :func:`shadow_concerns_member`."""
+    if member is None:
+        return None
+    if member["state"] == CONCERNS_NONE:
+        return ShadowConcerns(None, member["stale"])
+    if member["state"] != TALLY_COUNTED:
+        return ShadowConcerns(ConcernTally(TALLY_UNREADABLE), member["stale"])
+    return ShadowConcerns(
+        ConcernTally(TALLY_COUNTED, member["actionable"], member["blocking"]),
+        member["stale"])
 
 
 def pane_record(
@@ -814,6 +864,9 @@ def pane_record(
         "compare_override": bool(compare_override),
         "last_change": _round_s(last_change),
     }
+    if snap.pane.shadow_target:
+        # Always written on a shadow, for the same reason as `frozen_sitrep`.
+        rec["shadow_concerns"] = shadow_concerns_member(snap.shadow_concerns)
     if include_content:
         rec["content"] = snap.content
     return rec
@@ -854,6 +907,7 @@ def pane_snapshot(record: dict, *, timestamp: float | None = None) -> PaneSnapsh
         record_id=p["record_id"],
         standin_ready=p["standin_ready"],
         pane_dead=p["pane_dead"],
+        shadow_loop=p.get("shadow_loop"),
     )
     return PaneSnapshot(
         pane=pane,
@@ -869,6 +923,7 @@ def pane_snapshot(record: dict, *, timestamp: float | None = None) -> PaneSnapsh
         frozen=record["frozen"],
         frozen_record_id=record["frozen_record_id"],
         frozen_sitrep=record.get("frozen_sitrep", ""),
+        shadow_concerns=shadow_concerns_value(record.get("shadow_concerns")),
     )
 
 

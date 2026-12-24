@@ -142,6 +142,15 @@ except ImportError:  # imported flat, as above
     )
 
 try:
+    from monitor.shadow_status import (
+        LOOP_DELIVERING, LOOP_FIRED, LOOP_HOLDING, LOOP_WAITING,
+    )
+except ImportError:  # imported flat, as above
+    from shadow_status import (  # noqa: E402
+        LOOP_DELIVERING, LOOP_FIRED, LOOP_HOLDING, LOOP_WAITING,
+    )
+
+try:
     from monitor.ansi_utils import strip_ansi
 except ImportError:  # imported flat, as above
     from ansi_utils import strip_ansi  # noqa: E402
@@ -423,6 +432,51 @@ def shadow_concern_mark(tally, stale: "bool | None") -> "ShadowConcernMark | Non
     return ShadowConcernMark(char, style)
 
 
+def shadow_concerns_mark(concerns) -> "ShadowConcernMark | None":
+    """The concern cell for a snapshot's published ``ShadowConcerns``.
+
+    ``None`` (no verdict was published) is a yellow ``?``, never an empty cell:
+    ``◆`` alone means "no complete concern block".
+    """
+    if concerns is None:
+        return ShadowConcernMark(CONCERN_CHAR_UNREADABLE, CONCERN_STYLE_UNKNOWN)
+    return shadow_concern_mark(concerns.tally, concerns.stale)
+
+
+# Auto-recheck loop mark: what the row shows after the concern cell while some
+# minimonitor has the ``L`` loop armed for this agent. The CHARACTER carries the
+# status; colour only reinforces the two that need attention.
+LOOP_GLYPH = "∞"
+LOOP_STATUS_GLYPHS = {
+    LOOP_WAITING: "·",
+    LOOP_DELIVERING: "→",
+    LOOP_FIRED: "…",
+    LOOP_HOLDING: "!",
+}
+#: Armed, with a status this version does not know: never shown as waiting.
+LOOP_CHAR_UNKNOWN = "?"
+#: The producer could not say whether a loop is armed. Not a bare ``∞`` (looks
+#: armed), nor ``?`` (after ``◆`` that is an unreadable block).
+LOOP_MARK_NOT_KNOWN = "-"
+LOOP_STYLE_ATTENTION = "yellow"
+
+
+def format_loop_mark(status: "str | None") -> str:
+    """The loop mark as markup, for a pane's published ``shadow_loop``.
+
+    ``""`` (no loop armed) renders nothing. ``None`` (not known) renders its own
+    mark, so it is never mistaken for "off".
+    """
+    if status is None:
+        return f"[{LOOP_STYLE_ATTENTION}]{LOOP_MARK_NOT_KNOWN}[/]"
+    if not status:
+        return ""
+    char = LOOP_STATUS_GLYPHS.get(status, LOOP_CHAR_UNKNOWN)
+    if status == LOOP_HOLDING or status not in LOOP_STATUS_GLYPHS:
+        return f"{LOOP_GLYPH}[{LOOP_STYLE_ATTENTION}]{char}[/]"
+    return LOOP_GLYPH + char
+
+
 class LegendEntry(NamedTuple):
     """One block of the agent-line legend: a heading and its sample lines."""
 
@@ -444,6 +498,7 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
     fresh = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_FRESH))
     stale = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_STALE))
     unknown = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_UNKNOWN))
+    unavailable = format_concern_cell(shadow_concerns_mark(None))
     return (
         LegendEntry("Agent line", (
             f"{format_mark_glyph(agent_marks.KIND_PRIORITY)} [green]●[/] "
@@ -487,6 +542,19 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
             f"{stale}  red: stale, the agent changed since",
             f"{unknown}  yellow: cannot tell yet",
             "No character: no complete concern block yet.",
+            f"{unavailable}  yellow, and it stays: the count is not available. "
+            "Restart the status server with 'ait monitor --restart-server'",
+        )),
+        LegendEntry(f"Auto-recheck loop {LOOP_GLYPH}, after the concerns", (
+            f"{format_loop_mark(LOOP_WAITING)}  armed, watching the agent",
+            f"{format_loop_mark(LOOP_DELIVERING)}  sending a recheck to the shadow",
+            f"{format_loop_mark(LOOP_FIRED)}  recheck sent, waiting for the shadow to read",
+            f"{format_loop_mark(LOOP_HOLDING)}  armed, but the recheck is on hold; "
+            "that agent's own minimonitor says why",
+            f"{format_loop_mark('unrecognised')}  armed, with a status this version "
+            "does not know",
+            f"{format_loop_mark(None)}   cannot tell whether a loop is armed",
+            "No mark: no loop is armed.",
         )),
         LegendEntry("Idle detection", (
             f"{stripped}  compares output with colour codes stripped",
@@ -499,7 +567,7 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
 
 def format_shadow_glyph(
     shadow_snap: PaneSnapshot | None, *, has_concerns: bool = False,
-    concern: ShadowConcernMark | None = None,
+    concern: ShadowConcernMark | None = None, loop: str = "",
 ) -> str:
     """Colored ``◆`` for a bound shadow's state, or ``""`` when the agent has
     no live shadow — callers render nothing (no placeholder), keeping
@@ -522,6 +590,9 @@ def format_shadow_glyph(
     and the cell never inherits it. Same guard placement and the same
     byte-identical default as ``has_concerns``. The cell has one meaning per
     call: passing both raises ``ValueError``.
+
+    ``loop`` appends an already formatted auto-recheck mark
+    (:func:`format_loop_mark`) last, with the same guard and default.
     """
     if has_concerns and concern is not None:
         raise ValueError("format_shadow_glyph: pass has_concerns or concern, not both")
@@ -529,9 +600,9 @@ def format_shadow_glyph(
         return ""
     body = SHADOW_GLYPH + (SHADOW_CONCERN_GLYPH if has_concerns else "")
     glyph = f"[{_state_color(shadow_snap)}]{body}[/]"
-    if concern is None:
-        return glyph
-    return glyph + format_concern_cell(concern)
+    if concern is not None:
+        glyph += format_concern_cell(concern)
+    return glyph + loop
 
 
 # Prioritized-agent mark (t1326): the user's own durable annotation, shaped

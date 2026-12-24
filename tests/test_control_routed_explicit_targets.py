@@ -149,6 +149,9 @@ REVIEWED = {
     # `set-option -p -t <pane>` builder (`_shadow_phase_stamp_args`).
     ("monitor/monitor_core.py", "refresh_shadow_phase_stamp", "args"),
     ("monitor/monitor_core.py", "refresh_shadow_phase_stamp_async", "args"),
+    # The loop state's guarded write and clear: both argvs start
+    # `if-shell -F -t <shadow pane>` and their branch names `-t` again.
+    ("monitor/monitor_core.py", "_dispatched", "args"),
     # The two calls t2051 gave an explicit target, now behind builders.
     ("monitor/monitor_app.py", "_read_attached_session",
      "self._attached_session_args()"),

@@ -75,6 +75,11 @@ from monitor.monitor_core import (  # noqa: F401  (re-export shim)
     combine_staleness,
     refresh_shadow_phase_stamp,
     refresh_shadow_phase_stamp_async,
+    # Published auto-recheck loop state.
+    SHADOW_LOOP_OPTION,
+    write_shadow_loop_state_async,
+    clear_shadow_loop_state_async,
+    read_shadow_loop_state_async,
     # Shadow spawn seam (t1216_4) — the monitor is a second spawn surface, so
     # placement, the stamp and the cleanup-hook wiring live in one body.
     find_shadow_pane_status,

@@ -70,6 +70,8 @@ def _pane(
         pane_id=pane_id, pane_pid=1000 + idx, current_command="bash",
         width=80, height=24, category=category, session_name="demo",
         shadow_target=shadow_target,
+        # As discovery reports a shadow with no auto-recheck loop armed.
+        shadow_loop="" if shadow_target else None,
     )
 
 
@@ -552,8 +554,8 @@ from monitor.concern_parser import (  # noqa: E402
     ConcernTally, concern_block_signature, parse_block_meta, read_raw_concerns,
     parse_reviewed_at_epoch, strip_ansi,
 )
-from monitor.minimonitor_app import (  # noqa: E402
-    _ConcernRowRecord, _next_concern_row_record,
+from monitor.shadow_status import (  # noqa: E402
+    ConcernRowRecord, next_concern_row_record,
 )
 from monitor.monitor_shared import (  # noqa: E402
     ShadowConcernMark, shadow_concern_mark,
@@ -588,13 +590,6 @@ def _golden(stem: str) -> str:
     return (_WRAP / f"{stem}.raw").read_text(encoding="utf-8")
 
 
-def _shadow(content: str, width: int = 80, pane_id: str = "%9") -> PaneSnapshot:
-    pane = dataclasses.replace(_pane(pane_id, shadow_target="%1"), width=width)
-    return PaneSnapshot(pane=pane, content=content, timestamp=0.0,
-                        idle_seconds=10.0, is_idle=True, awaiting_input=False,
-                        awaiting_input_kind="")
-
-
 def _soft_wrap(text: str, width: int) -> str:
     """tmux's raw capture shape for ASCII text (measured in
     tests/data/concern_wrap/): rows of ``width`` cells, trailing spaces
@@ -608,31 +603,43 @@ def _soft_wrap(text: str, width: int) -> str:
     return "\n".join(rows)
 
 
-class _FakeConcernMonitor(_FakeShadowLookupMonitor):
-    """Adds the in-process last-change lookup the row's block age reads."""
-
-    def __init__(self, shadow_by_followed, last_change=None):
-        super().__init__(shadow_by_followed)
-        self.last_change = last_change
-
-    def get_last_change_wall(self, pane_id):
-        return self.last_change
-
-
 class _ConcernRowHarness:
+    """The agent's row, rendered from a real producer over scripted captures:
+    the producer derives the verdict, the app only draws it."""
+
     def setUp(self):
-        self.agent = _snapshot(_pane("%1", window_name="agent-t42"))
-        self.shadows: dict = {}
+        self.pane = _pane("%1", window_name="agent-t42")
+        self.agent = _snapshot(self.pane)
         self.app = MiniMonitorApp(session="demo", project_root=REPO_ROOT)
-        self.mon = _FakeConcernMonitor(self.shadows)
+        self.reset()
+
+    def reset(self):
+        self.panes, self.shadow_panes = [self.pane], []
+        self.content = {"%1": _ACTIVE_CONTENT}
+        self.last_change = None
+        self.mon = _make_monitor(self.panes, self.shadow_panes, self.content)
+        # The scripted discovery copies the lists, so later edits are seen.
+        self.mon.get_last_change_wall = lambda pane_id: self.last_change
         self.app._monitor = self.mon
 
-    def tick(self, content, width=80, last_change=None, pane_id="%9"):
-        """One render of the agent's row with the shadow showing ``content``;
-        returns ``(char, style)`` of the concern cell, or ``None``."""
-        self.shadows["%1"] = _shadow(content, width, pane_id)
-        self.mon.last_change = last_change
-        row = self.app._agent_card_text(self.agent)
+    def capture(self):
+        asyncio.run(self.mon.capture_all_async())
+
+    def show(self, content, width=80, last_change=None, pane_id="%9"):
+        """One producer tick with the shadow showing ``content`` (``None``: its
+        capture fails), then the agent's row."""
+        self.shadow_panes[:] = [dataclasses.replace(
+            _pane(pane_id, shadow_target="%1"), width=width)]
+        self.content.pop(pane_id, None)
+        if content is not None:
+            self.content[pane_id] = content
+        self.last_change = last_change
+        self.capture()
+        return self.app._agent_card_text(self.agent)
+
+    @staticmethod
+    def cell(row):
+        """``(char, style)`` of the row's concern cell, or ``None``."""
         m = _CELL.search(row)
         if m is None:
             return None
@@ -640,8 +647,12 @@ class _ConcernRowHarness:
             return (m.group(3), _PLAIN)
         return (m.group(2), m.group(1))
 
+    def tick(self, content, width=80, last_change=None, pane_id="%9"):
+        return self.cell(self.show(content, width, last_change, pane_id))
+
     def record(self):
-        return self.app._concern_rows().get("%1")
+        review = self.mon._shadow_reviews.get("%1")
+        return review.record if review is not None else None
 
 
 class ConcernCellFormatterTests(unittest.TestCase):
@@ -758,36 +769,34 @@ class AgentLineLegendTests(unittest.TestCase):
 
 class ConcernCellRowRenderTests(_ConcernRowHarness, unittest.TestCase):
     def test_row_shows_count_after_the_shadow_glyph(self):
-        self.shadows["%1"] = _shadow(_TWO_BLOCKING)
-        self.mon.last_change = _FRESH_CHANGE
-        row = self.app._agent_card_text(self.agent)
-        self.assertIn(f"[yellow]{SHADOW_GLYPH}[/]2 ", row)
+        row = self.show(_TWO_BLOCKING, last_change=_FRESH_CHANGE)
+        self.assertIn(f"[green]{SHADOW_GLYPH}[/]2 ", row)
         plain = Text.from_markup(row).plain
         self.assertIn(f"{SHADOW_GLYPH}2 ", plain)
-        self.assertLess(plain.index(SHADOW_GLYPH), plain.index("agent-t42"))
+        self.assertLess(plain.index(SHADOW_GLYPH), plain.index("t42"))
 
     def test_shadow_without_a_block_is_unchanged(self):
-        self.shadows["%1"] = _shadow("just prose, no block")
-        row = self.app._agent_card_text(self.agent)
-        self.assertIn(f"[yellow]{SHADOW_GLYPH}[/] ", row)
+        row = self.show("just prose, no block")
+        self.assertIn(f"[green]{SHADOW_GLYPH}[/] ", row)
         self.assertIsNone(_CELL.search(row))
 
     def test_row_without_a_shadow_is_unchanged(self):
+        self.capture()
         row = self.app._agent_card_text(self.agent)
         self.assertNotIn(SHADOW_GLYPH, row)
-        self.assertEqual(self.app._concern_rows(), {})
+        self.assertEqual(self.mon._shadow_reviews, {})
 
     def test_freshness_from_block_age(self):
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_FRESH_CHANGE),
                          ("2", _PLAIN))
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=_STALE_CHANGE),
                          ("2", "red"))
-        self.app._concern_rows().clear()
+        self.reset()
         self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
                          ("2", "yellow"))
 
     def test_parked_and_frozen_rows_have_no_cell(self):
-        self.shadows["%1"] = _shadow(_TWO_BLOCKING)
+        self.show(_TWO_BLOCKING)
         for flag in ("parked", "frozen"):
             with self.subTest(flag=flag):
                 snap = dataclasses.replace(self.agent, **{flag: True})
@@ -827,7 +836,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
         wide = _golden("mixed_80_written")
         for w in (30, 40):
             with self.subTest(width=w):
-                self.app._concern_rows().clear()
+                self.reset()
                 narrow = _golden(f"mixed_{w}_reflowed")
                 self.assertNotEqual(concern_block_signature(narrow),
                                     concern_block_signature(wide))
@@ -908,7 +917,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
             "- [high | x] a concern still being written"])
         for w in (20, 23):
             with self.subTest(width=w):
-                self.app._concern_rows().clear()
+                self.reset()
                 self.assertEqual(
                     self.tick(_soft_wrap(round1, w), w, _FRESH_CHANGE),
                     ("0", _PLAIN))
@@ -919,7 +928,7 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
                 self.assertIsNone(self.tick(both, w, _FRESH_CHANGE))
                 self.assertIsNone(self.record())
         # Control: at 24 the absence is already evidence.
-        self.app._concern_rows().clear()
+        self.reset()
         self.tick(_soft_wrap(round1, 24), 24, _FRESH_CHANGE)
         self.assertIsNone(self.tick(
             _soft_wrap(round1 + "\n" + round2_streaming, 24), 24, _FRESH_CHANGE))
@@ -936,11 +945,24 @@ class ConcernRowRecordTests(_ConcernRowHarness, unittest.TestCase):
         self.assertIsNone(self.record())
         self.assertIsNone(self.tick("still nothing", width=20))
 
-    def test_build_evicts_rows_no_longer_live(self):
+    def test_a_failed_shadow_capture_keeps_the_standing_verdict(self):
         self._standing_stale()
-        self.app._snapshots = {}
-        self.app._build_list_entries()
-        self.assertEqual(self.app._concern_rows(), {})
+        self.assertNotIn(SHADOW_GLYPH, self.show(None))
+        self.assertEqual(self.tick(_TWO_BLOCKING, last_change=None),
+                         ("2", "red"))
+
+    def test_record_is_dropped_with_its_agent(self):
+        self._standing_stale()
+        self.panes.clear()
+        self.capture()
+        self.assertEqual(self.mon._shadow_reviews, {})
+
+    def test_record_is_dropped_when_the_agent_is_parked(self):
+        self._standing_stale()
+        self.mon.set_parked_agents(frozenset({("demo", "agent-t42")}))
+        self.capture()
+        self.assertEqual(self.mon._shadow_reviews, {})
+        self.assertIsNone(self.mon.get_shadow_snapshot("%1").shadow_concerns)
 
 
 class NextConcernRowRecordTests(unittest.TestCase):
@@ -951,11 +973,11 @@ class NextConcernRowRecordTests(unittest.TestCase):
 
     def step(self, record, tally=T, key=K, stale_now=None, evidence=True,
              shadow="%9"):
-        return _next_concern_row_record(record, shadow, key, tally,
-                                        stale_now, evidence)
+        return next_concern_row_record(record, shadow, key, tally,
+                                       stale_now, evidence)
 
     def rec(self, stale, key=K, shadow="%9"):
-        return _ConcernRowRecord(shadow, key, self.T, stale)
+        return ConcernRowRecord(shadow, key, self.T, stale)
 
     def test_first_sighting_takes_stale_now(self):
         for s in (True, False, None):

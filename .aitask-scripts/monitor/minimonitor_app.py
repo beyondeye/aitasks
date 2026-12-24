@@ -72,6 +72,10 @@ from monitor import agent_submit  # noqa: E402
 # this module attribute at call time (run identity, guarded dispatch, nonce), so
 # a test or mutant that patches one of them reaches the real decision.
 from monitor import monitor_core  # noqa: E402
+from monitor.shadow_loop_publisher import (  # noqa: E402
+    LoopStatePublisher, LoopTarget,
+)
+from monitor.shadow_status import freshness_epsilon  # noqa: E402
 from monitor import review_loop_log  # noqa: E402  (durable disarm/hold record, t1606)
 from monitor.tmux_control import TmuxControlState  # noqa: E402
 import agent_marks  # noqa: E402
@@ -99,7 +103,7 @@ from monitor.monitor_shared import (  # noqa: E402
     format_pane_status, PANE_STATUS_MAX_CELLS, format_awaiting_terms,
     awaiting_evidence,
     format_section_header, format_session_divider, format_shadow_glyph,
-    shadow_concern_mark,
+    format_loop_mark, shadow_concerns_mark,
     format_state_dot, task_completion, COMPLETION_DONE, COMPLETION_ARCHIVED,
     closes_current_pane,
     pane_still_holds_task, UNREADABLE_TASK_STATUS,
@@ -112,7 +116,7 @@ from monitor.monitor_shared import (  # noqa: E402
 )
 from monitor.concern_parser import (  # noqa: E402
     block_head_truncated, block_region, build_clipboard_payload,
-    contains_block_evidence, fence_absence_is_evidence, read_raw_concerns,
+    contains_block_evidence,
     has_concern_block, has_invalid_round_header, is_metadata_only_block,
     needs_addressing,
     parse_block_meta, parse_concerns, unrecovered_markers,
@@ -194,72 +198,6 @@ class ReadRecency(NamedTuple):
 #: Read recency before anything has been resolved. Module-level so the property
 #: default and the no-shadow reset are literally the same value.
 _UNKNOWN_RECENCY = ReadRecency(None, None)
-
-
-class _ConcernRowRecord(NamedTuple):
-    """What a list row last showed for its agent's shadow feedback (t2526).
-
-    Carried across ticks per FOLLOWED pane so the concern cell keeps a standing
-    stale verdict when this tick cannot read one. ``feedback_key`` is the
-    validated round identity (``concern_parser.round_identity``) — never the
-    block signature, which a mid-word reflow re-hashes — and holds the last
-    KNOWN key: an unreadable header never overwrites it.
-    """
-
-    shadow_pane: str
-    feedback_key: "tuple[int, str] | None"
-    tally: object          # concern_parser.ConcernTally
-    stale: bool | None
-
-
-def _next_concern_row_record(
-    record: "_ConcernRowRecord | None", shadow_pane: str,
-    feedback_key: "tuple[int, str] | None", tally, stale_now: bool | None,
-    absence_is_evidence: bool,
-) -> "tuple[_ConcernRowRecord | None, object, bool | None]":
-    """One tick of a row's concern-cell state: ``(record, tally, stale)``.
-
-    Pure, so the transition table is testable without an app. The stale rule
-    is ``MiniMonitorApp._record_combined_staleness``'s preserve rule, restated
-    for a second retained verdict: never clear a standing ``True`` on "cannot
-    tell"; let a ``False`` become ``None`` (less certain is an escalation);
-    record an explicit ``True`` / ``False`` as given.
-
-    - A record bound to another shadow pane is dropped first (rebind): a new
-      shadow never inherits a tally or a verdict.
-    - ``tally`` present (authoritative): new feedback only on POSITIVE evidence
-      — both keys known and different. A missing key reads as the same
-      feedback, so an unreadable header can never discard a standing warning
-      (the cost is a false "stale", the fail-safe direction).
-    - ``tally`` absent on a narrow pane (``absence_is_evidence`` false): the
-      fences may have wrapped, so carry the record's tally forward, keeping a
-      standing ``True`` and degrading ``False`` to unknown — UNLESS the capture
-      positively names a different round (both keys known and different): that
-      is a new block still being written, and the previous round's count no
-      longer describes the shadow's feedback, so the record is dropped exactly
-      as a wide pane would drop it.
-    - ``tally`` absent on a wide pane: the block is gone — drop the record.
-    """
-    if record is not None and record.shadow_pane != shadow_pane:
-        record = None
-    if tally is None:
-        newer_round = (record is not None and feedback_key is not None
-                       and record.feedback_key is not None
-                       and record.feedback_key != feedback_key)
-        if absence_is_evidence or record is None or newer_round:
-            return None, None, None
-        stale = True if record.stale is True else None
-        return record._replace(stale=stale), record.tally, stale
-    same = record is not None and (
-        record.feedback_key is None or feedback_key is None
-        or record.feedback_key == feedback_key)
-    if same and stale_now is None and record.stale is True:
-        stale = True
-    else:
-        stale = stale_now
-    key = feedback_key if feedback_key is not None else (
-        record.feedback_key if same else None)
-    return _ConcernRowRecord(shadow_pane, key, tally, stale), tally, stale
 
 
 #: Phase sources that are THIS tick's observation of the followed pane (t2283):
@@ -352,8 +290,11 @@ def parse_own_window_listing(
 #             prefix 6 | 8 with ◆ | 9 with ◆ + its concern cell (t2526: one
 #             char — a count, `0`, `+` or `?` — the same single cell
 #             `ait monitor`'s ◆! takes, and paid for automatically)
+#             | 11 with the auto-recheck mark too (`◆2∞·`: `∞` and one status
+#             char; an unknown loop state is a single `-`, so 10)
 #             status reserved at PANE_STATUS_MAX_CELLS = 11 (`PROMPT 240m`)
-#             name = 36 − prefix − 2 − 11 = 17 | 15 | 14
+#             name = 36 − prefix − 2 − 11 = 17 | 15 | 14 | 12
+#             12 IS `_MIN_NAME_CELLS`: this row has no cell left to give
 #     parked  P␠<name>␠␠parked          name = 36 − 2 − 8      = 26
 #     frozen  <mark>F␠<name>␠␠frozen    name = 36 − 3 − 8      = 25
 #             <mark>F␠<name>␠␠<badge>   the sitrep badge IN PLACE OF
@@ -405,7 +346,7 @@ def parse_own_window_listing(
 #      parts the name renders empty and the row may wrap. Rejecting an absurd
 #      width belongs at the config seam (see `_detail_budget`).
 #
-# Assumptions, stated so they can be revisited: ★ ☆ ● ◆ ≈ … ○ are East Asian
+# Assumptions, stated so they can be revisited: ★ ☆ ● ◆ ≈ … ○ ∞ · → are East Asian
 # Ambiguous and are counted as ONE cell each (what `cell_len` and a non-CJK
 # terminal both do). The width is the CONFIGURED `target_width`;
 # `_maybe_pin_width` only shrinks a pane that is wider than it, so a window too
@@ -1919,9 +1860,6 @@ class MiniMonitorApp(
         # Ns ago" from a step that no longer computes the verdict itself; a
         # loose second attribute could desync from it.
         self._shadow_read_recency: ReadRecency = ReadRecency(None, None)
-        # Per-row concern-cell state (t2526), keyed by FOLLOWED pane id — see
-        # `_shadow_concern_mark`. Evicted in `_build_list_entries`.
-        self._concern_row_state: dict[str, _ConcernRowRecord] = {}
         # COMBINED verdict (read recency joined with block age) — what every
         # user-facing surface reads. Kept separate from the read-recency
         # verdict above so each keeps one meaning and one provenance.
@@ -2345,6 +2283,7 @@ class MiniMonitorApp(
             idle_threshold=self._idle_threshold,
             compare_mode_default=self._compare_mode_default,
             frozen_sitrep=True,
+            refresh_seconds=self._refresh_seconds,
             **kwargs,
         )
         if self._monitor_server is False:
@@ -2357,6 +2296,11 @@ class MiniMonitorApp(
             pins=self._capture_pins(), enabled=self._monitor_server, log=self.log,
         )
         monitor = self._monitor
+        # One per app, whatever happens to the monitor: it remembers which panes
+        # carry our value.
+        if self._loop_publisher is None:
+            self._loop_publisher = LoopStatePublisher(
+                lambda: self._monitor, self._spawn_loop_publication)
         # The stream's shared-option sample (t2522): read a peer's change as
         # soon as the delta carrying it arrives, not on the next tick.
         add_listener = getattr(monitor, "add_update_listener", None)
@@ -2419,6 +2363,9 @@ class MiniMonitorApp(
         if getattr(self, "_mark_pane", False):
             with contextlib.suppress(Exception):
                 unmark_monitor_pane()
+        # Before the control client goes: the clear is a tmux command.
+        if self._loop_publisher is not None:
+            await self._loop_publisher.close()
         if getattr(self, "_monitor", None) is not None:
             try:
                 await self._monitor.close_control_client()
@@ -3357,55 +3304,6 @@ class MiniMonitorApp(
                 completion[pane_id] = state
         return completion
 
-    def _concern_rows(self) -> "dict[str, _ConcernRowRecord]":
-        """The per-row concern-cell records, created on first use: test hosts
-        build the app without ``__init__`` and must still render rows."""
-        rows = self.__dict__.get("_concern_row_state")
-        if rows is None:
-            rows = self._concern_row_state = {}
-        return rows
-
-    def _shadow_concern_mark(self, followed_pane: str, shadow_snap):
-        """The concern cell for a list row's shadow, or ``None`` (t2526).
-
-        Zero tmux traffic: the tally is read from the raw tick capture the
-        snapshot already holds (``read_raw_concerns`` rebuilds its soft wraps
-        from the pane width), and freshness is BLOCK AGE only —
-        ``get_last_change_wall`` is an in-process lookup (served by
-        ``MonitorClient`` too). Read recency is deliberately not used: it costs
-        a tmux option read per shadow per tick. The verdict carried across
-        ticks follows :func:`_next_concern_row_record`.
-        """
-        pane = getattr(shadow_snap, "pane", None)
-        shadow_pane = getattr(pane, "pane_id", None)
-        width = getattr(pane, "width", 0) or 0
-        content = getattr(shadow_snap, "content", None)
-        rows = self._concern_rows()
-        if shadow_pane is None or not isinstance(content, str):
-            rows.pop(followed_pane, None)
-            return None
-        view = read_raw_concerns(content, width)
-        stale_now = None
-        if view.tally is not None:
-            last_change = None
-            monitor = self._monitor
-            if monitor is not None and hasattr(monitor, "get_last_change_wall"):
-                with contextlib.suppress(Exception):
-                    last_change = monitor.get_last_change_wall(followed_pane)
-            age = compute_block_age_staleness(
-                view.text, last_change, self._shadow_freshness_eps())
-            stale_now = age.stale if age.applicable else None
-        record, tally, stale = _next_concern_row_record(
-            rows.get(followed_pane), shadow_pane,
-            view.identity, view.tally, stale_now,
-            fence_absence_is_evidence(width),
-        )
-        if record is None:
-            rows.pop(followed_pane, None)
-        else:
-            rows[followed_pane] = record
-        return shadow_concern_mark(tally, stale)
-
     def _agent_card_text(self, snap: PaneSnapshot) -> str:
         """Build the compact card text (status line + optional task title) for
         a general-list agent row (``_build_list_entries`` is the only caller).
@@ -3474,11 +3372,16 @@ class MiniMonitorApp(
             # Shadow-status glyph (t1133): second colored glyph right after
             # the agent's own dot when a shadow is bound; "" keeps
             # non-shadowed rows unchanged.
-            # The concern cell (t2526) follows it, in its own style run.
+            # The concern cell (t2526) follows it, in its own style run, then
+            # the auto-recheck loop mark. Both are the producer's published
+            # verdicts, so every minimonitor shows the same ones; nothing is
+            # derived here.
             shadow_snap = self._monitor.get_shadow_snapshot(snap.pane.pane_id)
-            concern = (None if shadow_snap is None else
-                       self._shadow_concern_mark(snap.pane.pane_id, shadow_snap))
-            shadow = format_shadow_glyph(shadow_snap, concern=concern)
+            if shadow_snap is not None:
+                shadow = format_shadow_glyph(
+                    shadow_snap,
+                    concern=shadow_concerns_mark(shadow_snap.shadow_concerns),
+                    loop=format_loop_mark(shadow_snap.pane.shadow_loop))
 
         # Leftmost: a durable user annotation, deliberately outside the live
         # state cluster (dot / shadow / compare-mode), and first to survive
@@ -4091,17 +3994,6 @@ class MiniMonitorApp(
                     # `active` (as the old `P` view kept them), hidden under
                     # every other stop, header included.
                     others.append(s)
-
-        # Concern-cell records (t2526) live only for panes still listed as
-        # live rows: a vanished, parked, frozen or now-followed pane never
-        # calls `_shadow_concern_mark`, so its record would otherwise go stale.
-        live_ids = {
-            s.pane.pane_id for s in self._snapshots.values()
-            if s.pane.pane_id != own_pane_id and not (s.parked or s.frozen)
-        }
-        rows = self._concern_rows()
-        for stale_id in [k for k in rows if k not in live_ids]:
-            del rows[stale_id]
 
         sort_key = lambda s: pane_sort_key(s.pane)  # noqa: E731
         agents.sort(key=sort_key)
@@ -6064,7 +5956,7 @@ class MiniMonitorApp(
         compare — they answer questions about the same clock and must not
         disagree about how much jitter is tolerable.
         """
-        return max(2.0, float(getattr(self, "_refresh_seconds", 3)))
+        return freshness_epsilon(getattr(self, "_refresh_seconds", 3))
 
     async def _update_shadow_freshness(
         self, shadow_pane: str, followed_pane: str, stream_sourced: bool = False,
@@ -6345,6 +6237,49 @@ class MiniMonitorApp(
             widget.display = bool(text)
         self._schedule_short_mode_refresh()
 
+    # -- Published loop state --------------------------------------------------
+    #
+    # A display copy for the other minimonitors. `_review_loop` stays the only
+    # authority, and this pane's own banner never reads the published state.
+
+    #: Class defaults: test hosts build the app without `__init__`.
+    _loop_publisher: "LoopStatePublisher | None" = None
+    _loop_pair: "tuple[str, str] | None" = None   # (followed, shadow) pane ids
+
+    def _spawn_loop_publication(self, coro) -> None:
+        self.run_worker(coro, exclusive=False, exit_on_error=False,
+                        group="loop-publication")
+
+    def _sync_loop_publication(self, *, tick: bool = False) -> None:
+        """Hand the loop's current state to the publisher; never waits.
+
+        ``tick`` marks the once-per-refresh call, which also retries what did
+        not land and compares with what the producer publishes.
+        """
+        publisher = self._loop_publisher
+        if publisher is None:
+            return
+        status = review_loop.published_status(
+            self._review_loop, self._loop_hold_reason)
+        pair = self._loop_pair
+        publisher.want(
+            LoopTarget(shadow=pair[1], followed=pair[0], status=status)
+            if status is not None and pair is not None else None)
+        if tick:
+            publisher.tick(self._observed_loop_state())
+
+    def _observed_loop_state(self) -> str | None:
+        """The producer's published loop state for our shadow, or ``None`` when
+        it says nothing about that pane."""
+        if self._loop_pair is None or self._monitor is None:
+            return None
+        followed, shadow = self._loop_pair
+        with contextlib.suppress(Exception):
+            snap = self._monitor.get_shadow_snapshot(followed)
+            if snap is not None and snap.pane.pane_id == shadow:
+                return snap.pane.shadow_loop
+        return None
+
     def _derive_agent_presence(self, snap: PaneSnapshot | None) -> bool | None:
         """Tri-state followed-agent presence from discovery-level liveness.
 
@@ -6444,6 +6379,7 @@ class MiniMonitorApp(
         self._loop_shadow_settle_until = None
         self._loop_hold_reason = None
         self._set_loop_banner("")
+        self._sync_loop_publication()
 
         recorded = review_loop_log.record_event(
             review_loop_log.KIND_DISARM, code, subject=subject or None,
@@ -6591,6 +6527,7 @@ class MiniMonitorApp(
             ctrl.disarm()
             self._loop_hold_reason = None
             self._set_loop_banner("")
+            self._sync_loop_publication()
             self.notify("Auto-recheck loop disarmed")
             return
         snap = self._find_own_agent_snapshot()
@@ -6727,6 +6664,8 @@ class MiniMonitorApp(
                                  shadow_pane=shadow_pane)
         self._loop_last_service_at = None
         self._set_loop_banner("⟳ auto-recheck ARMED")
+        self._loop_pair = (snap.pane.pane_id, shadow_pane)
+        self._sync_loop_publication()
         self.notify("Auto-recheck loop armed — press 'L' again to disarm")
 
     async def _service_review_loop(
@@ -6742,6 +6681,10 @@ class MiniMonitorApp(
         shadow absence (review hardening 2).
         """
         ctrl = self._review_loop
+        if ctrl.armed and snap is not None and shadow_ok and shadow_pane:
+            self._loop_pair = (snap.pane.pane_id, shadow_pane)
+        # Before the disarmed return: a clear that did not land is retried here.
+        self._sync_loop_publication(tick=True)
         if not ctrl.armed:
             return
 
@@ -6937,6 +6880,7 @@ class MiniMonitorApp(
 
         if action == review_loop.ACTION_FIRE:
             token = ctrl.delivery_token
+            self._sync_loop_publication()
             outcome, reason = await self._fire_shadow_recheck(
                 shadow_pane, snap, shadow_key, raw_tail, tick_text, token)
             detail = self._loop_delivery_detail
@@ -6992,6 +6936,7 @@ class MiniMonitorApp(
             self._set_loop_banner("⟳ waiting for shadow to settle")
         else:
             self._set_loop_banner("⟳ auto-recheck ARMED")
+        self._sync_loop_publication()
 
     async def _fire_shadow_recheck(
         self, shadow_pane: str, snap: PaneSnapshot | None, shadow_key: str,

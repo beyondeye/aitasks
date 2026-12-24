@@ -11,12 +11,12 @@ four directions:
   made them agents; ``agent_display_name`` and ``classify_pane`` share one
   matcher, and an agreement table runs both against a real ``TmuxMonitor``.
 * **Every glyph combination fits.** A render-string matrix over mark x shadow
-  (absent / ``◆`` / ``◆`` + concern cell) x compare mode x override x status x
-  name x width.
+  (absent / ``◆`` / ``◆`` + concern cell / the same + loop mark) x compare mode
+  x override x status x name x width.
 * **The composited screen agrees.** The AC's check: the REAL ``MiniMonitorApp``
   (real compose, real CSS, only its tmux-facing collaborators stubbed) renders
-  the widest combination — ``◆+``, produced by the PRODUCTION concern tally
-  (t2526) from a real shadow capture, not forced — at width 40, both with the
+  the widest combination — ``◆+∞!``, its concern cell produced by the PRODUCTION
+  verdict (t2526) from a real shadow capture, not forced — at width 40, both with the
   list's scrollbar hidden and visible. A widget's render string cannot show
   that the compositor wrapped or clipped a row; the screen can. The concern
   cell's freshness styling is checked on the composited segments too.
@@ -79,7 +79,7 @@ _NAMES = [
 ]
 
 # A complete block with 12 follow-up concerns: the production tally renders
-# it `◆+`, the widest shadow cell minimonitor shows (t2526).
+# it `◆+`, the widest concern cell minimonitor shows (t2526).
 _REVIEWED_AT = "2026-12-14T10:00:00Z"
 _MANY_CONCERNS = "\n".join([
     "===AITASK-CONCERNS===", f"Round: 1 @ {_REVIEWED_AT}",
@@ -88,12 +88,36 @@ _MANY_CONCERNS = "\n".join([
 ])
 
 
-def _shadow_snap(concern: bool):
-    """A bound shadow; with ``concern`` its capture holds `_MANY_CONCERNS`."""
-    return SimpleNamespace(
-        awaiting_input=False, is_idle=True,
-        content=_MANY_CONCERNS if concern else "",
-        pane=SimpleNamespace(pane_id="%99", width=80))
+def _shadow_snap(concern: bool, loop: "str | None" = "", last_change=None):
+    """A bound shadow; with ``concern`` its capture holds `_MANY_CONCERNS`.
+
+    The verdict comes from the producer's own rules, applied to that capture and
+    the followed agent's ``last_change``.
+    """
+    content = _MANY_CONCERNS if concern else ""
+    pane = mc.TmuxPaneInfo(
+        window_index="1", window_name="agent-pick-1351_12", pane_index="1",
+        pane_id="%99", pane_pid=1, current_command="claude", width=80,
+        height=24, category=PaneCategory.AGENT, session_name="s1",
+        shadow_target="%1", shadow_loop=loop)
+    monitor = TmuxMonitor(session="s1")
+    monitor.get_last_change_wall = lambda pid: last_change
+    monitor._shadow_snapshots["%1"] = mc.PaneSnapshot(
+        pane=pane, content=content, timestamp=0.0, idle_seconds=9.0,
+        is_idle=True)
+    monitor._retain_shadow_review("%1", pane, mc.ClassifyResult(
+        compare_value=content,
+        concerns=mc.read_raw_concerns(content, pane.width)))
+    monitor._judge_shadow_concerns("%1")
+    return monitor._shadow_snapshots["%1"]
+
+
+#: One per shape: building one parses a capture, and the matrix has thousands of
+#: rows.
+_SHADOW_SNAPS = {
+    (concern, loop): _shadow_snap(concern, loop)
+    for concern, loop in ((False, ""), (True, ""), (True, "holding"))
+}
 
 
 def _plain(markup: str) -> str:
@@ -118,14 +142,14 @@ def _snap(pane_id="%1", *, window_name="agent-pick-1351_12", window_index="1",
 
 def _row_app(*, width=_TARGET_WIDTH, mark=agent_marks.KIND_NONE,
              compare="stripped", override=False, shadow=True, completed=(),
-             concern=False):
+             concern=False, loop=""):
     """`__new__` stub: enough for `_agent_card_text`'s line 1 (no task, so no
     title / gate rows)."""
     app = mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)
     app._target_width = width
     app._completed_pane_ids = frozenset(completed)
     app._pane_completion = {pid: "done" for pid in completed}
-    shadow_snap = _shadow_snap(concern)
+    shadow_snap = _SHADOW_SNAPS[(concern, loop)]
     app._monitor = SimpleNamespace(
         get_compare_mode=lambda pid: compare,
         is_compare_mode_overridden=lambda pid: override,
@@ -221,7 +245,7 @@ class AgentRowMatrixTests(unittest.TestCase):
     def test_live_rows_fit_every_combination(self):
         product = itertools.product(
             (agent_marks.KIND_NONE, agent_marks.KIND_PRIORITY),
-            ("absent", "diamond", "concern"),
+            ("absent", "diamond", "concern", "loop"),
             ("stripped", "raw"),
             (False, True),
             self._STATUSES,
@@ -232,7 +256,8 @@ class AgentRowMatrixTests(unittest.TestCase):
             app = _row_app(width=width, mark=mark, compare=compare,
                            override=override, shadow=shadow != "absent",
                            completed={"%1"} if done else (),
-                           concern=shadow == "concern")
+                           concern=shadow in ("concern", "loop"),
+                           loop="holding" if shadow == "loop" else "")
             snap = _snap(window_name=name, status=status)
             with self.subTest(mark=mark, shadow=shadow, compare=compare,
                               override=override, status=status, name=name,
@@ -242,8 +267,11 @@ class AgentRowMatrixTests(unittest.TestCase):
                 self.assertLessEqual(cell_len(plain), budget,
                                      f"{cell_len(plain)} > {budget}: {plain!r}")
                 if shadow == "concern":
-                    self.assertIn("◆+", plain)
-                prefix_cells = {"absent": 6, "diamond": 8, "concern": 9}[shadow]
+                    self.assertIn("◆+ ", plain)
+                if shadow == "loop":
+                    self.assertIn("◆+∞! ", plain)
+                prefix_cells = {"absent": 6, "diamond": 8, "concern": 9,
+                                "loop": 11}[shadow]
                 room = budget - prefix_cells - 2 - ms.PANE_STATUS_MAX_CELLS
                 self._check_name(plain, name, room)
 
@@ -304,9 +332,9 @@ class NameFloorTests(unittest.TestCase):
 
     def test_widest_live_row_leaves_the_floor(self):
         app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True,
-                       concern=True)
+                       concern=True, loop="holding")
         plain = _line1(app, _snap(window_name="agent-" + "x" * 60))
-        self.assertIn("◆+", plain)
+        self.assertIn("◆+∞!", plain)
         self.assertTrue(plain.endswith("PROMPT 240m"), plain)
         # Measure the rendered name ITSELF — the one `x…` run on the row. Row
         # width minus an assumed prefix would not do: clipping keeps the row
@@ -317,9 +345,9 @@ class NameFloorTests(unittest.TestCase):
 
     def test_common_launch_name_survives_the_worst_case(self):
         app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True,
-                       concern=True)
+                       concern=True, loop="holding")
         plain = _line1(app, _snap())
-        self.assertEqual(plain, "★ ● ◆+ ≈ pick-1351_12  PROMPT 240m")
+        self.assertEqual(plain, "★ ● ◆+∞! ≈ pick-1351_12  PROMPT 240m")
 
 
 class FrozenBadgeNameFloorTests(unittest.TestCase):
@@ -495,7 +523,8 @@ class _WorstCaseHost(sp._RefreshHost):
     """The real `MiniMonitorApp` rendering N copies of the widest row.
 
     Every card: priority mark, a bound shadow whose real capture the
-    production tally renders `◆+` (t2526), compare mode overridden, `PROMPT 240m`, a double-width task title
+    production verdict renders `◆+` (t2526) with a held auto-recheck loop
+    (`∞!`), compare mode overridden, `PROMPT 240m`, a double-width task title
     and a full gate+phase row — three rows per card, none of which may wrap.
     """
 
@@ -504,13 +533,13 @@ class _WorstCaseHost(sp._RefreshHost):
 
     def __init__(self, count: int) -> None:
         super().__init__([f"%{i}" for i in range(count)])
-        shadow_snap = _shadow_snap(True)
         #: The followed agent's last change — the block age's other operand.
         #: Tests move it to drive the concern cell from fresh to stale.
         self.last_change: float | None = None
+        self.shadow_snap = None
         self._monitor.get_compare_mode = lambda pid: "stripped"
         self._monitor.is_compare_mode_overridden = lambda pid: True
-        self._monitor.get_shadow_snapshot = lambda pid: shadow_snap
+        self._monitor.get_shadow_snapshot = lambda pid: self.shadow_snap
         self._monitor.get_last_change_wall = lambda pid: self.last_change
         self._monitor.agent_prefixes = list(_PREFIXES)
         self._task_cache = SimpleNamespace(
@@ -527,6 +556,7 @@ class _WorstCaseHost(sp._RefreshHost):
         )
 
     async def _capture_all_async(self):
+        self.shadow_snap = _shadow_snap(True, "holding", self.last_change)
         return {
             pid: _snap(pid, window_index=str(i + 2),
                        window_name=self._NAME_CYCLE[i % len(self._NAME_CYCLE)])
@@ -581,7 +611,7 @@ class CompositedRowTests(unittest.TestCase):
                          "this scenario exists to measure")
         self.assertEqual(len(cards), count)
         screen = "\n".join(lines)
-        self.assertIn("◆+", screen, "precondition: the widest glyph rendered")
+        self.assertIn("◆+∞!", screen, "precondition: the widest glyph rendered")
         checked = 0
         for pane_id, height, region in cards:
             with self.subTest(pane_id=pane_id):
@@ -612,7 +642,7 @@ class CompositedRowTests(unittest.TestCase):
     def test_common_name_renders_whole_on_screen(self):
         lines = self._render(3, 40)[2]
         self.assertTrue(
-            any("★ ● ◆+ ≈ pick-1351_12  PROMPT 240m" in ln for ln in lines),
+            any("★ ● ◆+∞! ≈ pick-1351_12  PROMPT 240m" in ln for ln in lines),
             "\n".join(lines))
 
 

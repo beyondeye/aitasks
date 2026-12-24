@@ -81,9 +81,16 @@ MANIFEST_PATH = REPO_ROOT / "tests" / "data" / "font_coverage.json"
 #:   25CA         CHOSEN — `◊`, the REVIEW phase glyph
 #:                (`monitor_shared.PHASE_MARKS`), on the same basis as the four
 #:                phase glyphs above.
+#:   221E / 00B7 / 2192 / 2026
+#:                CHOSEN — `∞ · → …`, the minimonitor's auto-recheck loop mark
+#:                (`monitor_shared.LOOP_GLYPH`, `LOOP_STATUS_GLYPHS`; its other
+#:                characters are ASCII). Covered by every supported font and
+#:                claimed by no emoji font. EAW Ambiguous, like the row's
+#:                existing `★ ● ◆ …`.
 EXTRA_MEASURED_CODEPOINTS = (
     0x2610, 0x2611, 0x2714, 0x2605, 0x2606, 0x0050, 0x23F8, 0x25A0, 0x0046,
     0x25D4, 0x25D5, 0x25C9, 0x25CC, 0x25CA,
+    0x221E, 0x00B7, 0x2192, 0x2026,
 )
 
 

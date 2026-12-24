@@ -62,6 +62,7 @@ from monitor.monitor_shared import (  # noqa: E402
     format_staleness_detail, markup_literal,
     MonitorClient, build_monitor_client,
 )
+from monitor.shadow_status import freshness_epsilon  # noqa: E402
 from monitor.concern_parser import (  # noqa: E402
     block_head_truncated, block_region,
     fence_absence_is_evidence,
@@ -907,6 +908,7 @@ class MonitorApp(
             idle_threshold=self._idle_threshold,
             compare_mode_default=self._compare_mode_default,
             frozen_sitrep=True,
+            refresh_seconds=self._refresh_seconds,
             **kwargs,
         )
         if self._monitor_server is False:
@@ -1393,7 +1395,7 @@ class MonitorApp(
                 # Malformed or empty-parse block: no misleading toast. The
                 # badge stands, and `c` gives the user the precise reason.
                 return
-            eps = max(2.0, float(getattr(self, "_refresh_seconds", 3)))
+            eps = freshness_epsilon(getattr(self, "_refresh_seconds", 3))
             read_stale, _ = await compute_shadow_staleness(
                 self._monitor, shadow_pane, pane_id, eps
             )
@@ -3656,7 +3658,7 @@ class MonitorApp(
                     )
                     modal_owns_guard = True
                 return
-            eps = max(2.0, float(getattr(self, "_refresh_seconds", 3)))
+            eps = freshness_epsilon(getattr(self, "_refresh_seconds", 3))
             read_stale, _ = await compute_shadow_staleness(
                 self._monitor, shadow_pane, pane_id, eps
             )

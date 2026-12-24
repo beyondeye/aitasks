@@ -587,7 +587,7 @@ class MembersTests(ServerCase):
         await a.send({"type": "capture", "pane": "%12", "lines": 5})
         self.assertEqual((await a.recv())["content"], "shadow text\n")
 
-    async def test_only_monitor_keys_reach_the_producer(self):
+    async def test_only_session_config_keys_reach_the_producer(self):
         cfg = self.root / "aitasks" / "metadata"
         cfg.mkdir(parents=True)
         (cfg / "project_config.yaml").write_text(
@@ -596,7 +596,8 @@ class MembersTests(ServerCase):
         published = self.fake.session_configs[-1][SESSION]
         self.assertLessEqual(set(published), set(SESSION_CONFIG_KEYS))
         self.assertEqual(published["idle_threshold"], 9.0)
-        self.assertNotIn("refresh_seconds", published)
+        # The row freshness tolerance is per project, so its interval is too.
+        self.assertEqual(published["refresh_seconds"], 2.0)
 
 
 class IntervalTests(unittest.TestCase):

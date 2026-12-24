@@ -76,6 +76,9 @@ try:  # imported as part of the `monitor` package
         load_project_tmux_config,
         parked_capture_skip,
     )
+    from .shadow_status import (
+        DEFAULT_REFRESH_SECONDS, MAX_REFRESH_SECONDS, normalize_refresh_seconds,
+    )
     from . import maintenance
     from .shared_server_option import SERVER_READ_OPTIONS
 except ImportError:  # run as a script
@@ -104,6 +107,9 @@ except ImportError:  # run as a script
         load_project_tmux_config,
         parked_capture_skip,
     )
+    from shadow_status import (  # noqa: E402
+        DEFAULT_REFRESH_SECONDS, MAX_REFRESH_SECONDS, normalize_refresh_seconds,
+    )
     import maintenance  # noqa: E402
     from shared_server_option import SERVER_READ_OPTIONS  # noqa: E402
 
@@ -128,9 +134,9 @@ WATCHDOG_INTERVAL = 0.5
 #: Seconds a closing connection's writer gets to flush before it is cancelled.
 WRITER_CLOSE_TIMEOUT = 2.0
 #: Tick interval bounds and the per-project default (``tmux.monitor.refresh_seconds``).
-DEFAULT_REFRESH = 3.0
+DEFAULT_REFRESH = DEFAULT_REFRESH_SECONDS
 MIN_REFRESH = 1.0
-MAX_REFRESH = 60.0
+MAX_REFRESH = MAX_REFRESH_SECONDS
 #: How long :func:`ensure_server` waits for a lock or a starting server.
 ENSURE_DEADLINE = 10.0
 PROBE_TIMEOUT = 1.0
@@ -461,7 +467,8 @@ def ensure_server(*, version: str | None = None, session: str = "",
 
 @dataclass(frozen=True)
 class ProjectConfig:
-    #: :func:`load_monitor_config`, filtered to ``SESSION_CONFIG_KEYS``.
+    #: :func:`load_monitor_config` plus ``refresh_seconds``, filtered to
+    #: ``SESSION_CONFIG_KEYS``.
     monitor: dict
     #: ``tmux.monitor.refresh_seconds``, or :data:`DEFAULT_REFRESH` when it is
     #: missing or invalid — resolved PER PROJECT, as ``ait monitor`` does.
@@ -474,14 +481,7 @@ def refresh_seconds_of(tmux_config) -> float:
     Only a finite number ``> 0`` counts (``bool`` is not a number here)."""
     monitor = tmux_config.get("monitor") if isinstance(tmux_config, dict) else None
     value = monitor.get("refresh_seconds") if isinstance(monitor, dict) else None
-    if type(value) is int:
-        # Compared as an int and capped BEFORE converting: YAML integers are
-        # unbounded and `float(10**400)` overflows. The cap is the tick
-        # interval's upper clamp, so nothing observable changes.
-        return float(min(value, int(MAX_REFRESH))) if value > 0 else DEFAULT_REFRESH
-    if type(value) is float and math.isfinite(value) and value > 0:
-        return value
-    return DEFAULT_REFRESH
+    return normalize_refresh_seconds(value)
 
 
 def tick_interval(configs) -> float:
@@ -512,10 +512,11 @@ class ProjectConfigCache:
         hit = self._cache.get(root)
         if hit is not None and hit[0] == stamp:
             return hit[1]
-        monitor = self._load_monitor(root) or {}
+        refresh = refresh_seconds_of(self._load_tmux(root))
+        monitor = {**(self._load_monitor(root) or {}), "refresh_seconds": refresh}
         cfg = ProjectConfig(
             monitor={k: monitor[k] for k in SESSION_CONFIG_KEYS if k in monitor},
-            refresh_seconds=refresh_seconds_of(self._load_tmux(root)),
+            refresh_seconds=refresh,
         )
         self._cache[root] = (stamp, cfg)
         return cfg

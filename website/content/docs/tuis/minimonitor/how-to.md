@@ -146,6 +146,8 @@ Reviewing a plan with a shadow is a loop: the shadow raises concerns, the agent 
 3. Forward concerns as usual. Each time the followed agent has done new work and settled back at a prompt, minimonitor types a one-line recheck, naming the next round, into the shadow pane.
 4. Press **L** again to disarm.
 
+In the other minimonitors, the agent's card shows `∞` after `◆` while its loop is armed, so you can see from any window which agents have one. `∞!` means that loop is on hold: go to that agent and read the line in its own minimonitor.
+
 Minimonitor types only into the shadow pane. It never types into the followed agent, so forwarding concerns stays a clipboard step you confirm.
 
 When the line reads `holding`, the loop is still armed but has not submitted the recheck, because doing so now could go wrong. Act on what the line names:

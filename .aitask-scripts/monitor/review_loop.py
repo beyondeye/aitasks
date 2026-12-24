@@ -54,11 +54,17 @@ from dataclasses import dataclass
 try:
     from .ansi_utils import strip_ansi
     from .prompt_patterns import CLAUDE_PERMISSION_HEADER_RE, PROMPT_PATTERNS_BY_AGENT
+    from .shadow_status import (
+        LOOP_DELIVERING, LOOP_FIRED, LOOP_HOLDING, LOOP_WAITING,
+    )
 except ImportError:  # imported flat (tests put MONITOR_DIR on sys.path)
     from ansi_utils import strip_ansi  # noqa: E402
     from prompt_patterns import (  # noqa: E402
         CLAUDE_PERMISSION_HEADER_RE,
         PROMPT_PATTERNS_BY_AGENT,
+    )
+    from shadow_status import (  # noqa: E402
+        LOOP_DELIVERING, LOOP_FIRED, LOOP_HOLDING, LOOP_WAITING,
     )
 
 import workflow_phase  # noqa: E402  (advisory phase seam — wording only, never a gate)
@@ -275,6 +281,24 @@ def loop_reason_message(code: str, *, subject: str = "") -> str:
 def loop_hold_banner(code: str) -> str:
     """Banner line for a hold code, or ``""`` when it paints nothing."""
     return LOOP_HOLD_BANNERS.get(code, "")
+
+
+def published_status(
+    ctrl: "ReviewLoopController", hold_reason: str | None
+) -> str | None:
+    """The status other minimonitors show for this loop, or ``None`` when it is
+    not armed. Same precedence as the armed minimonitor's own banner. Waiting for
+    the shadow to settle is ordinary waiting, not a hold.
+    """
+    if not ctrl.armed:
+        return None
+    if ctrl.state == FIRED:
+        return LOOP_FIRED
+    if ctrl.state == DELIVERING:
+        return LOOP_DELIVERING
+    if hold_reason is not None and loop_hold_banner(hold_reason):
+        return LOOP_HOLDING
+    return LOOP_WAITING
 
 
 class ReviewLoopController:

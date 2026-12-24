@@ -29,11 +29,13 @@ if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
 from monitor import status_protocol as sp  # noqa: E402
+from monitor.concern_parser import TALLY_COUNTED, ConcernTally  # noqa: E402
 from monitor.monitor_core import (  # noqa: E402
     PaneCategory,
     PaneSnapshot,
     TmuxPaneInfo,
 )
+from monitor.shadow_status import ShadowConcerns  # noqa: E402
 
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "monitor_status"
 BASIC_FIXTURE = FIXTURE_DIR / "basic.jsonl"
@@ -60,14 +62,14 @@ GREEN, YELLOW, CYAN, DIM, RESET = "\x1b[32m", "\x1b[33m", "\x1b[36m", "\x1b[2m",
 def _pane(pane_id, session, window_index, window_name, *, command="claude",
           category=PaneCategory.AGENT, pane_index="0", history=None,
           shadow_target="", frozen_record="", record_id="", standin_ready="",
-          width=200, height=50):
+          width=200, height=50, shadow_loop=None):
     return TmuxPaneInfo(
         window_index=window_index, window_name=window_name, pane_index=pane_index,
         pane_id=pane_id, pane_pid=41000 + int(pane_id[1:]), current_command=command,
         width=width, height=height, category=category, session_name=session,
         shadow_target=shadow_target, history_size=history,
         frozen_record=frozen_record, record_id=record_id or frozen_record,
-        standin_ready=standin_ready,
+        standin_ready=standin_ready, shadow_loop=shadow_loop,
     )
 
 
@@ -77,12 +79,13 @@ def _text(*lines: str) -> str:
 
 def _record(pane, ts, *, content, idle, awaiting="", agent_key="", scoped=None,
             compare_mode=sp.DEFAULT_COMPARE_MODE, compare_override=False,
-            last_change=None):
+            last_change=None, concerns=None):
     snap = PaneSnapshot(
         pane=pane, content=content, timestamp=0.0, idle_seconds=idle,
         is_idle=pane.category == PaneCategory.AGENT and idle > IDLE_THRESHOLD,
         awaiting_input=bool(awaiting), awaiting_input_kind=awaiting,
         agent_key=agent_key, scoped=bool(agent_key) if scoped is None else scoped,
+        shadow_concerns=concerns,
     )
     return sp.pane_record(
         snap, compare_mode=compare_mode, compare_override=compare_override,
@@ -105,7 +108,8 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
     Covers two sessions; an active pane; an idle pane crossing the threshold
     (with a raw compare-mode override); awaiting panes of four kinds, one of
     them unscoped and one cleared mid-stream; completed panes (one from the
-    start, one mid-stream); a shadow appearing at tick 2; a TUI pane and an
+    start, one mid-stream); a shadow appearing at tick 2, whose concern verdict and
+    auto-recheck loop state change afterwards; a TUI pane and an
     OTHER pane; a parked placeholder with its global parked pair; a frozen
     stand-in whose sitrep badge state changes twice; an agent removed and another appearing; a control-state blip;
     the discovery changes all of that implies; and a shared-options sample
@@ -208,13 +212,22 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
                 f"{CYAN}fixture %13{RESET}: started, reading the task file (step {tick})"))
 
         # %12 — a shadow bound to %1, spawned at tick 2 (keyed by the FOLLOWED id).
+        # No verdict and no loop reading at tick 2; no block and no loop at
+        # tick 3; then a fresh and a stale count while a loop is armed.
         shadows = {}
         if tick >= 2:
             p12 = _pane("%12", "aitasks", "1", "agent-pick-101", pane_index="1",
-                        shadow_target="%1", history=20 + tick)
+                        shadow_target="%1", history=20 + tick,
+                        shadow_loop={2: None, 3: "", 4: "waiting"}.get(tick, "fired"))
+            concerns = {
+                2: None,
+                3: ShadowConcerns(None, None),
+                4: ShadowConcerns(ConcernTally(TALLY_COUNTED, 2, 1), False),
+            }.get(tick, ShadowConcerns(ConcernTally(TALLY_COUNTED, 2, 1), True))
             shadows["%1"] = _record(p12, ts, agent_key="claude", idle=0.0 if tick == 2 else TICK,
                                     content=_text(f"{DIM}fixture %12: shadow notes on %1, "
-                                                  f"round {min(tick, 3)}{RESET}"))
+                                                  f"round {min(tick, 3)}{RESET}"),
+                                    concerns=concerns)
 
         completed = {"%7"} if tick <= 4 else set()
         if tick >= 5:
