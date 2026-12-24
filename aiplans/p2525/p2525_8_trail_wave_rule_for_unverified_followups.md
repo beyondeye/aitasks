@@ -202,3 +202,73 @@ None identified.
 
 ### Planned mitigations
 - timing: post-phase | name: live_trail_trial | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: the rule is prose and may be ignored or met with a weak reason | desc: Run the changed refresh on two real trails and a scratch project, judge the resulting order against the task files, and refine the instructions
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24 17:02)
+- **Requested by user:** four concerns, all verified as valid: (1) the rule sent a
+  member without `followup_kind` that only verifies finished work (such as t729) to side
+  work whatever its priority; (2) the last wording changes were not covered by a trial,
+  and `sitrep-followups` had run only on the first wording; (3) an ended user placement
+  was still copied on refresh and could come back; (4) the how-to page required every
+  early follow-up to name a task it helps, ignoring the exceptions.
+- **Changes made:** (1) the demotion by kind of work is gone; every member that is not a
+  follow-up is placed by dependencies, priority and, at equal priority, contribution.
+  (3) the caveat of a placement that has ended is removed and the summary says why.
+  (4) the how-to says "usually the later task it helps" and links the rules.
+  (2) trials repeated, see the Final Implementation Notes. They led to two more edits: the "Enough" example no
+  longer resembles a rare case, and the text says when a member that is not a follow-up
+  may share the side-work wave.
+- **Files affected:** `SKILL.md.j2`, its three goldens,
+  `tests/test_trail_skill_contract.sh`, `aidocs/implementation_trail_design.md`, both
+  website trail pages.
+- **Concern resolutions:** (4) fixed in `workflows/implementation-trails.md`; the ended
+  placement is also described in `skills/aitask-trail.md`.
+
+## Final Implementation Notes
+- **Actual work done:** a "Wave placement" section in `/aitask-trail`, used by create and
+  refresh at both depths, and connected to the proposal, the refresh re-check and both
+  confirmation questions. Goldens, contract pins, the design doc and two website pages
+  updated. No Python, command or schema change.
+- **Live trials (`live_trail_trial`):** each run was a fresh agent that saw only the
+  rendered skill, never this plan. No version of a real trail was written.
+
+  | Run | Wording | Result |
+  |---|---|---|
+  | `install-setup` 1 | first | 4 follow-ups early (t2205, t1620, t1478, t1387), 13 to side work; before: 11 follow-ups filled wave 1 ahead of t2328 and t2325 |
+  | `install-setup` 2 | second | t2328 leads; 3 early (t2205, t1385, t1387), 14 of 17 in side work |
+  | `install-setup` 3 | third | t2328 leads; 1 early (t2205), 16 of 17 in side work |
+  | `install-setup` 4 | final | t2328, t2325 lead; 17 of 17 in side work |
+  | `sitrep-followups` 1 | first | t2520_3 and t2520 before t2529 to t2534; t2211_7 just before t2590 |
+  | `sitrep-followups` 2 | third | same chain; t2211_7 in side work, 18 of 24 there |
+  | `sitrep-followups` 3 | final | same as run 2 |
+  | scratch, 5 runs | first to third | raised and lowered priority moved tasks; missing stored priority got no caveat; declined move kept and not proposed again; new trail put 4 of 4 follow-ups in side work; a raised verification task without a kind moved to wave 1; a placement ended by a new dependency lost its caveat and did not return when the dependency was removed |
+
+  A script checked both final drafts against the live `depends` lists and parent/child
+  links: no member sits before one it needs (2 and 39 links).
+- **Failures the trials found, all fixed in the text:** the first "Enough" example ("a
+  later task moves this code") kept most of the old wave 1; a reason that held only in an
+  optional case (t1385, PyPy); no statement of how early "early" is; `unknown` in the
+  `followup_kind` field could be read as a follow-up; no order inside side work.
+- **Evidence for or against a checker:** every failure was one of judgment. A check that a
+  rationale names a later task would have passed all of them, t1385 included.
+- **Known variation:** borderline follow-ups (t2205, t1387, t2211_7) changed place between
+  wordings. The confirmation lists each reason, so the user can object.
+- **Deviations from plan:** the strong example in the plan was replaced, see above. Added:
+  the caveat of an ended placement is removed; equal priority is decided by contribution.
+- **Files added during implementation:** None
+- **Issues encountered:** the skill verifier takes minutes when other sessions load the machine.
+- **Key decisions:** user decisions live in entry `caveats`; the final wording was fixed
+  before the last two previews and has not changed since.
+- **Documentation review:** `website/content/docs/skills/aitask-trail.md`: level ok, prose 1
+  finding (older text: em dashes, one inflated phrase; left as it is, outside this task),
+  reader not run (advanced page), claims ok. `website/content/docs/workflows/implementation-trails.md`:
+  level ok, prose ok, reader not run (advanced page), claims ok.
+- **Upstream defects identified:**
+  - `tests/test_trail_command.sh` (section "ait route") — expects `trail` to be the last entry of the update-check skip list in `ait`, so it fails since c495e8bc8 (t2554_3) appended `claims|who-edits`
+  - `.claude/skills/aitask-trail/SKILL.md.j2` (Step 3.3 and 3.5) — Step 3.3 records a `premise_invalidated` entry in `freshness.drift_reasons`, but Step 3.5 writes `state: "current"`, for which the schema describes that list as empty, so the fact has nowhere to go
+- **Notes for sibling tasks:** t2525_6 replaces the `Priority changed` caveat and the
+  `followup_kind` test with the verified state; both are in the skill's "Wave placement"
+  section. t2525_9 must not use wave position as evidence of priority. Judge changes to
+  that section by running fresh agents on real trails, and expect examples to steer more
+  than rules do.
