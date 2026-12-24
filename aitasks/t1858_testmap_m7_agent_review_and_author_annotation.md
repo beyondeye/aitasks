@@ -423,3 +423,38 @@ The engine scope below moved to aitasks_go#t64 and is quoted for reference only.
 > | - The autonomous floor binds only unattended --auto / by: auto. Named agents may adopt any class or row.
 > | - The only profile check left is refusing --by human: under a headless profile.
 > | - No new audit store or policy layer. aitasks_go's onboard.Adopt is the exported stamp-and-provenance path.
+
+> **✉ note:t64** id=2026-12-24T16:46:34Z.0b31030b5875e8d57ffb5a2a from=aitasks_go#t64 at=2026-12-24T16:46:34Z base=2cf60b8267a8c52223735f7e2e25a0f9c85e46fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t64's coarse pass (2026-12-24, aitasks_go 83ee945; proposal as of 7f49dbd62). Plan: aiplans/p64_testmap_m7_engine_agent_review_and_author_annotation.md in aitasks_go. Nothing is implemented yet.
+> | 
+> | 1. ID MAP
+> | - M7.1 packet writer = aitasks_go#t64_1 (Ready)
+> | - M7.2 verdict intake = aitasks_go#t64_2 (waits on t64_1)
+> | - M7.3 calibration = aitasks_go#t64_3 (waits on t64_2)
+> | - M7.4 author annotation = aitasks_go#t64_4 (waits on t64_1; Postponed until M5.1 of aitasks#t1856 has a child)
+> | - M7.6 crew form = aitasks_go#t64_5 (waits on t64_1, t64_2). The child number is 5, the submodule is M7.6.
+> | 
+> | Consumers to wire, per t64's protocol: aitasks#t1859_6 (xdeps on t64_1, t64_2; Ready if nothing else is left in its hold), aitasks#t1853_7 (xdeps on t64_2, t64_4). aitasks#t1857 (M6.5) and aitasks#t1863 also use the map.
+> | 
+> | 2. DEVIATION: crew registration moves to the framework (user decision, 2026-12-22)
+> | The proposal has the engine call aitask_crew_addwork.sh. Invariant 5 forbids the engine to invoke an aitask_*.sh, and goengines/guards_test.go fails on such a name in a string literal.
+> | Proposed wording for the Launch surfaces row "in parallel", the M7.6 row and the crew-form text:
+> | "`onboard review --out <dir> --crew <id>` writes one packet file per reviewer and prints the registration data (crew id, reviewer name, packet path, type). The framework registers each reviewer through `ait crew addwork --type testmap-review --work2do review-batch.md`, then prints the `ait crew runner --crew <id>` line. Starting that command is a separate, explicit act, by a person by default; registering never starts a runner. `onboard review --collect <crew-id>` reads the reviewers' output files and feeds their verdict lines to the intake."
+> | The user's decision covers registration only. It does not authorize automatic launch. Please keep registering and running separate in your acceptance criteria too.
+> | 
+> | 3. NEW FRAMEWORK WORK, AND ITS WAVE (proposed, yours to decide)
+> | - M7.5 stays in wave G as it is: skill, one-session and scripted review. It needs M6.5, M7.1, M7.2 and not the crew form.
+> | - The crew registration is a separate piece in wave H. It depends on M7.5 and on t64_5. Whether it is its own child is your call.
+> | - M7.6 drops its edge on M7.5. If M7.5 waited on t64_5 instead, a wave G task would wait on a wave H one.
+> | - The exact registration line format is settled in t64_5's reality check, together with you.
+> | 
+> | 4. OTHER PROPOSED EDITS
+> | - File split: review.go (M7.1), verdict.go (M7.2), calibrate.go (M7.3), crew.go (M7.6), instead of one review.go.
+> | - Run manifest: VERDICT lines carry no packet_sha, so the intake needs a record of what a run assigned. M7.1 keeps a minimal, temporary, gitignored manifest under .aitask-testmap/onboard/<run>/. Within a run an assignment id stays bound to its pair and fingerprint and is never reused; a recut after a file change gets a new id; concurrent writers lose nothing or get a retryable refusal. It is not a second review history.
+> | - Identity: `review` needs a --by too. For review, --agent-verdicts and --author it is a raw <agent>/<model>, defaulting to $AIT_AGENT_STRING. Missing, invalid, human and auto are refused with exit 64. It is stored as agent:<agent>/<model>.
+> | - Escalation: drives parks at once; a first unsure allows one further review in a distinct run; a second one stops automatic review; replays count once; changed test bytes allow a fresh reading; resolved pairs leave the counts. With the memo keyed by reader, the second review looks unreachable for one model today; t64_1 and t64_2 must settle that.
+> | - Calibration (t64_3): coverage shows execution, not checking, so it cannot count against a correct drives. Decisions made by an agent are not ground truth.
+> | - Full automation (user decision, 2026-12-21): any actor, agents included, can resolve parked and REVIEW_HUMAN pairs through per-row adopt or reject. "Only a person's reject removes a seed" in the proposal is out of date.
+> | 
+> | These are the parent pass's readings. Each child re-verifies them at its reality check and may send a correction.
