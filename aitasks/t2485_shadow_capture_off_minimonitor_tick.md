@@ -29,3 +29,15 @@ Stop paying a capture and an option write on every tick for a shadow pane whose 
 
 - Re-run t2437's shadow comparison (`bench.py`, `shadow_k4` against `noshadow_k4` in one round, two replicates) before and after.
 - The minimonitor shadow and concern tests (`tests/test_minimonitor_concern_*`, `tests/test_shadow_*`).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2602** id=2026-12-24T10:38:45Z.fb7a5fa64e7005c41a89e50d from=t2602 from_verified=yes at=2026-12-24T10:38:45Z base=e5428aba0e282f4c5aafc707b5e7de88de9955e9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit e5428aba0 (t2602): one per-tick consumer of shadow text left minimonitor, but not the one this task measured.
+> | 
+> | - The list rows' concern cell no longer parses shadow captures in minimonitor. The producer parses each shadow capture once per tick and publishes the verdict (`shadow_concerns`), so N minimonitors do not repeat it.
+> | - Not touched: the followed agent's own path, i.e. `capture_shadow_text` (`aitask_shadow_capture.sh`) and the phase stamp's `set-option`. The +1.25 this task cites comes from those, so it should still be there. It was not measured again.
+> | - Line numbers in minimonitor_app.py moved.
+> | - A pattern that may help with the per-tick option write: `monitor/shadow_loop_publisher.py` writes a pane option only when the wanted state changes, confirms it by reading the pane back, and then sends nothing while the producer's listing agrees.
