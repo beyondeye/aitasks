@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: daelyasy@hotmail.com
 anchor: 1343
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-23 17:36
-updated_at: 2026-12-23 17:45
+updated_at: 2026-12-24 17:01
 ---
 
 ## Origin
@@ -43,3 +44,8 @@ The missed opener also inverts the fence state up to the next recognised fence l
 ## Suggested fix
 
 Let the fence pattern accept leading Jinja tags (`{% … %}`), and add fixtures for an `{% if %}` / `{% else %}` pair of such fences: one scoped commit that must pass and one unscoped commit that must be reported in each. Changing only the instruction's layout would leave the blind spot. Check that no other scanned file changes its verdict.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T15:01:24Z status=pass attempt=1 type=human
