@@ -103,6 +103,23 @@ viewer_window() {
 
 acks_left() { tm show-options -s 2>/dev/null | grep -c '^@aitask_kill_ack_' ; }
 
+# args_once_running <pid> <want> -> the pid's command line, once it is <want>.
+# tmux replies with the pane's pid as soon as it forks, so for some milliseconds
+# that pid still shows tmux's own command line, then the shell's (`bash -c …`).
+# On timeout the last command line seen is printed, so a wrong pid still fails
+# the caller's assertion and names what it is. The budget (about 1 s) stays
+# below the launched `sleep 2`, whose pane L5 still needs.
+args_once_running() {
+    local pid="$1" want="$2" i=0 got=""
+    while [ "$i" -lt 20 ]; do
+        got="$(ps -o args= -p "$pid" 2>/dev/null | sed 's/^ *//')"
+        [ "$got" = "$want" ] && break
+        sleep 0.05
+        i=$((i + 1))
+    done
+    printf '%s\n' "$got"
+}
+
 # ===========================================================================
 section "Part A — the tmux facts the acknowledgement rests on"
 # ===========================================================================
@@ -215,8 +232,10 @@ section "Part L — a new-session launch is identified by its own reply"
     # A hook splits a long-running pane in FRONT of the launched one, so it
     # heads a pane listing; the launched agent then exits early. A listing
     # taken after the launch names the hook pane, which outlives the agent.
-    tm set-hook -g after-new-session 'split-window -b -d "sleep 3005"'
-    IFS='|' read -r pane pid err < <(drive launch lsess lwin "sleep 2")
+    # Both commands use `exec`: a shell whose startup sets an EXIT trap (e.g.
+    # through BASH_ENV) otherwise keeps the pane's pid and runs them as children.
+    tm set-hook -g after-new-session 'split-window -b -d "exec sleep 3005"'
+    IFS='|' read -r pane pid err < <(drive launch lsess lwin "exec sleep 2")
     tm set-hook -gu after-new-session
     assert_eq "L1: the launch reports no error" "None" "$err"
     listed="$(tm list-panes -t lsess:lwin -F '#{pane_id}')"
@@ -226,7 +245,7 @@ section "Part L — a new-session launch is identified by its own reply"
     assert_eq "L3: a listing would have named the hook pane, not ours" "yes" \
         "$([ "$first" != "$pane" ] && echo yes || echo no)"
     assert_eq "L4: the reported pid is the launched command" "sleep 2" \
-        "$(ps -o args= -p "$pid" 2>/dev/null | sed 's/^ *//')"
+        "$(args_once_running "$pid" "sleep 2")"
     assert_eq "L5: the reported pid is that pane's" "$pid" \
         "$(pane_fmt "$pane" '#{pane_pid}')"
     sleep 2.5
