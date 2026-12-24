@@ -3,17 +3,17 @@ priority: high
 effort: medium
 depends: [t1343_1, t1343_5]
 issue_type: feature
-status: Implementing
+status: Ready
 labels: [aitask_monitormini]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-assigned_to: dario-e@beyond-eye.com
+plan_approved_at: 2026-12-24 15:17
 anchor: 1343
 created_at: 2026-12-18 12:45
-updated_at: 2026-12-24 15:16
+updated_at: 2026-12-24 15:17
 ---
 
 ## Context
