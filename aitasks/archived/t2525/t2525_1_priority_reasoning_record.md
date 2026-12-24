@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [task_metadata, sitrep]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-14 10:35
-updated_at: 2026-12-24 15:29
+updated_at: 2026-12-24 19:05
+completed_at: 2026-12-24 19:05
+archival_id: arc_dbbe1e0f4da07c30
 ---
 
 ## Goal
@@ -87,3 +89,14 @@ level is never a bare word. Everything lives in the task's frontmatter.
 > **✅ gate:review_requested** run=2026-12-24T14:19:22Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-24T16:55:46Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-24T17:05:33Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:57d5858338a5ae4d
+
+> **✅ gate:risk_evaluated** run=2026-12-24T17:05:33Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2525_1/risk_evaluated_2026-12-24T17:05:33Z-risk_evaluated-a1.log`
