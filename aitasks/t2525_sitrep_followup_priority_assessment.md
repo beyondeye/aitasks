@@ -74,12 +74,37 @@ regenerated.
 the value written at follow-up creation is deliberately out of scope: the
 priority is settled here, later, with real context.
 
+## Extension (agreed with the user, 2026-12-24)
+
+- **Verified priority is visible to every tool.** The frontmatter also carries
+  `priority_verified_at`, set only by a user decision. A follow-up without it is
+  `unverified`; any other task without it is `assumed`. It is a field and not a
+  gate: an unmet gate would block archival of finished work, gates are enforced
+  only once a task is claimed, and a passed gate is permanent while a priority is
+  relative and ages.
+- **The assessment does not belong to sitrep.** It lives in a stand-alone skill,
+  `/aitask-priority`, usable right after a workflow run or on any task. Sitrep's
+  shortcuts call the same procedures.
+- **Consumers are in scope**: `ait ls`, pick, the board, `ait stats` and the wave
+  order of implementation trails.
+
+Everything decided on 2026-12-14 above still holds.
+
 ## Children
 
-1. Priority reasoning record — reason kinds, explanation, dated history.
-2. Assessment at harvest + the pending-question walk-through shortcut.
+1. Priority reasoning record — reason kinds, explanation, dated history, the
+   verified date and its shared state reader.
+2. Assessment at harvest + the pending-question walk-through shortcut (uses 5).
 3. Standing preferences — scope, expiry, promotion.
-4. On-request assessment of any task and scoped backlog sweeps.
+4. Scoped backlog sweeps, and the sitrep shortcut for one named task (uses 5).
+5. `/aitask-priority` — the stand-alone skill that owns the assessment and the
+   question.
+6. Verified priority in `ait ls`, pick, the board and other listings.
+7. Verified-priority filter in `ait stats`.
+8. Trail wave rule for unverified follow-ups.
+
+Order: 1 → 5 → 2 → 3 → 4. 7 needs only 1, 6 needs 1 and 8, and 8 needs nothing and
+can land first.
 
 ## Constraints that apply to every child
 

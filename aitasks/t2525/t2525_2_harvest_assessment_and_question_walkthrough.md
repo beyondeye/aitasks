@@ -1,14 +1,14 @@
 ---
 priority: high
 effort: high
-depends: [t2525_1]
+depends: [t2525_1, t2525_5]
 issue_type: feature
 status: Ready
 labels: [sitrep]
 gates: [risk_evaluated]
 anchor: 2525
 created_at: 2026-12-14 10:35
-updated_at: 2026-12-14 10:35
+updated_at: 2026-12-24 07:59
 ---
 
 ## Goal
@@ -17,10 +17,17 @@ When sitrep harvests a finished run, assess each follow-up task that run
 generated, and give the user a shortcut that walks through the resulting
 questions.
 
+**Changed 2026-12-24:** the assessment (description, evidence, recommendation) and
+the question with its save step are built by t2525_5 (`/aitask-priority`). This
+task calls those procedures and must not carry a copy. What it owns is choosing
+the harvested follow-ups, the pending-question item, the order and the
+walk-through.
+
 ## Part 1 — assessment at harvest
 
 For every follow-up task the harvested run created (harvest already gives each
-its own task item — reuse that link, do not re-derive it from prose):
+its own task item — reuse that link, do not re-derive it from prose), run
+the assessment procedure of t2525_5, which gives:
 
 - a plain-words description, saved through the writer of t2524 (reuse a fresh
   one if it exists);

@@ -18,11 +18,9 @@ to any task the user names and to scoped sweeps of the pending backlog.
 
 ## What to build
 
-- **One task on request**: a sitrep shortcut taking a task id — plain-words
-  description, recommended priority with reasoning, then the same
-  confirm-to-apply question as the walk-through. This is the direct
-  replacement for asking "what is this task about, in simple words, and what
-  is its actual priority?" by hand.
+- **One task on request**: only the sitrep shortcut taking a task id. The
+  capability itself is `/aitask-priority <id>` (t2525_5, since 2026-12-24), and
+  the shortcut runs that skill's procedures.
 - **Scoped sweep**: a shortcut that assesses a set of pending tasks selected
   by label, task family (anchor / parent), age, or relevance to current work
   (related to what is in flight or to a ranked direction). Scopes combine.
@@ -32,7 +30,8 @@ to any task the user names and to scoped sweeps of the pending backlog.
 - **Presentation**: significant priority changes first (largest level
   difference, then uncertainty and preference-dependence as in child 2);
   unchanged ones summarised in one line. Decisions go through the same
-  walk-through and the same writers — no second apply path.
+  walk-through and the same writers — no second apply path. Each task in a sweep
+  is assessed by the procedure of t2525_5.
 
 ## Decisions already taken (see the parent task)
 

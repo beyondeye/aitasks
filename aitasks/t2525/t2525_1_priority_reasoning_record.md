@@ -25,6 +25,20 @@ bare word and a later reassessment can see why it was set.
   Single source of truth for the vocabulary in code (bash + Python mirror, as
   `lib/followup_kinds.py` does for `followup_kind`); orthogonal to
   `issue_type` and `followup_kind`.
+- **`priority_verified_at: YYYY-MM-DD HH:MM` in the frontmatter** (added
+  2026-12-24): when the user last confirmed this priority. Only the verb that
+  records a user decision sets it, in the same write as `priority` and the reason
+  kinds. An agent recommendation never does. It is a date, not a flag, because
+  priority is relative and ages, and because `ait stats` (t2525_7) needs to know
+  when a task became verified.
+- **One shared state reader** (bash and Python, one source) that every consumer
+  uses (t2525_6, t2525_7, t2525_8):
+  - `verified` — a valid `priority_verified_at`;
+  - `unverified` — no date and a `followup_kind`;
+  - `assumed` — no date and no `followup_kind`. Existing tasks are not stamped
+    in bulk, since that would claim a check nobody made.
+
+  A malformed date is never read as `verified`.
 - **A separate store for the history**, keyed by task id: an append-only list
   of dated entries. Each entry records: timestamp, the priority before and
   after (an entry may leave it unchanged), the reason kinds, a short
@@ -47,7 +61,18 @@ bare word and a later reassessment can see why it was set.
 - Future reassessments must consider previous user reasoning: the read verb
   must make the earlier user decisions easy to fetch.
 
+- `priority_verified_at` is a frontmatter field, not a gate (reasons in the
+  parent's 2026-12-24 extension).
+
 ## Points the plan must settle
+
+- What a priority change outside the decision verb does to the date. Agreed
+  direction: a change that is not a user confirmation clears it. Settle the case
+  of a user editing the priority by hand on the board, which is itself a user
+  decision.
+- Sync conflicts: `priority`, the reason kinds and the date must resolve as one
+  group, so that a merge never pairs one side's date with the other side's level
+  (compare the `integration_*` group in `aitasks_extension_points.md`).
 
 - Which store (compare the relations store on its own branch —
   `aidocs/framework/task_relations.md` — with `ait artifact` and a task-data
@@ -62,6 +87,8 @@ bare word and a later reassessment can see why it was set.
 
 ## Acceptance
 
+- After a user decision the state reads `verified`; after a recommendation alone
+  it is unchanged.
 - Reason kinds can be set and updated on a task; an unknown kind is refused.
 - Recording a user decision updates the task file and appends a history entry;
   recording an agent recommendation appends an entry and leaves the task file
