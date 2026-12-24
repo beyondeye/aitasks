@@ -374,19 +374,35 @@ md_sources_find() {
 # immediately for anything that does not match AIT_GIT_COMMIT_RE, so seam 3 is
 # behaviourally unchanged and only sees more lines it discards. The widening
 # costs ~5x the candidate lines (~40 -> ~200 across the surface).
+#
+# A FENCE LINE may follow Jinja tags on the same line (`{% if x %}  ```bash`,
+# `{{ indent }}```). is_fence skips only the prefixes that cannot print text: the
+# conditional tags, and `{{ indent }}`, which prints whitespace. Anything else
+# (`{{ note }}`, `{% include … %}`) may print text, and backticks after text open an
+# inline span. A line with another backtick after the opening run is an inline span
+# too.
+#
+# Missing one fence line does more than misread that block: the state stays
+# inverted for the text after it, where a real unscoped commit is then judged by
+# the wrong rules. Both places that test for a fence must call is_fence.
 MD_JOIN_AWK='
+function is_fence(s) {
+    while (sub(/^[[:space:]]*\{%-?[[:space:]]*(if|elif|else|endif)([^[:alnum:]_%]([^%]|%[^}])*)?%\}/, "", s) ||
+           sub(/^[[:space:]]*\{\{-?[[:space:]]*indent[[:space:]]*-?\}\}/, "", s)) {}
+    return s ~ /^[[:space:]]*```+[^`]*$/
+}
 function emit(kind, start, line) {
     if (line ~ /git[ \t]+commit/ || line ~ /AIT_UNPARSEABLE_SPAN/)
         print kind ":" start ":" line
 }
 { if ($0 ~ /git[ \t]+commit/) seen = 1 }
-/^[[:space:]]*```/ { infence = !infence; next }
+is_fence($0) { infence = !infence; next }
 {
   line = $0; start = NR
   if (infence) {
       while (line ~ /\\[ \t]*$/) {
           if ((getline nxt) <= 0) break
-          if (nxt ~ /^[[:space:]]*```/) { infence = !infence; break }
+          if (is_fence(nxt)) { infence = !infence; break }
           sub(/\\[ \t]*$/, " ", line); line = line nxt
       }
       emit("F", start, line)
@@ -1285,6 +1301,67 @@ git commit -m "feature: merge t<id>"
 ```
 EOF
 
+# Fences that follow a Jinja tag on their line. The unscoped fixtures use a BARE
+# `git commit`: in prose that is a noun and is not reported, so each of these goes
+# quiet if its fence is missed. `git commit -m …` is reported either way and would
+# prove nothing.
+cat > "$MDT/.claude/skills/foo/mdp_jinja_fence_scoped.md" <<'OUTER'
+{% if profile.x is defined and profile.x %}  ```bash
+  git commit -F - -- src/a.sh <<'MSG'
+  bug: Fix it
+  MSG
+  ```
+{% else %}  ```bash
+  git commit -m "bug: Fix it" -- src/a.sh
+  ```
+{% endif %}
+OUTER
+
+cat > "$MDT/.claude/skills/foo/mdp_jinja_fence_unscoped.md" <<'EOF'
+{% if profile.x is defined and profile.x %}  ```bash
+  git commit
+  ```
+{% else %}  ```bash
+  git commit
+  ```
+{% endif %}
+EOF
+
+# Only the opener carries a tag, so missing it inverts the state for the ordinary
+# fence that follows.
+cat > "$MDT/.claude/skills/foo/mdp_jinja_fence_state.md" <<'EOF'
+{{ indent }}  ```bash
+  git status
+  ```
+Then commit:
+```bash
+git commit
+```
+EOF
+
+# The other fence test: a tag-prefixed closer met while joining a `\` line.
+cat > "$MDT/.claude/skills/foo/mdp_jinja_fence_continued.md" <<'EOF'
+```bash
+git add src/a.sh \
+{{ indent }}```
+Then commit:
+```bash
+git commit
+```
+EOF
+
+# A triple-backtick INLINE span is not a fence, with or without a tag before it.
+# The last two wrap, so their first line has no closing backticks: only the tag,
+# which may print text, tells them from a fence.
+cat > "$MDT/.claude/skills/foo/mdp_triple_tick_span.md" <<'EOF'
+{{ note }} ```git commit -m "bug: x"``` when you are done.
+```git commit -m "bug: y"``` when you are done.
+{{ note }} ```git commit -m "bug: z"
+then stop``` when you are done.
+{% include "note.md" %} ```git commit -m "bug: w"
+then stop``` when you are done.
+EOF
+
 # -- enumerator fixtures (must not be ENUMERATED at all) --
 # Each carries a real violation, so a predicate that admitted one would move the
 # count pin below rather than pass quietly.
@@ -1457,12 +1534,33 @@ mdp_doc_markers="$(md_exception_lines "$MDT/aidocs/mdp_marker_documented.md")"
 assert_eq "plain: a <reason> placeholder never parses as a marker" \
     "" "$mdp_doc_markers"
 
-# Exactly ten violations across the seam-4 fixtures. A fourth, independent pin.
-# Ten includes mdp_marker_next_only.md's SECOND (unmarked) site, which is the
-# whole point of that fixture, and the two heredoc/documented-marker positives.
+assert_not_contains "plain: scoped commits in tag-prefixed fences are NOT flagged" \
+    "mdp_jinja_fence_scoped.md" "$neg_mdp"
+assert_contains "plain: an unscoped commit in an {% if %}-prefixed fence IS flagged" \
+    "mdp_jinja_fence_unscoped.md:2:" "$neg_mdp"
+assert_contains "plain: an unscoped commit in an {% else %}-prefixed fence IS flagged" \
+    "mdp_jinja_fence_unscoped.md:5:" "$neg_mdp"
+assert_contains "plain: an {{ indent }}-prefixed opener does not invert the fence after it" \
+    "mdp_jinja_fence_state.md:6:" "$neg_mdp"
+assert_contains "plain: a tag-prefixed closer after a continuation ends the fence" \
+    "mdp_jinja_fence_continued.md:6:" "$neg_mdp"
+
+assert_contains "plain: a triple-backtick span after an expression is NOT taken for a fence" \
+    "mdp_triple_tick_span.md:1:" "$neg_mdp"
+assert_contains "plain: a triple-backtick span opening a line is NOT taken for a fence" \
+    "mdp_triple_tick_span.md:2:" "$neg_mdp"
+assert_contains "plain: a WRAPPED triple-backtick span after an expression is NOT taken for a fence" \
+    "mdp_triple_tick_span.md:3:" "$neg_mdp"
+assert_contains "plain: a WRAPPED triple-backtick span after an include is NOT taken for a fence" \
+    "mdp_triple_tick_span.md:5:" "$neg_mdp"
+
+# Exactly eighteen violations across the seam-4 fixtures. A fourth, independent
+# pin. Eighteen includes mdp_marker_next_only.md's SECOND (unmarked) site, which
+# is the whole point of that fixture, the two heredoc/documented-marker positives,
+# the four tag-prefixed-fence sites, and the four triple-backtick spans.
 neg_mdp_count="$(printf '%s\n' "$neg_mdp" | grep -c '^[^:]*mdp_' || true)"
-assert_eq "plain: exactly ten violations across the seam-4 fixture tree" \
-    "10" "$neg_mdp_count"
+assert_eq "plain: exactly eighteen violations across the seam-4 fixture tree" \
+    "18" "$neg_mdp_count"
 
 # The two markdown seams never DOUBLE-REPORT a site. This is stated as the real
 # invariant -- no <file>:<line> in both outputs -- rather than "no md_ fixture
