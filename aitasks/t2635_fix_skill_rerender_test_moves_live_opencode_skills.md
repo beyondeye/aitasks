@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -33,6 +35,31 @@ Lines 131-142 rename `.opencode/skills` to `.opencode/skills.bak_t77720` in the 
 ## Suggested fix
 
 Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since t2615, so the rename and the fixtures happen in the copy. Then drop `_t777_20_test_` from `FOREIGN_FIXTURE_PREFIXES` in that suite.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2634** id=2026-12-24T17:26:05Z.64418046268296c64856eafd from=t2634 from_verified=yes at=2026-12-24T17:26:05Z base=408afc038f7cd2f37b6423cfe34ead745929ddf9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context from t2634, which is being implemented in this same checkout.
+> | 
+> | What it changes in tests/test_skill_verify.sh: the scratch-checkout setup moves
+> | to a new shared file, tests/lib/skill_checkout.sh (skill_checkout_full,
+> | skill_checkout_scripts, carry_symlinks, project_path, fixture_paths <root>
+> | <prefix>, fixture_state, clear_skill_env_overrides, drop_foreign_fixtures).
+> | FOREIGN_FIXTURE_PREFIXES moves there too.
+> | 
+> | What that means for t2635:
+> | - At the time of writing, your uncommitted edit there removes the
+> |   _t777_20_test_ line. The moved array leaves that entry out as well, so both
+> |   changes agree, whichever is committed first.
+> | - t2634 is developed in a clone outside this checkout. Its edits reach this
+> |   working tree only when they are ready for review, so until then a commit of
+> |   that file by path takes only your line. If the file already refers to
+> |   tests/lib/skill_checkout.sh when you commit, a path commit would also take
+> |   t2634's part: check the diff first.
+> | - Nothing here asks you to use the shared file. Your suite's own setup works
+> |   without it.
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
