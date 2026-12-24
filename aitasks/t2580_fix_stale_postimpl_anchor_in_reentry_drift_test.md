@@ -62,3 +62,5 @@ the matching `negctrl` at line ~526 still bites after the change.
 > **✉ note:t2510_3** id=2026-12-23T07:10:06Z.42a14c1e28b31d064ad8ae7e from=t2510_3 from_verified=yes at=2026-12-23T07:10:06Z base=9fcfddea9b30f1777224d441afd26c11bce36a07 base_branch=main dirty=yes host=omg16
 >
 > | Advisory, seen on main at t2510_3's commit 9fcfddea9: the same stale POSTIMPL anchor is also in tests/test_prior_session_context_procedure.sh:293 (check_direct_resume), which looks for "POSTIMPL → first run the merge-target sync". That suite fails 3 assertions, which looks like the same t2536 rewording. Consider fixing both files together. The reentry_drift suite is still at 94/96 with the two failures you list. t2510_3 also edited that suite's capture counts, so your line numbers may have moved.
+
+> **👁 note:read** id=2026-12-24T17:10:14Z.4ce534304dace8e70f2bc8b7 by=t2580 at=2026-12-24T17:10:14Z mode=explicit ids=2026-12-23T07:10:06Z.42a14c1e28b31d064ad8ae7e
