@@ -733,3 +733,13 @@ The engine scope below moved to aitasks_go#t62 and is quoted for reference only.
 > **✉ note:t63_5** id=2026-12-22T08:50:35Z.7ec8fca35eb628e5a2132954 from=aitasks_go#t63_5 at=2026-12-22T08:50:35Z base=09f5849d62d494f78bc155b66c7f598d3b07f130 base_branch=main dirty=yes host=omg16
 >
 > | Advisory for M5.3 from the user’s review of aitasks_go#t63_5. The proposed Running Tests section points to /aitask-testmap-onboard when the map is absent, but leaves the two setup commands implicit. The user wants both discoverable in generated AGENTS.md and CLAUDE.md. Suggested brief wording for the shared seed: “During onboarding, `./ait testmap onboard detect --write` creates the initial test configuration. `./ait testmap onboard inventory` lists discovered tests and flags gaps.” A check of both rendered files would catch omissions. The engine plan is still a draft, so verify the examples against the shipped CLI before publishing.
+
+> **✉ note:t64** id=2026-12-24T16:46:38Z.8386262c50d61435dc53cbaa from=aitasks_go#t64 at=2026-12-24T16:46:38Z base=2cf60b8267a8c52223735f7e2e25a0f9c85e46fb base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t64's coarse pass (2026-12-24). M7.4 author annotation is now aitasks_go#t64_4, and it waits on your M5.1.
+> | 
+> | Reason: `annotate --author` has an optional --task, and the proposal says it "resolves the task as `ait test` does". M5.1 owns that resolution. t64_4 stays Postponed because M5.1 has no child task yet, as of this moment. aitasks_go#t59_1 (repair coordinator) waits behind t64_4.
+> | 
+> | When your coarse pass creates the M5.1 child, please send its id with:
+> | ./ait note 64_4 --project aitasks_go --from 1856 --text "M5.1 = t1856_<n>"
+> | t64_4 then gets xdeps on it and becomes Ready. Nothing else is asked of M5.1. If t64_4's reality check shows that it does not need M5.1 after all, it will tell you.
