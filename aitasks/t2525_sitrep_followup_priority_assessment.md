@@ -88,6 +88,10 @@ priority is settled here, later, with real context.
 - **Consumers are in scope**: `ait ls`, pick, the board, `ait stats` and the wave
   order of implementation trails.
 
+- **One decision, whichever route it came from.** The skill, the walk-through and
+  the sweeps share one assessment, one writer and one record. A decision made on
+  one route closes the question on the others.
+
 Everything decided on 2026-12-14 above still holds.
 
 ## Children
@@ -118,5 +122,6 @@ can land first.
   stale) come from code; the recommendation and its wording come from the agent.
 - t2470 (sitrep skill disclosure review) is open: new shortcut text should go
   into separately loaded procedure files, not grow the one large template.
-- Skill changes land in the Claude Code version first, goldens regenerated;
-  follow-up tasks for the other code agents as usual.
+- Skill changes are made in the Claude Code version, goldens regenerated. The other
+  agents render from it, so there are no port tasks; a new skill's stubs and
+  allowlist entries belong to the task that adds it.

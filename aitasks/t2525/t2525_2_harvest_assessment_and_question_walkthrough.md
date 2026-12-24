@@ -49,6 +49,13 @@ of model calls.
 The result is a **pending question** per follow-up in the sitrep todo list —
 nothing is asked at harvest time.
 
+**Never ask twice.** Harvest records a run's follow-ups before the user can run
+`/aitask-priority` on them, so both routes see the same tasks. A user decision in
+t2525_1's record settles the question whichever route it came from:
+- no question is created for a task the user decided after it was created;
+- a pending question is closed by sitrep's deterministic refresh once such a
+  decision exists. The skill does not have to touch the pending item itself.
+
 ## Part 2 — the walk-through shortcut
 
 A new sitrep shortcut (pick a free code; `>t` and `>a` are taken) that goes
@@ -78,8 +85,8 @@ through the pending priority questions:
 
 - The item kind / shape of a pending priority question in the store, and how
   the sitrep TUI shows it (`sitrep.md` "The sitrep TUI").
-- Staleness basis: what change in flight / task file / directions invalidates
-  an assessment, decided by code.
+- The staleness basis is defined by t2525_5. Decide only how a stale pending
+  question is shown.
 - The walk-through uses `AskUserQuestion`: the recommendation and reasoning
   must be inside the question text (same-turn prose may not render).
 - Follow-ups in other registered projects: out of scope unless trivial.
@@ -93,6 +100,8 @@ through the pending priority questions:
   after a confirmation.
 - A follow-up archived or picked before the walk-through is skipped and its
   item closed.
+- A follow-up decided through `/aitask-priority` is not asked about again, whether
+  that happened before or after its question was created.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->

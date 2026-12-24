@@ -56,10 +56,22 @@ Agreed with the user on 2026-12-24, extending the 2026-12-14 design in t2525.
    batch. When the answer depends on the user's line of work or current interest,
    ask about that ("is this edge case in <area> something you care about now?"),
    not a bare "which level?".
+   For each task the assessment also yields three sortable facts, which order the
+   questions here and in t2525_2 and t2525_4: how many levels it differs from the
+   current priority, how uncertain it is, and how much it depends on the user's
+   preferences rather than on facts.
 5. **Save** through t2525_1's writer: the recommendation as a recommendation, the
    answer as a user decision (which sets `priority`, the reason kinds and
    `priority_verified_at` together). Nothing changes in a task file without the
    user's confirmation. A user who stops midway keeps what was already confirmed.
+
+6. **Record the basis and check it.** Each assessment stores what it was based on,
+   and code (not the agent) decides whether that still holds. An assessment that is
+   still valid is reused, including one sitrep made at harvest and the user has not
+   answered yet; a stale one is shown marked and refreshed on request.
+
+The procedures take the caller as a parameter (skill or sitrep), for the
+description's producer name and for the history entry.
 
 ## Decisions already taken
 
@@ -72,6 +84,8 @@ Agreed with the user on 2026-12-24, extending the 2026-12-14 design in t2525.
 
 ## Points the plan must settle
 
+- Staleness basis: which changes (task file, work in flight, directions, standing
+  preferences) make an assessment out of date.
 - How the procedures are split into files so that sitrep loads them separately
   (t2470), and which steps are helper verbs with tests rather than prose.
 - What "keep", "fold" and "no longer needed" lead to. The skill may say a task
@@ -89,6 +103,8 @@ Agreed with the user on 2026-12-24, extending the 2026-12-14 design in t2525.
 
 ## Acceptance
 
+- When a valid unanswered recommendation exists, the skill asks from it and does
+  not write a second one.
 - Run right after a workflow that created follow-ups, with no arguments, it lists
   exactly those tasks.
 - With ids, it works in a fresh conversation, for a task that is not a follow-up.

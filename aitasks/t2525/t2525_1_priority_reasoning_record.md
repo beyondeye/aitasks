@@ -39,14 +39,18 @@ bare word and a later reassessment can see why it was set.
     in bulk, since that would claim a check nobody made.
 
   A malformed date is never read as `verified`.
+- **Verified and up to date are separate facts.** The state above says whether the
+  user decided. Whether the assessment behind it still matches its basis is the
+  staleness check of t2525_5. A stale basis marks the assessment out of date and
+  offers a refresh; it never turns a user decision back into `unverified`.
 - **A separate store for the history**, keyed by task id: an append-only list
   of dated entries. Each entry records: timestamp, the priority before and
   after (an entry may leave it unchanged), the reason kinds, a short
   plain-language explanation, and **who it came from — an agent recommendation
   or a user decision** (the two must never be confused; a recommendation the
   user has not confirmed is not a decision). An entry also records what the
-  assessment was based on, so staleness can be decided by code (child 2 and 4
-  define and consume that basis).
+  assessment was based on, so staleness can be decided by code (t2525_5
+  defines that basis; t2525_2, t2525_3 and t2525_4 consume it).
 - **One locked writer** and a read verb. The verb that records a user decision
   is the only route that also changes `priority` (and the reason kinds) in the
   task file, through `aitask_update.sh` and a path-scoped task commit; the

@@ -24,11 +24,13 @@ without turning a temporary concern into a permanent assumption.
   **expiry condition** (a date, a task or direction completing, a trail
   finishing).
 - **Promotion**, two routes:
-  - explicit — during the walk-through of child 2 (or any time) the user says
+  - explicit — while answering any priority question, in `/aitask-priority`
+    (t2525_5) or in the walk-through of child 2, or at any other time, the user says
     "make this a standing direction" and it is recorded immediately;
   - proposed — when sitrep sees the same reasoning in several user decisions it
     proposes a standing preference; it is recorded only when the user agrees.
-- **Use**: the assessments of child 2 and 4 read the preferences that are in
+- **Use**: the assessment procedure of t2525_5, which children 2 and 4 also run,
+  is extended once, there, to read the preferences that are in
   scope and not expired, apply them, and name them in the reasoning ("raised
   because of your standing preference …"). A preference that applies lowers
   the "depends on user preference" rank of that question.
@@ -61,8 +63,14 @@ without turning a temporary concern into a permanent assumption.
   the candidates, the agent judges and proposes.
 - TUI display and editing of preferences in the sitrep TUI.
 
+- `/aitask-priority` runs outside sitrep, so it must be able to read preferences,
+  and promote one through the locked writer, without a sitrep agent running. Say
+  what happens in a project that has no sitrep store.
+
 ## Acceptance
 
+- A preference promoted in `/aitask-priority` is applied by a later sitrep
+  assessment, and the other way round.
 - A preference can be created by explicit promotion, with and without scope
   and expiry.
 - An in-scope, unexpired preference is named in a later assessment's

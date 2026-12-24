@@ -13,8 +13,8 @@ updated_at: 2026-12-14 10:35
 
 ## Goal
 
-Extend the follow-up assessment of child 2 from "follow-ups of a harvested run"
-to any task the user names and to scoped sweeps of the pending backlog.
+Run the assessment of t2525_5 over scoped sweeps of the pending backlog, and give
+sitrep a shortcut for one named task.
 
 ## What to build
 
@@ -53,12 +53,16 @@ to any task the user names and to scoped sweeps of the pending backlog.
   backlog into a trail): the roadmap ranks what to pick up next; this sets the
   priority field with the user's reasoning. State how the two feed each other
   (the roadmap should read the reasoned priority; a sweep may take a roadmap
-  trail as its scope) and avoid duplicating the ranking logic.
+  trail as its scope) and avoid duplicating the ranking logic. The roadmap uses
+  `priority` only as a last tie-break because it is mostly a creation default
+  (`aidocs/framework/background_work_roadmap.md`, "Scoring"). Decide here whether
+  a `verified` priority should count for more; no other child owns that change.
 - Child tasks and tasks in other registered projects: in or out of scope.
 
 ## Acceptance
 
-- Assessing one named task works for a task that is not a follow-up.
+- The shortcut assesses one named task with the same result as
+  `/aitask-priority <id>`, and a decision made there closes any pending question.
 - A sweep scoped by label assesses only matching pending tasks, reuses valid
   assessments, and lists the largest changes first.
 - No task file changes without a per-task or explicit batch confirmation.
