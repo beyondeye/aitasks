@@ -57,6 +57,10 @@ bare word and a later reassessment can see why it was set.
   history entry and the task-file change must not drift apart (decide and state
   the order and the recovery when the second step fails).
 
+- **Two sessions at once.** The user can answer about the same task in two places. A
+  caller passes the record state it read, and the user-decision verb refuses when
+  another decision landed since, naming it, so the caller can show it and ask again.
+
 ## Decisions already taken (see the parent task)
 
 - Storage is split: current priority + reason kinds in the frontmatter, full

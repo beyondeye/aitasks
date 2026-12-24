@@ -88,9 +88,19 @@ priority is settled here, later, with real context.
 - **Consumers are in scope**: `ait ls`, pick, the board, `ait stats` and the wave
   order of implementation trails.
 
-- **One decision, whichever route it came from.** The skill, the walk-through and
-  the sweeps share one assessment, one writer and one record. A decision made on
-  one route closes the question on the others.
+- **One decision, whichever route it came from.** The routes are: the skill after a
+  workflow run, the skill on named tasks, the skill on a trail (t2525_9), and sitrep
+  (harvest walk-through, one named task, sweeps). They differ only in which tasks
+  they take and what they compare them with. They share one assessment procedure, one
+  writer and one record, under these rules:
+  - a valid unanswered recommendation is reused, not written again;
+  - a decision made on one route closes the question on the others;
+  - a route that collects tasks by itself (after a run, trail, harvest, sweep) does
+    not ask again about a `verified` task. A verified task whose assessment is out of
+    date is listed separately, as an offer. Naming a task always allows a re-check,
+    and shows the earlier decision first;
+  - a decision that landed on another route in the meantime is never overwritten
+    silently (t2525_1).
 
 Everything decided on 2026-12-14 above still holds.
 
@@ -106,8 +116,9 @@ Everything decided on 2026-12-14 above still holds.
 6. Verified priority in `ait ls`, pick, the board and other listings.
 7. Verified-priority filter in `ait stats`.
 8. Trail wave rule for unverified follow-ups.
+9. `/aitask-priority --trail` — verify a trail's priorities in its own context.
 
-Order: 1 → 5 → 2 → 3 → 4. 7 needs only 1, 6 needs 1 and 8, and 8 needs nothing and
+Order: 1 → 5 → 2 → 3 → 4. 9 needs only 5, 7 needs only 1, 6 needs 1 and 8, and 8 needs nothing and
 can land first.
 
 ## Constraints that apply to every child

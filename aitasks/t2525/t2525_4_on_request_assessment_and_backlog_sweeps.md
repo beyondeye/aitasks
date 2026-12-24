@@ -26,6 +26,9 @@ sitrep a shortcut for one named task.
   (related to what is in flight or to a ranked direction). Scopes combine.
   Tasks with `issue_type: manual_verification` are left out unless the scope asks for
   them, as in t2525_5.
+- **Skip what is decided**: a `verified` task is not asked about again. Those whose
+  assessment is out of date are offered as a separate group (parent task, "One
+  decision, whichever route it came from"). A sweep over a trail uses t2525_9.
 - **Reuse**: an existing assessment whose basis is still valid is reused, not
   regenerated; a stale one is refreshed. The sweep reports how many were
   reused / refreshed / new.

@@ -70,6 +70,11 @@ Agreed with the user on 2026-12-24, extending the 2026-12-14 design in t2525.
    still valid is reused, including one sitrep made at harvest and the user has not
    answered yet; a stale one is shown marked and refreshed on request.
 
+**Keep two inputs separate: which tasks, and what they are compared with.** The
+assessment, question and save steps receive a task list and a comparison context and
+do not know where either came from. t2525_9 adds a trail as a second source for both;
+nothing trail-specific is built here.
+
 The procedures take the caller as a parameter (skill or sitrep), for the
 description's producer name and for the history entry.
 
@@ -82,6 +87,8 @@ description's producer name and for the history entry.
   `followup_kind`, because risk-mitigation and carry-over follow-ups can be the same
   kind of checklist (35 of 130 Ready ones on that date). The skill says how many it left out, and assesses one
   when the user names its id.
+- A named task that is already `verified` can be checked again; the earlier decision
+  is shown first.
 - Works on any task, not only follow-ups (this was "one task on request" in
   t2525_4).
 - t2525's rules hold: propose, then apply; reasoning before the question; never
