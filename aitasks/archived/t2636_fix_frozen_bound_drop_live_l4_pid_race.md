@@ -61,3 +61,7 @@ Confirm the cause first. If it is the fork/exec window, poll for the expected co
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2636/risk_evaluated_2026-12-24T17:15:32Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-24T17:15:47Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_fdfcf3c869c084a5
