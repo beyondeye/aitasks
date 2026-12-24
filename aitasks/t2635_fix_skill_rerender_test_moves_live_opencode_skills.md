@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-23 17:46
-updated_at: 2026-12-24 12:38
+updated_at: 2026-12-24 19:23
 ---
 
 ## Origin
@@ -32,3 +33,8 @@ Lines 131-142 rename `.opencode/skills` to `.opencode/skills.bak_t77720` in the 
 ## Suggested fix
 
 Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since t2615, so the rename and the fixtures happen in the copy. Then drop `_t777_20_test_` from `FOREIGN_FIXTURE_PREFIXES` in that suite.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T17:23:13Z status=pass attempt=1 type=human
