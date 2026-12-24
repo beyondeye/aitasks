@@ -7,13 +7,14 @@ priority_verified_at: 2026-12-24 19:12
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [test_infrastructure]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-24 19:05
-updated_at: 2026-12-24 19:12
+updated_at: 2026-12-24 19:15
 ---
 
 ## Origin
