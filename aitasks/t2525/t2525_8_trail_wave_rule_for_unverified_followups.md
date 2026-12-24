@@ -62,8 +62,13 @@ member".
   the change summary names the old and new level beside the move. Hard dependencies
   still win over priority.
 
-Until t2525_1 lands, "unverified" means "has a `followup_kind`". This task does not
-wait for it. t2525_6 switches the rule to the verified state later.
+**Before the verified state exists.** This task does not wait for t2525_1. Until
+t2525_6 switches the rule to the verified state, every task with a `followup_kind`
+counts as unverified, and its level is not evidence, with one exception: on refresh,
+a level that differs from the trail's stored `snapshot.priority` counts, because
+somebody changed it on purpose. Known limit: a follow-up whose level was already
+corrected when the trail is first created is still treated as a default. The user
+can object to its placement at the confirmation.
 
 ## Points the plan must settle
 
