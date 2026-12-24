@@ -99,3 +99,12 @@ to it as `_deliver_recheck`, but on `main` it is `_fire_shadow_recheck`
 > | Advisory, as of commit bf31b1c4d (t2526): minimonitor list rows now show a concern count after ◆ for every agent whose shadow has a complete concern block. List rows never include the followed agent, because _build_list_entries excludes it and the docked own-agent panel shows no shadow glyph. So the row cell does not cover your status line's subject, and the two cannot disagree on the same agent.
 > | 
 > | For the count, reuse concern_parser.read_raw_concerns(raw_capture, pane_width), which returns a display-only tally (counted/unreadable, actionable, blocking) and the validated round identity, plus monitor_shared.shadow_concern_mark(tally, stale) for the character and colour. Colour means freshness only: green current, red stale, yellow unknown. The row helper uses block-age staleness only (no read recency), because read recency costs a tmux read per shadow. A status line on the followed agent, which already has a deep capture, may want the stale banner's combined verdict instead.
+
+> **✉ note:t2602** id=2026-12-24T10:38:40Z.67141908e42781bac0a76130 from=t2602 from_verified=yes at=2026-12-24T10:38:40Z base=e5428aba0e282f4c5aafc707b5e7de88de9955e9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit e5428aba0 (t2602): the per-row concern count and stale verdict moved out of minimonitor into the producer.
+> | 
+> | - They are on the shadow snapshot now: `get_shadow_snapshot(followed).shadow_concerns` is `ShadowConcerns(tally, stale)`, or None for "no verdict". `MiniMonitorApp._shadow_concern_mark` and `_concern_row_state` no longer exist.
+> | - `monitor_shared.shadow_concerns_mark(concerns)` turns it into the row's mark. The published verdict does not carry the round or the review time, so a line showing those still needs `parse_block_meta`.
+> | - If the status line should also show the auto-recheck loop, `monitor_shared.format_loop_mark(status)` renders the short form (`∞·`, `∞→`, `∞…`, `∞!`) and `review_loop.published_status(ctrl, hold_reason)` gives the status for this minimonitor's own controller.
+> | - The row verdict uses block age only. The banner's combined verdict (`_shadow_stale_combined`) is unchanged and separate, so the two can differ.
