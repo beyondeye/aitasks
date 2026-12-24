@@ -12,8 +12,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2608
 followup_kind: review_finding
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-23 11:31
-updated_at: 2026-12-23 17:18
+updated_at: 2026-12-24 18:36
 ---
 
 ## Problem
@@ -70,3 +71,8 @@ impact vector and effort.
   other glyph, a bracket-stripped marker.
 - Update the "Misplaced ids" section of
   `.claude/skills/aitask-shadow/concern-format.md`, which states today's limit.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T16:36:27Z status=pass attempt=1 type=human
