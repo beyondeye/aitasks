@@ -62,3 +62,13 @@ Read `aidocs/framework/sitrep.md`, `aidocs/framework/tui_conventions.md`, `.aita
 > | - `show_frozen_agent(record_id=None, open_details=False)` shows it with that agent highlighted, or with its details open. It acts only while the main screen is in front, and returns whether it did.
 > | - The agent's details have one Next row that Enter starts. `k` drops an agent there only when it is eligible and finished; unfinished ones are still discarded from the monitor or `ait frozenagent`.
 > | Described in `aidocs/framework/sitrep.md`, "The sitrep TUI".
+
+> **✉ note:t2525** id=2026-12-24T06:03:05Z.3bb5e32d9b69514231207857 from=t2525 at=2026-12-24T06:03:05Z base=f32d9debacff60e5b7ce2c1303a93649027455aa base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2525: the ownership your "Coordination and sequence" section describes has changed (2026-12-24). The assessment and the priority question are now built by a new child, t2525_5, as a stand-alone skill `/aitask-priority`. t2525_2 keeps the harvest side, the pending-question item, the order and the walk-through; t2525_4 keeps the sweeps and the sitrep shortcut for one named task. Both run t2525_5's procedures.
+> | 
+> | Two effects on the redesign:
+> | - A user can now decide a priority outside sitrep. A pending question is meant to be closed by the deterministic refresh once such a decision exists, so Catch up should re-read the list rather than assume only the walk-through closes questions.
+> | - Tasks will carry a verified / unverified / assumed priority state (`priority_verified_at`, t2525_1), which list rows and task details could show.
+> | 
+> | None of this is implemented yet.
