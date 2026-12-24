@@ -50,14 +50,21 @@ member".
 - The proposal shown for confirmation says how many follow-ups were moved to side
   work, so the user can object.
 - A follow-up already in progress may stay early.
+- **Refresh applies the rule to the whole trail** (user, 2026-12-24). Step 3 of the
+  skill says entries with no drift reason "carry over unchanged", so without an
+  explicit exception a refresh would keep the old wave order. Add one: refresh
+  re-checks the placement of every member that is not landed or in progress, and
+  lists the moves in its existing change summary, which the user confirms before
+  anything is written. The new rule alone does not make a trail stale; a trail
+  that reads `CURRENT` is re-ordered through "Refresh anyway".
 
 Until t2525_1 lands, "unverified" means "has a `followup_kind`". This task does not
 wait for it. t2525_6 switches the rule to the verified state later.
 
 ## Points the plan must settle
 
-- Refresh: whether existing trails are re-ordered or only new and changed members
-  follow the rule. Proposed: only on request.
+- How to keep a placement the user chose against the rule, so that the next refresh
+  does not propose the same move again.
 - Whether code can report placements that lack a named beneficiary, as evidence
   for the agent and the user rather than a refusal.
 - `aitask-backlog-roadmap` ranks follow-ups on purpose and is out of scope.
@@ -67,5 +74,7 @@ wait for it. t2525_6 switches the rule to the verified state later.
 - Trails regenerated for `install-setup` and `sitrep-followups` no longer open with
   follow-ups whose rationale names no beneficiary.
 - A follow-up that really unblocks later work still comes first.
+- Refreshing a trail created before the rule proposes the moves even when those
+  members have no drift reason.
 - Goldens regenerated; `aidocs/implementation_trail_design.md` and the website
   trail page describe the rule.

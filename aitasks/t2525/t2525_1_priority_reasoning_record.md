@@ -67,13 +67,16 @@ bare word and a later reassessment can see why it was set.
 
 - `priority_verified_at` is a frontmatter field, not a gate (reasons in the
   parent's 2026-12-24 extension).
+- **A user editing the priority by hand counts as verifying it** (user,
+  2026-12-24). The board's priority edit goes through the user-decision verb, so
+  it sets `priority_verified_at` and adds a history entry. A change that is not a
+  user decision clears the date.
 
 ## Points the plan must settle
 
-- What a priority change outside the decision verb does to the date. Agreed
-  direction: a change that is not a user confirmation clears it. Settle the case
-  of a user editing the priority by hand on the board, which is itself a user
-  decision.
+- How a hand edit is told apart from an agent's `ait update --priority`, and what
+  a hand edit records as its reason (it may have none). An edit made in a text
+  editor is invisible to code: say what the state reads then.
 - Sync conflicts: `priority`, the reason kinds and the date must resolve as one
   group, so that a merge never pairs one side's date with the other side's level
   (compare the `integration_*` group in `aitasks_extension_points.md`).
