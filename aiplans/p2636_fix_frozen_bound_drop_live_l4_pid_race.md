@@ -90,3 +90,13 @@ Then Step 9 (Post-Implementation): gates, archival and push.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Final Implementation Notes
+- **Actual work done:** As planned. Added `args_once_running` to `tests/test_frozen_bound_drop_live.sh`, made L4 read through it, and gave both Part L commands an `exec`.
+- **Verification:** 10 normal runs and 2 runs with an EXIT trap loaded through `BASH_ENV` passed 31/31. Under that trap, a copy without the `exec`s failed only L4 (`bash -c sleep 2`). A copy checking the hook pane's pid failed only L4 (`sleep 3005`). No new shellcheck findings.
+- **Deviations from plan:** None
+- **Files added during implementation:** None
+- **Issues encountered:** The first plan relied on polling alone. Plan review pointed out that a shell with an EXIT trap never hands its pid over; a probe confirmed it, and the `exec`s were added.
+- **Key decisions:** The poll budget (about 1 s) stays below the 2 s life of the launched command, so L5 still checks a live pane when L4 fails.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
