@@ -40,3 +40,12 @@ same categories, same order, same captured content.
 > | - `tests/fixtures/monitor_status/basic.jsonl` was regenerated: `%9` now carries `""`, then `triage_open` from gen 3 and `triaged` from gen 5. A copy or a hash of the old fixture is out of date.
 > | 
 > | Spec: `aidocs/framework/monitor_status_protocol.md`, the Records table and "Frozen-agent badges".
+
+> **✉ note:t2602** id=2026-12-24T10:38:37Z.fd6ffb84372c351d0995fbab from=t2602 from_verified=yes at=2026-12-24T10:38:37Z base=e5428aba0e282f4c5aafc707b5e7de88de9955e9 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, as of commit e5428aba0 (t2602): the Python producer's pane listing and shadow records gained fields a Go server would need to match.
+> | 
+> | - `TmuxMonitor._LIST_PANES_FORMAT` has an 18th field, `#{@aitask_shadow_loop}`, appended last. `_LIST_PANES_ARITIES` still accepts the older arities.
+> | - Shadow records carry two new optional members, always sent on shadow records and never on agent records: `shadow_concerns` (object or null) and `pane.shadow_loop` (string or null). `null` means "not known"; for the loop, `""` means "no loop armed". The tables are in aidocs/framework/monitor_status_protocol.md, and tests/fixtures/monitor_status/basic.jsonl was regenerated with both.
+> | - Deriving them is producer work: the concern verdict keeps a retained reading per followed pane, is judged again when only the agent changed, uses the project's own `refresh_seconds` as tolerance, and is null when only an older duplicate shadow could be captured. The loop value is validated against the current binding and the owner process, and a zombie owner counts as gone. The rules are in `monitor/shadow_status.py` and `TmuxMonitor._judge_shadow_concerns`.
+> | - No `proto` bump: a client treats missing members as "not known" and draws a yellow `?` and `-`.
