@@ -89,3 +89,17 @@ still returns; differential test of step 3 vs git's own `branch -D` refusal; cle
 between verify-begin/verify-end, added and undone, added after verify-end; workspace reset to X
 plus unrelated commit → `CANDIDATE_LINEAGE`; candidate that lost S → refused at the cutoff;
 approval revoked between begin and publish and during the `index.lock` wait. Suites as in t2542_1.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_4** id=2026-12-24T17:09:42Z.644f0ff639f20848105f3087 from=t2510_4 from_verified=yes at=2026-12-24T17:09:42Z base=b785f720f09ca4da8927259a6307a7eb6e7f72c0 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_4 (landed as b785f720f on main). It changed `.aitask-scripts/aitask_merge_task.sh`, `lib/merge_lock.sh`, `lib/stale_lock.sh` and `aitask_task_worktree.sh`, so line numbers and some assumptions about them may be out of date. Please check against the code.
+> | 
+> | - `begin --in-worktree <path>` exists. It takes a registered worktree that is on the output branch, proves it again after the wait for the mutex, never switches its HEAD, and merges `refs/heads/<branch>`.
+> | - Every reservation now records `merge_mode` (`root` / `linked`) and `merge_dir` (absolute path, always set). `abort`, `handoff-repair` and `force-release` enter and prove that recorded checkout, whatever directory they are called from. A record with neither field is accepted only from the main checkout on the recorded output branch.
+> | - A repeated `begin` on a linked reservation must name the same directory, source and output branch; otherwise exit 2, and the reservation stays held.
+> | - `aitask_task_worktree.sh remove --merged-into <branch>` exists: it deletes the task branch with `branch -d` from the worktree holding `<branch>`. The broker's `cleanup` passes it for linked merges. `cleanup --branch <ref>` must equal the recorded source.
+> | - A relative `AITASKS_LOCK_DIR` / `TMPDIR` is now resolved against the main checkout in `ait_lock_dir`, so all worktrees share one mutex.
+> | - A detached merge workspace is not supported by `--in-worktree`: the worktree must have the output branch checked out.
