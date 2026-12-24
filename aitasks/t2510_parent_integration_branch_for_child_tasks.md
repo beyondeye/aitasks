@@ -9,10 +9,10 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t2510_4, t2510_5, t2510_6, t2510_7, t2510_8, t2510_9, t2510_10, t2510_11]
+children_to_implement: [t2510_5, t2510_6, t2510_7, t2510_8, t2510_9, t2510_10, t2510_11]
 anchor: 600
 created_at: 2026-12-13 12:39
-updated_at: 2026-12-23 09:10
+updated_at: 2026-12-24 19:09
 ---
 
 Let a parent task that splits into children own one integration branch. Each
