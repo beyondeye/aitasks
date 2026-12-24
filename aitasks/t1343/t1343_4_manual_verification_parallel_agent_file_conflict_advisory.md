@@ -5,12 +5,12 @@ depends: [t1343_3]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [1343_1, 1343_2, 1343_3]
+verifies: [t1343_1, t1343_2, t1343_3, t1343_5]
 premise_baseline: 10ce1cce01bc79f243293d9eb8ce979e052c076f @ 2026-12-18 12:53
 anchor: 1343
 followup_kind: manual_verification
 created_at: 2026-12-18 12:53
-updated_at: 2026-12-18 12:53
+updated_at: 2026-12-24 15:16
 ---
 
 ## Manual Verification Task
