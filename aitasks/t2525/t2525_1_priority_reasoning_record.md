@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-14 10:35
-updated_at: 2026-12-24 08:30
+updated_at: 2026-12-24 15:29
 ---
 
 ## Goal
@@ -110,3 +111,8 @@ bare word and a later reassessment can see why it was set.
   recording an agent recommendation appends an entry and leaves the task file
   untouched.
 - The history of an archived task is still readable.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T13:29:22Z status=pass attempt=1 type=human
