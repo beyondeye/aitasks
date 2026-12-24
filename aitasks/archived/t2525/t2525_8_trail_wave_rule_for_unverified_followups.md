@@ -119,3 +119,7 @@ can object to its placement at the confirmation.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2525_8/risk_evaluated_2026-12-24T16:41:49Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-24T16:42:32Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_3cc560a1d082e87d
