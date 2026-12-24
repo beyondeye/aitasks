@@ -153,3 +153,20 @@ All code is in `concern_parser.py`. No task id in comments.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24)
+- **Requested by user:** (1) `read_raw_concerns` built the second reading for every complete capture; build it only when an ambiguity is possible. (2) The format doc and the `display_body()` docstring said the picker row shows the reported row whole, but a narrow row clips it.
+- **Changes made:** (1) The rejoin loop moved to `_rejoin_rows`, which also returns whether another reading is possible, and `read_raw_concerns` runs the second pass only then. `rejoin_soft_wraps` keeps its original two-argument signature, so the `split_outside` keyword from step 6 is on the helper. Two new tests: the number of passes on ordinary and ambiguous captures, and that the flag is true exactly when the two readings differ. (2) Both texts now separate keeping the text from fitting it on screen. No UI change.
+- **Files affected:** `.aitask-scripts/monitor/concern_parser.py`, `tests/test_concern_parser.py`, `.claude/skills/aitask-shadow/concern-format.md`
+
+## Final Implementation Notes
+- **Actual work done:** A reported marker row after a finished trailer now ends the concern's own text (`Concern.own_length`), and its derived fields are read from that part. `_TrailerWatch` answers "does the body end in a trailer with a disposition?" for the scanner and the raw rejoin. It reads each row at most once and has no row limit. `read_raw_concerns` reports `unreadable` when a bracket broken at the pane's edge allows two readings with different counts. `display_body()` removes the concern's own trailer and keeps the reported row.
+- **Deviations from plan:** `split_outside` is a parameter of the new helper `_rejoin_rows`, not of `rejoin_soft_wraps` (review change request 1). The rest follows the plan.
+- **Files added during implementation:** None
+- **Issues encountered:** The picker and the card failed for different reasons. The scanner fix alone left the card wrong, because the raw rejoin glued the stray row on before scanning when the row before it was W or W-1 cells wide.
+- **Key decisions:** Asking the watch clears it. That is safe because a marker-looking row can never match the trailer grammar, and it is what bounds the work. Accepted limits, each pinned by a test: a concern without a disposition still takes over the row's trailer, a quoted finished trailer directly before a marker-looking row counts as finished, and a valid outside-id row whose bracket wraps at the pane's edge can show `?` in the card.
+- **Verification:** Controls on scratch copies: the original parser fails the metadata tests, removing the rejoin rule fails the W and W-1 card tests, and removing the ambiguity guard fails only its own tests. A ten-concern block takes about 471 µs to read, against 355 µs before the task.
+- **Documentation review:** No documentation changed under the guide's roots (`concern-format.md` is a skill reference).
+- **Upstream defects identified:** None
