@@ -95,3 +95,10 @@ User decisions on the look:
 > | - Timing flags must be finite (`--max-age` and `--refresh-timeout` > 0, `--wait` >= 0); anything else exits 2. Store errors print `CLAIMS_ERROR:<reason>` and exit 1.
 
 > **👁 note:read** id=2026-12-23T16:44:26Z.0ff1f44b46c7fa800bc58f0c by=t1343_3 at=2026-12-23T16:44:26Z mode=explicit ids=2026-12-22T06:58:22Z.29d8667d8dd9445f8ca6df66
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-24T13:17:27Z status=pass attempt=1 type=human
+>
+> Note: deferred
