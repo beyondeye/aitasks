@@ -3,12 +3,13 @@ priority: medium-high
 effort: low
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [trails, skills]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 created_at: 2026-12-24 07:59
-updated_at: 2026-12-24 07:59
+updated_at: 2026-12-24 08:14
 ---
 
 ## Goal
