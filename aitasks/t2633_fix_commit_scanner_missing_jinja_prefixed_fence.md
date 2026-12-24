@@ -53,3 +53,5 @@ Let the fence pattern accept leading Jinja tags (`{% … %}`), and add fixtures 
 > **✅ gate:plan_approved** run=2026-12-24T15:01:24Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-24T15:03:38Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-24T17:15:43Z status=pass attempt=1 type=human
