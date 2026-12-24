@@ -49,8 +49,8 @@ of model calls.
 The result is a **pending question** per follow-up in the sitrep todo list —
 nothing is asked at harvest time.
 
-Manual-verification follow-ups get no assessment and no question, the same default
-as `/aitask-priority` (t2525_5).
+Tasks with `issue_type: manual_verification` get no assessment and no question,
+whatever their `followup_kind`: the same default as `/aitask-priority` (t2525_5).
 
 **Never ask twice.** Harvest records a run's follow-ups before the user can run
 `/aitask-priority` on them, so both routes see the same tasks. A user decision in

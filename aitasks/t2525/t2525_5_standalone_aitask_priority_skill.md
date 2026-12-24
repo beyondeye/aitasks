@@ -77,8 +77,10 @@ description's producer name and for the history entry.
 
 - The user starts it. The task workflow gets no new prompt, and its banner stays
   its last output.
-- Manual-verification follow-ups are left out by default (user, 2026-12-24): they
-  are checks on finished work. The skill says how many it left out, and assesses one
+- Manual-verification tasks are left out by default (user, 2026-12-24): they are
+  checks on finished work. This goes by `issue_type: manual_verification`, not by
+  `followup_kind`, because risk-mitigation and carry-over follow-ups can be the same
+  kind of checklist (35 of 130 Ready ones on that date). The skill says how many it left out, and assesses one
   when the user names its id.
 - Works on any task, not only follow-ups (this was "one task on request" in
   t2525_4).
