@@ -280,3 +280,32 @@ Three principles go into the parent, and the rows below follow from them:
 
 ### Planned mitigations
 - timing: pre-phase | name: baseline_neighbour_tests | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: shared writer and merge driver changing behaviour | desc: Record neighbour suite results before any edit and compare after
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24 17:00)
+- **Requested by user:** five concerns: (1) sync falls back to the conflicted text when a side cannot be read; (2) the same explanation with different YAML quoting counts as a change; (3) impossible calendar dates are accepted; (4) the 500-character limit counts an emoji as two; (5) the board test seeded its reason in memory only.
+- **Changes made:** (1) `task_automerge.sh` leaves the file a conflict and warns; `aitask_merge.py` refuses when a given side is unreadable; regressions with stage 2 and stage 3 unreadable. (2) `--requote-explanation` compares decoded text. (3) `--check-date` uses the state reader's own rule. (4) the counting rule is stated in the help, the error and the docs. (5) the reasons are seeded on disk.
+- **Files affected:** `task_automerge.sh`, `aitask_merge.py`, `priority_state.py`, `aitask_update.sh`, `task-format.md`, `task-management.md`, and the tests `test_priority_state.py`, `test_priority_fields_roundtrip.sh`, `test_sync_branch_mode_automerge.sh`, `test_board_priority_cycle.py`, `test_aitask_merge.sh`.
+- **Concern resolutions:** (4) fixed on `task-format.md` and `task-management.md`; the others changed no documented behaviour.
+
+### Change Request 2 (2026-12-24 17:20)
+- **Requested by user:** a direct `aitask_merge.py` call without the two sides returned `PARTIAL:priority` but had already written the mixed group.
+- **Changes made:** it is now an error, before anything is written; the conflicted file stays byte-identical.
+- **Files affected:** `aitask_merge.py`, `test_aitask_merge.sh`.
+
+## Final Implementation Notes
+- **Actual work done:** the four fields, `lib/priority_state.py` (vocabulary, state reader, stamp, board write, checks for the shell), three `ait update` flags with the consistency rule in `resolve_priority_group`, the board Save, and the merge of the group from git stages 2 and 3. The parent and eight child task files carry the simplified model.
+- **Deviations from plan:** the driver flags are `--ours-file` / `--theirs-file`, not `--local-file` / `--remote-file`, because `--rebase` swaps what "local" means. They are required for a diverging priority: there is no fallback to the conflicted text. The merge also puts the group directly after `priority:` (`group_after_priority`); without that, keys only the remote side had were appended at the end. The planned "equal suffix" control was replaced: under the real writer's rules a search of 12879 pairs found no clean mix with equal stamps, so the control uses edits without a stamp line, which do mix.
+- **Files added during implementation:** `tests/lib/test_scaffold.sh`, `tests/test_aitask_merge.sh`
+- **Issues encountered:** `test_aitask_merge_boardgroup.sh` has a source guard on the name `base_args` in `task_automerge.sh`; that name was kept. `test_bounded_run.py::test_keyboard_interrupt_kills_the_child` fails when the suite is started from a background shell, also without this change, and passes alone. `test_scratchpad_app.py::test_06_fixed_retry_delay_then_recovery` failed once in a sharded run and passes alone.
+- **Key decisions:** the explanation is carried as its raw YAML scalar, so an unrelated update keeps it byte for byte; only a call that sets one decodes it. An explicit date and any non-empty reasons or explanation need Python. A change stamp needs it only on Bash 4.
+- **Documentation review:** `task-format.md` level=ok prose=ok claims=ok; `task-management.md` level=ok prose=findings:1 claims=ok; `board/reference.md` level=ok prose=findings:1 claims=ok; `commands/sync.md` level=findings:1 prose=findings:1 claims=ok; reader tests not run (no beginner pages). Findings, both left as is: the unchanged text of the last three pages was read only in part; `sync.md` already had status and exit-code tables on an intermediate page.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - Read the state with `priority_state(metadata)`; never compare `priority_verified_at` with another time. To see whether a priority changed, compare `priority_changed_at` for equality.
+  - Save a confirmed answer in one call: `ait update --batch <id> --priority L --priority-reasons … --priority-explanation … --priority-verified-at now`. Without the date flag a change clears the date.
+  - The explanation is untrusted text: escape it when rendering (t2525_6).
+  - The kinds and labels are `PRIORITY_REASONS` in `lib/priority_state.py`; do not copy the list. Reasons are written in that order; a hand-written different order counts as a change when the same set is submitted.
+  - A bash state reader does not exist yet (t2525_6).
+  - Any new writer of `priority` must use `apply_user_priority` or `ait update`, so the stamp stays the line after `priority:`.
