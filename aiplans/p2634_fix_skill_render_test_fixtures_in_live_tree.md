@@ -229,3 +229,24 @@ None identified.
 
 ### Planned mitigations
 - timing: pre-phase | name: coordinate_t2635 | type: chore | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: concurrent t2635 edits and duplicated helpers | desc: Re-check t2635 before the first edit, reuse its helpers if present, otherwise send it a note naming the shared file
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-25 12:39)
+- **Requested by user:** three verified concerns: (1) `disco_call` put paths inside Python source, so an apostrophe in `TMPDIR` broke the template suite; (2) `rendered_dirs` took an authoring dir such as `choose-default-profile` for a generated variant; (3) `fixture_state` missed changes to a file with a newline in its name and returned 0 when a read failed.
+- **Changes made:** all three reproduced first, then fixed. (1) Paths go to Python through `sys.argv`; the suite's own scratch root now has an apostrophe in its name, so every run checks it. (2) `rendered_dirs` globs the exact name `agent_skill_dir` gives and lists directories only, with its own check. (3) `fixture_state` walks with globs, quotes names with `%q`, returns non-zero on any failed read, and ends with a `complete` line only on success. The suites stop when the first state fails, so a later failed read can never equal it, also when neither state lists a fixture. `path_state` does the same for the render suite's scratch profile. Six new checks in Test 0 of the verify suite.
+- **Files affected:** `tests/lib/skill_checkout.sh` and the five suites.
+
+## Final Implementation Notes
+- **Actual work done:** `tests/lib/skill_checkout.sh` holds the scratch-checkout helpers, most of them moved out of `tests/test_skill_verify.sh`. The render and render_uniform suites run in a scripts-only copy, the dispatch suite in the same full copy the verify suite uses, and the template suite's section 6 under its own temp root. Each suite checks, while its fixtures exist, that the live skill trees are unchanged; the render suite also checks the live scratch profile. No production script changed.
+- **Deviations from plan:**
+  - `FOREIGN_FIXTURE_PREFIXES` has four entries, not five. `_t777_20_test_` is left out because t2635 removes it: those fixtures are git-ignored renders, so a copy never holds them. The verify suite therefore has two assertions fewer there. The commit includes t2635's uncommitted one-line removal of that entry, since the array moved.
+  - An accepted prefix must match `_t<digits>_`, a little stricter than the planned `_t<digit>*`.
+  - Developed and tested in a scratch clone and copied into the shared checkout only when ready for review, so other sessions never saw half-made suites.
+  - `fixture_state` became stricter than planned, and `path_state` was added (Change Request 1).
+- **Files added during implementation:** None beyond the plan's list.
+- **Issues encountered:** The three defects of Change Request 1, all in code this task added. The first kill test proved nothing for lack of a process group; it was repeated with one, and both suites died with exit 137 while fixtures existed.
+- **Key decisions:** The old suites were run only in a disposable clone. Assertion counts, old → new: render 28 → 32, render_uniform 37 → 39, template 39 → 41, dispatch 73 → 78, verify 71 → 86 (17 added, 2 removed). Negative controls: a new fixture and an overwritten sentinel in each of the four suites, a profile overwrite and delete, and a failed later read each fail on the isolation assertions only.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `tests/test_integration_resolver.sh:487 — unguarded or unconfined cd calls make tests/test_cd_guard_lint.sh fail (90 of 92); also reported in test_integration_fields_roundtrip.sh, test_integration_fields_sync.sh, test_merge_lock_broker.sh, test_review_hold_pick_sequence.sh, test_sync_branch_mode_automerge.sh, test_task_worktree_helper.sh, test_update_ledger_lock.sh, test_zip_old.sh and lib/integration_fixture.sh, and test_archive_utils.sh, test_frozen_fleet_batch_live.sh, test_session_hook_install.sh, test_stale_lock.sh and test_who_edits.sh never call enter_scratch_cwd`
