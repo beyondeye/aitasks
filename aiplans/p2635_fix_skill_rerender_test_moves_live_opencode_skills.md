@@ -171,3 +171,35 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-25 12:36)
+- **Requested by user:** Test 6 did not check that the helper leaves the missing OpenCode root absent, so a helper that recreates it passed, and the restore nested the original inside the new directory.
+- **Changes made:** Test 6 asserts that the root is still absent after the helper ran, then clears whatever is there before moving the original back. Confirmed with a helper that recreates the root, in a disposable clone.
+- **Files affected:** `tests/test_skill_rerender.sh`
+
+### Coordination with t2634 (2026-12-25 12:37)
+- **Found:** t2634, running in the same checkout, rewrote `tests/test_skill_verify.sh` and moved `FOREIGN_FIXTURE_PREFIXES` to the new `tests/lib/skill_checkout.sh`, without `_t777_20_test_`. Its verified note to this task says the same.
+- **Decision:** `tests/test_skill_verify.sh` stays out of this task's commit. A path commit would take t2634's unfinished work, which needs a file that is not committed yet. t2634's commit removes the line.
+
+### Change Request 2 (2026-12-25 12:56)
+- **Requested by user:** the new absence check in Test 6 only caught a directory; a helper that writes a plain file at the missing root still passed.
+- **Changes made:** the check now fails on any entry at that path, dangling links included. Confirmed with three helpers in disposable clones (directory, file, dangling link).
+- **Files affected:** `tests/test_skill_rerender.sh`
+
+## Final Implementation Notes
+- **Actual work done:** `tests/test_skill_rerender.sh` now runs in a scratch checkout built with `hr_build_release_checkout`. Fixtures, the moved OpenCode root, the `fast` profile and all renders live there; the live trees are only listed. Test 4 seeds Codex dirs with their real `-codex-` names and checks the helper's skip lines per agent. Test 6 also checks that the helper leaves nothing at the missing root. Test 7 damages three rendered closures and requires the rerender to restore them byte for byte. `aidocs/framework/adding_a_new_codeagent.md` names the `AGENTS` array.
+- **Deviations from plan:** step 3 (dropping `_t777_20_test_` from the verify suite's prefix list) is not in this task's commit. t2634 rewrote that file at the same time and landed the removal in e866d5f36; the list now lives in `tests/lib/skill_checkout.sh`, without that entry.
+- **Files added during implementation:** None
+- **Issues encountered:** the first attempts at the kill test did not reach the suite's process group; the valid run used `Popen(start_new_session=True)` with `os.killpg`.
+- **Key decisions:** the suite keeps its own small setup instead of using t2634's `tests/lib/skill_checkout.sh`. It needs one seeded profile and no symlink handling, and the shared file did not exist when the plan was approved.
+- **Verification:**
+  - `tests/test_skill_rerender.sh` 46/46 with no SKIP, about 1.6 s.
+  - Live tree snapshot (root inodes, `fast.yaml` and `*-fast-*` mtimes, no fixtures) unchanged by a run. Taken before the Test 6 additions, which touch only the scratch copy.
+  - `kill -9` during Test 6 left the live trees intact.
+  - Negative controls in disposable clones failed where expected: live-tree leak, skipped render, truncated render, Codex glob without `-codex-`, missing OpenCode root, and a helper that creates a directory, a file or a dangling link at the missing root.
+  - `tests/test_skill_verify.sh` 69/69 with this task's one-line edit, before t2634's rewrite of that file. Not run again here on t2634's version.
+  - `tests/test_cd_guard_lint.sh` has 2 failing checks, none in this task's files; t2644 owns them.
+- **Documentation review:** `aidocs/framework/adding_a_new_codeagent.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Finding: the page sets no `depth` field; left as is, because aidocs contributor pages carry none.
+- **Upstream defects identified:** None
