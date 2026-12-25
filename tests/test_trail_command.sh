@@ -154,8 +154,11 @@ echo "=== 4. ait route ==="
 # shellcheck disable=SC2016  # a literal $SCRIPTS_DIR in the pattern
 assert_contains_re "ait routes trail to aitask_trail.sh" \
     'trail\)[[:space:]]+shift; exec "\$SCRIPTS_DIR/aitask_trail.sh"' "$(cat "$PROJECT_DIR/ait")"
-skip_line="$(grep -E '^[[:space:]]+help\|--help\|-h\|--version' "$PROJECT_DIR/ait")"
-assert_contains_re "trail is on the update-check skip list" '\|trail\)' "$skip_line"
+# The skip list is the case arm above the check_for_updates fallback. Comment and
+# blank lines are skipped, and only the text before the arm's `)` is matched, so a
+# commented-out list never counts.
+skip_line="$(awk '/^[[:space:]]*\*\)[[:space:]]+check_for_updates/ { print prev } !/^[[:space:]]*(#|$)/ { prev = $0 }' "$PROJECT_DIR/ait")"
+assert_contains_re "trail is on the update-check skip list" '^[[:space:]]*([^)]*\|)?trail[|)]' "$skip_line"
 rc=0; ait_help="$(cd "$PROJECT_DIR" && ./ait trail --help)" || rc=$?
 assert_eq "./ait trail --help exits 0" "0" "$rc"
 assert_eq "./ait trail --help: first stdout line is the usage" "Usage:" "${ait_help%%$'\n'*}"
