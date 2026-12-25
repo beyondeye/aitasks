@@ -42,3 +42,5 @@ Run each suite in a scratch checkout, as `tests/test_skill_verify.sh` does: `hr_
 > **✅ gate:plan_approved** run=2026-12-24T17:25:45Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-24T17:59:39Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-25T11:03:21Z status=pass attempt=1 type=human
