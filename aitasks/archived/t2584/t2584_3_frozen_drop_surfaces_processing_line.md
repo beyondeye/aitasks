@@ -154,3 +154,7 @@ the fake was called.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2584_3/risk_evaluated_2026-12-25T11:03:07Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-25T11:05:15Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_3fa2ac3c597d1112
