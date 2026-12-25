@@ -224,3 +224,35 @@ the drop fact and the processing fact, worded by `lib/frozen_processing.py`
 Work is on the current branch, so there is nothing to merge. Commit
 `feature: Show processing status on frozen-agent drop surfaces (t2584_3)`, then
 run the gates and archive through the shared workflow's Step 9.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24 19:27)
+- **Requested by user:** three concerns to verify: (1) the `h` dialog's buttons leave the screen at 40x24 to 40x27 on a review-bearing report; (2) the snapshot badge is shown beside an eligible drop whose processing is unknown; (3) the registry fixture is copied into four test modules.
+- **Changes made:** all three were valid.
+  1. `HarvestResultDialog._fit_body` measures the header, verdict and buttons and gives the scrolling body the rows that are left, on mount and on resize. The `-short` form now only drops padding and margins. Real centre clicks at 40x18 to 40x30, pending and filled, plus a live resize.
+  2. The badge also requires `not status.has_unknown`; the missing-capture state is tested in both monitors, with a fully known positive control.
+  3. The fixture moved to `tests/lib/scratch_registry.py`.
+- **Files affected:** `.aitask-scripts/monitor/sitrep_close.py`, `.aitask-scripts/monitor/monitor_shared.py`, `.aitask-scripts/lib/frozen_drop_line.py`, `aidocs/framework/sitrep.md`, `tests/lib/scratch_registry.py` (new), `tests/test_monitor_frozen_drop_line.py` and the four test modules that use the fixture.
+- **Concern resolutions:** `aidocs/framework/sitrep.md`, "Processing line on the drop surfaces": the badge rule and the small-screen rule were updated to match the fixes.
+
+## Final Implementation Notes
+- **Actual work done:** all eight steps and the post-phase tests. `lib/frozen_drop_line.py` (`ProcessingLine`) is placed by the `k` confirms of `ait frozenagent`, the monitor and the minimonitor, by the `h` result dialog and by the `F` record details. `fp.publish_reason` decides whether a finished status may still be shown. `describe_source` moved to `fp`; `frozen_sitrep.describe`, `describe_record` and their helpers are gone.
+- **Deviations from plan:**
+  - The `h` dialog needed its own sizing (`_fit_body`, and a `-short` form under 24 rows). The plan assumed its `45vh` body was enough, but its header and verdict wrap to different heights.
+  - The badge also requires `not status.has_unknown`, not only a fresh `ELIGIBLE` drop: a missing capture is eligible while its processing is unknown.
+  - `tests/test_frozenagent_app.py` was listed but needed no change; the viewer's dialog is covered in `tests/test_monitor_frozen_drop_line.py`.
+  - The `F` status line has the id `frozen-detail-processing`.
+- **Files added during implementation:** `tests/lib/scratch_registry.py`
+- **Issues encountered:**
+  - After the first approval, t1343_5 added uncommitted lines to `monitor/monitor_shared.py` in the shared checkout. The commit holds only this task's hunks of that file, built as a separate tree and tested in an isolated copy (996 passed).
+  - The full suite passed once (16,025 passed) before the review changes. The rerun after them had one failure, `test_repick_context`, described under upstream defects; the whole suite was not run again after that.
+  - `tests/test_monitor_harvest_close_live.sh` refuses to run inside tmux. It passed in a private mount namespace.
+- **Key decisions:** the line is advisory: no button, harvest or drop reads it. The registry is read strictly, so an unreadable store never reads as a vanished agent. `k` starts on Cancel, so `k` then Enter cancels.
+- **Documentation review:** `aidocs/framework/sitrep.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Finding: the page sets no `depth` field; left as is, because `aidocs/` pages do not carry one.
+- **Upstream defects identified:**
+  - `tests/test_repick_context.py:807 — a test can fail with store_in_repo when a .git entry briefly exists in the suite's shared temp directory or a parent of it (seen once in two full runs with 10 workers; passes alone 4 of 4; what creates the entry was not found)`
+- **Notes for sibling tasks:**
+  - t2584_4 (website): `website/content/docs/workflows/sitrep.md` still describes a **Sitrep** line saying whether the agent is "safe to drop". It is now a processing line that says "eligible". The badge in the `k` dialog appears only when the drop is eligible and nothing is unknown.
+  - t2584_5 (manual verification): try `k`, `h` and `F` with real agents, on a 40-column minimonitor too, and check that `k` then Enter cancels.
+  - A test that mounts one of these dialogs must import `setUpModule` and `tearDownModule` from `tests/lib/scratch_registry.py`, or it reads the user's real session registry.
