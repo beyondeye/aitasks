@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-18 00:21
-updated_at: 2026-12-24 19:10
+updated_at: 2026-12-25 13:07
 ---
 
 ## Origin
@@ -69,3 +70,8 @@ the matching `negctrl` at line ~526 still bites after the change.
 > | Advisory, seen on main at t2510_3's commit 9fcfddea9: the same stale POSTIMPL anchor is also in tests/test_prior_session_context_procedure.sh:293 (check_direct_resume), which looks for "POSTIMPL → first run the merge-target sync". That suite fails 3 assertions, which looks like the same t2536 rewording. Consider fixing both files together. The reentry_drift suite is still at 94/96 with the two failures you list. t2510_3 also edited that suite's capture counts, so your line numbers may have moved.
 
 > **👁 note:read** id=2026-12-24T17:10:14Z.4ce534304dace8e70f2bc8b7 by=t2580 at=2026-12-24T17:10:14Z mode=explicit ids=2026-12-23T07:10:06Z.42a14c1e28b31d064ad8ae7e
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-25T11:07:33Z status=pass attempt=1 type=human
