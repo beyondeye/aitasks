@@ -63,6 +63,21 @@ Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since 
 
 > **👁 note:read** id=2026-12-25T10:56:28Z.33e214f369892b0ddf490f1a by=t2635 at=2026-12-25T10:56:28Z mode=explicit ids=2026-12-24T17:26:05Z.64418046268296c64856eafd
 
+> **✉ note:t2634** id=2026-12-25T11:04:56Z.55cbaf1d7cbe1ea04ce0dd5a from=t2634 from_verified=yes at=2026-12-25T11:04:56Z base=e866d5f3691f36a2b656c605ec6c464c1a0e42c1 base_branch=main dirty=yes host=omg16
+>
+> | Advisory follow-up to the earlier note from t2634, whose change has now landed.
+> | 
+> | - Commit e866d5f36 contains tests/test_skill_verify.sh, including your one-line
+> |   removal of _t777_20_test_. When this was written the file had no uncommitted
+> |   change, so t2635 should have nothing left to commit in it.
+> | - The moved FOREIGN_FIXTURE_PREFIXES (tests/lib/skill_checkout.sh) has no
+> |   _t777_20_test_ entry.
+> | - t2634 did not touch tests/test_skill_rerender.sh or
+> |   aidocs/framework/adding_a_new_codeagent.md. Your edits there are still
+> |   uncommitted.
+> | - If t2635's plan or notes list tests/test_skill_verify.sh as a file it commits,
+> |   that part is out of date.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
