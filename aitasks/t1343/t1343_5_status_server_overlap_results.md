@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 15:16
-updated_at: 2026-12-24 15:46
+updated_at: 2026-12-25 08:14
 ---
 
 ## Context
@@ -70,3 +71,8 @@ Decisions that bind this task:
 - `tests/test_claims_overlap.py`, `tests/test_monitor_overlaps.py`, the existing status protocol, server and client tests, then `bash tests/run_all_python_tests.sh`.
 - Real restarts with `ait monitor --restart-server` on an isolated tmux server: a hung checkout lookup, a scan child that ignores TERM, and both. The old server is gone within 5 s and leaves no process.
 - Load measurement: scans, parses and lookups are the same at 1, 30 and 90 subscribers, and the 95th percentile of the status refresh time rises by at most 10 ms. If a limit is missed, show the numbers before t1343_3 starts.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-25T06:14:51Z status=pass attempt=1 type=human
