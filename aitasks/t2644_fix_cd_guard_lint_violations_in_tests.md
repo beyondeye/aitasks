@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798197186398-415b19d7
+priority_reasons: [correctness_risk, cleanup]
+priority_explanation: "No reported line was found to reach live files today, but the check is always red, so a new dangerous cd would go unnoticed; violations grew from none to 15 files in ten days."
+priority_verified_at: 2026-12-25 13:13
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 600
 followup_kind: upstream_defect
 created_at: 2026-12-25 13:04
-updated_at: 2026-12-25 13:04
+updated_at: 2026-12-25 13:13
 ---
 
 ## Origin
