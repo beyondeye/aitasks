@@ -57,3 +57,7 @@ Match `trail` as a whole entry anywhere in the list, for example `\|trail(\||\))
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2637/risk_evaluated_2026-12-25T10:47:36Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-25T10:48:03Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_1a0c8eddf0bf249c
