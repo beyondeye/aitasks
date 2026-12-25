@@ -140,3 +140,5 @@ one slice of it. The rules every slice must respect:
 > | The verb comes from t2542_1 (protocol) and t2542_2 (broker verb). It depends on t2542_1's decision gate, so treat it as possible, not certain.
 > | 
 > | Plans: aiplans/p2542_merge_workspace_publish_without_clean_root.md, aiplans/p2542/p2542_1_merge_publish_protocol_recovery_sync.md
+
+> **👁 note:read** id=2026-12-25T10:52:45Z.0d26870967185a6171e8abaf by=t2510_5 at=2026-12-25T10:52:45Z mode=explicit ids=2026-12-13T16:09:00Z.5d2d6598d955e55546da4e1d,2026-12-14T16:09:17Z.faf09c13708594688a6147eb,2026-12-17T19:45:21Z.07f139dc69bc05bdc82eb109,2026-12-17T22:03:25Z.e523628520cea721481a6281
