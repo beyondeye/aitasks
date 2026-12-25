@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: [t2584_1]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [sitrep, frozen_agents, monitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-21 22:52
-updated_at: 2026-12-24 18:52
+updated_at: 2026-12-25 13:04
+completed_at: 2026-12-25 13:04
+archival_id: arc_3fa2ac3c597d1112
 ---
 
 ## Context
@@ -141,3 +143,14 @@ the fake was called.
 > **✅ gate:review_requested** run=2026-12-24T17:19:23Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-25T11:02:58Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-25T11:03:07Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b2038a49a2450e46
+
+> **✅ gate:risk_evaluated** run=2026-12-25T11:03:07Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2584_3/risk_evaluated_2026-12-25T11:03:07Z-risk_evaluated-a1.log`
