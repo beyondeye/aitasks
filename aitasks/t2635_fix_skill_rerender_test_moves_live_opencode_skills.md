@@ -61,6 +61,8 @@ Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since 
 > | - Nothing here asks you to use the shared file. Your suite's own setup works
 > |   without it.
 
+> **👁 note:read** id=2026-12-25T10:56:28Z.33e214f369892b0ddf490f1a by=t2635 at=2026-12-25T10:56:28Z mode=explicit ids=2026-12-24T17:26:05Z.64418046268296c64856eafd
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
