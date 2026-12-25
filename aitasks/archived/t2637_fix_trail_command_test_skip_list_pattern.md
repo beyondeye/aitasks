@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [trails]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2525
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 18:40
-updated_at: 2026-12-24 19:31
+updated_at: 2026-12-25 12:47
+completed_at: 2026-12-25 12:47
+archival_id: arc_1a0c8eddf0bf249c
 ---
 
 ## Origin
@@ -44,3 +46,14 @@ Match `trail` as a whole entry anywhere in the list, for example `\|trail(\||\))
 > **✅ gate:review_requested** run=2026-12-24T17:32:02Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-25T10:32:41Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-25T10:47:36Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:84f6a28441ff8393
+
+> **✅ gate:risk_evaluated** run=2026-12-25T10:47:36Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2637/risk_evaluated_2026-12-25T10:47:36Z-risk_evaluated-a1.log`
