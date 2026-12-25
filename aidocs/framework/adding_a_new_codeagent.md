@@ -1085,7 +1085,7 @@ The framework-level skill tests touch the renderer / verifier itself:
 tests/test_skill_template.sh           # agent_skill_root / agent_shared_skills_root / rewrite_ref
 tests/test_skill_render.sh             # end-to-end render via aitask_skill_render.sh
 tests/test_skill_render_uniform.sh     # cross-agent path-rewriting parity
-tests/test_skill_rerender.sh           # AGENT_ROOTS array + per-agent rerender loop
+tests/test_skill_rerender.sh           # AGENTS array + per-agent rerender loop
 tests/test_skill_verify.sh             # stub-pattern + render + closure walk
 ```
 
