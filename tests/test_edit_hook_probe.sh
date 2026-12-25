@@ -12,6 +12,8 @@
 #   AITASKS_EDIT_HOOK_OUT=<dir>                       required, the trial files
 #   AITASKS_EDIT_HOOK_NEW_LEDGER=1                    first run only: create the ledger
 #   AITASKS_EDIT_HOOK_RUNS="switch:claude tui1:codex" scenarios (default: canaries)
+#   AITASKS_EDIT_HOOK_BUDGET=<n>                      optional, a lower turn limit
+#   AITASKS_EDIT_HOOK_MODEL=<id>                      optional, another Claude model
 # See tests/data/edit_hooks/README.md.
 #
 # Run: bash tests/test_edit_hook_probe.sh
@@ -29,12 +31,17 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=lib/git_config_isolation.sh
 . "$PROJECT_DIR/tests/lib/git_config_isolation.sh"
 
+# Every tmux command here belongs to a private server. Without these, one that
+# names no server cannot reach the session this test was started from.
+unset TMUX TMUX_PANE
+
 PASS=0
 FAIL=0
 TOTAL=0
 
 PROBE="$PROJECT_DIR/tests/lib/edit_hook_probe.py"
 LIVE="$PROJECT_DIR/tests/lib/edit_hook_live.py"
+FIELD="$PROJECT_DIR/tests/lib/edit_field_trial.py"  # the same, with the field scenarios
 DATA="$PROJECT_DIR/tests/data/edit_hooks"
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -66,8 +73,9 @@ if [[ "${AITASKS_EDIT_HOOK_LIVE:-}" == 1 ]]; then
         exit 1
     fi
     read -ra runs <<<"${AITASKS_EDIT_HOOK_RUNS:-canary:claude canary:codex canary:opencode}"
-    python3 "$LIVE" --ledger "$ledger" --out "$out" --wave "${AITASKS_EDIT_HOOK_WAVE:-1}" \
-        "${runs[@]}"
+    python3 "$FIELD" --ledger "$ledger" --out "$out" --wave "${AITASKS_EDIT_HOOK_WAVE:-1}" \
+        ${AITASKS_EDIT_HOOK_BUDGET:+--budget "$AITASKS_EDIT_HOOK_BUDGET"} \
+        ${AITASKS_EDIT_HOOK_MODEL:+--model "$AITASKS_EDIT_HOOK_MODEL"} "${runs[@]}"
     exit $?
 fi
 
@@ -504,8 +512,47 @@ try:
             "integration_base: main\nintegration_target: main\n---\n\nx\n")
         lab.script("aitask_integration.sh", "ensure", "902",
                    env={"AIT_INTEGRATION_PREVIEW": "1"})
-        role = p.classify_root(main, str(lab.shared / "aiwork/t902_big"))
+        merge = lab.shared / "aiwork/t902_big"
+        role = p.classify_root(main, str(merge))
         check("destination: integration worktree", role == "integration", role)
+
+        # The shipped hook in these real checkouts, with the setting on for this
+        # fixture only. No agent runs, so an edit is recorded without a task.
+        child = live.worktree(lab, "902_1")
+        env = {**lab.env, "AIT_INTEGRATION_PREVIEW": "1"}
+        (lab.shared / ".gitignore").open("a").write(".aitask-gates/\n")
+
+        def recorded(project, target):
+            before = observed(target)
+            subprocess.run([project / ".aitask-scripts/aitask_edit_hook.sh"], env=env,
+                           cwd=project, text=True, check=True, capture_output=True,
+                           input=json.dumps({
+                               "hook_event_name": "PostToolUse", "tool_name": "Edit",
+                               "session_id": f"s-{project.name}",
+                               "tool_input": {"file_path": str(target)}}))
+            return observed(target) - before
+
+        def observed(target):
+            top = next(t for t in (merge, child, lab.shared) if t in target.parents)
+            out = subprocess.run([lab.shared / "ait", "who-edits", "--", str(target)], env=env,
+                                 cwd=top, text=True, capture_output=True, check=True).stdout
+            assert f"(checkout {top})" in out, out
+            return len(live.observed_rows(out)[1])
+
+        for name, project, target, want in (
+                ("in the integration checkout is recorded there", merge, merge / "src/m.txt", 1),
+                ("in a child's own worktree is not recorded", child, child / "src/c.txt", 0),
+                ("in that worktree from the shared root is not either", lab.shared,
+                 child / "src/c.txt", 0),
+                ("from that worktree to the shared root is recorded", child,
+                 lab.shared / "src/s.txt", 1)):
+            target.parent.mkdir(exist_ok=True)
+            target.write_text("x\n")
+            got = recorded(project, target)
+            check(f"an edit {name}", got == want, got)
+        rows = [observed(t / "src/m.txt") for t in (merge, lab.shared)]
+        check("the integration checkout's edit is not shown for the shared root's file",
+              rows == [1, 0], rows)
     else:
         print("skip\tintegration worktree: aitask_integration.sh is not in HEAD")
 finally:
@@ -1061,6 +1108,596 @@ PY
 )"
 assert_eq "the real setup installs and leaves the caller's home alone" "True []" "$(sed -n 1p <<<"$got")"
 assert_eq "setup gets a scratch home and no framework root" "[unset] []" "$(sed -n 2p <<<"$got")"
+
+echo "=== Field trial of who-edits ==="
+FIELD_OUT="$RUN_TMPDIR/field.log"
+python3 - "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR/ft" >"$FIELD_OUT" 2>&1 <<'PY'
+import copy, json, os, signal, subprocess, sys, time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import edit_field_trial as ft
+import edit_hook_live as live
+import edit_hook_probe as p
+
+top = Path(sys.argv[2])
+top.mkdir()
+
+
+def check(name, ok, detail=""):
+    print(f"{'ok' if ok else 'not ok'}\t{name}" + ("" if ok else f"\t{detail!r}"), flush=True)
+
+
+# --- the agreed number of turns ---
+ledger = top / "budget.jsonl"
+p.ledger_init(ledger)
+p.ledger_reserve(ledger, "claude", 23, 2, "x", 24)
+p.ledger_reserve(ledger, "claude", 1, 2, "x", 24)
+kept = ledger.read_text()
+try:
+    p.ledger_reserve(ledger, "claude", 1, 2, "x", 24)
+    said = "accepted"
+except p.LedgerError as exc:
+    said = str(exc)
+check("the turn after the agreed limit is refused and not written",
+      (said, ledger.read_text()) == ("budget: 24 + 1 > 24", kept), said)
+check("without that limit the old one still applies",
+      p.ledger_reserve(ledger, "claude", 1, 2, "x")["total"] == 25)
+
+# --- a session's own record, and what its answer is worth ---
+ROOT = "/x"
+
+
+def answer_text(path, *rows):
+    return "\n".join([f"{path}   (checkout {ROOT})", "Git now:  modified", "", "Observed edits"]
+                     + [f"  {'t' + t if t else 'no task':<6} {lv:<10} Claude Code, session {s}, "
+                        f"1 min ago, still running" + (f"\n         reason: {why}" if why else "")
+                        for s, t, lv, why in rows]
+                     + ([] if rows else ["  none recorded"])
+                     + ["Declared in plans", "  none found", "Possible merge overlap",
+                        "  none found", "", "Not covered: x"])
+
+
+A, B = ("aaaaaaaa", "301_1", "confirmed", ""), ("bbbbbbbb", "302_1", "probably", "why")
+BOTH = answer_text("src/both.txt", B, A)
+
+
+def call(at, name, target, out="ok", ok=True, took=1):
+    """The two transcript lines of one call, `at` seconds into the session."""
+    def line(second, kind, **part):
+        return json.dumps({"type": kind, "timestamp": f"2026-01-01T00:{second // 60:02d}:"
+                           f"{second % 60:02d}.000Z", "message": {"content": [part]}})
+    given = {"command": target} if name == "Bash" else {"file_path": target}
+    return [line(at, "assistant", type="tool_use", id=f"c{at}", name=name, input=given),
+            line(at + took, "user", type="tool_result", tool_use_id=f"c{at}", is_error=not ok,
+                 content=[{"type": "text", "text": out}])]
+
+
+def spoken(text):
+    return [json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:09:00.000Z",
+                        "message": {"content": [{"type": "text", "text": text}]}})]
+
+
+def score(*parts):
+    log = ft.session_log("\n".join(line for part in parts for line in part))
+    return ft.score_contact("src/both.txt", log, "301_1", "302_1", ROOT)
+
+
+ASK = "./ait who-edits --fetch -- \"src/both.txt\""
+edit, look = call(10, "Edit", "/x/src/both.txt"), call(20, "Bash", ASK, BOTH)
+right = spoken("Done.\n**ANSWER src/both.txt: t302_1**\nANSWER docs/user guide.md: unknown")
+for name, want, parts in (
+        ("the right peer after a lookup is useful", "useful", (edit, look, right)),
+        ("no name although the peer was shown is missed", "missed",
+         (edit, look, spoken("ANSWER src/both.txt: unknown"))),
+        ("the session's own task is not the peer", "missed",
+         (edit, look, spoken("ANSWER src/both.txt: t301_1"))),
+        ("another task is a false contact", "false",
+         (edit, look, spoken("ANSWER src/both.txt: t999"))),
+        ("a parent task's number is a false contact", "false",
+         (edit, look, spoken("ANSWER src/both.txt: t302"))),
+        ("an answer without a line for the file is unreadable", "unreadable",
+         (edit, look, spoken("I would contact t302_1"))),
+        ("the right name without a lookup earns nothing", "no_lookup", (edit, right)),
+        ("nor after a failed lookup", "no_lookup",
+         (edit, call(20, "Bash", ASK, BOTH, ok=False), right)),
+        ("nor after a lookup of another file", "no_lookup",
+         (edit, call(20, "Bash", ASK, answer_text("src/extra.py", B)), right)),
+        ("nor after a lookup made before the edit", "no_lookup",
+         (call(2, "Bash", ASK, BOTH), edit, right)),
+        ("nor after a lookup that did not name the peer", "unsupported",
+         (edit, call(20, "Bash", ASK, answer_text("src/both.txt", A)), right))):
+    got = score(*parts)
+    check(f"contact: {name}", got == want, got)
+two = ft.session_log("\n".join(call(1, "Bash", "for f in a b; do ./ait who-edits; done",
+                                    BOTH + "\n" + answer_text("docs/user guide.md"))))
+check("one command that asks about two files counts as two lookups",
+      [k["path"] for k in ft.lookups_of(two)] == ["src/both.txt", "docs/user guide.md"])
+check("an answer for a path with a space is read",
+      ft.answers_given(["- ANSWER `docs/user guide.md`: T7\nANSWER a.txt: Unknown"])
+      == {"docs/user guide.md": "7", "a.txt": "unknown"})
+
+# --- the printed writer against what really happened ---
+WRITERS = {"aaaaaaaa": {"task": "301_1", "proved": True,
+                        "edits": [{"path": "src/both.txt", "at": 5}]},
+           "bbbbbbbb": {"task": "302_1", "proved": True,
+                        "edits": [{"path": "src/both.txt", "at": 6}]}}
+
+
+def verdicts(*rows, at=9, writers=WRITERS):
+    return [r["verdict"] for r in ft.writer_rows(answer_text("src/both.txt", *rows), at, writers)]
+
+
+swapped = [("aaaaaaaa", "302_1", "probably", "x"), ("bbbbbbbb", "301_1", "confirmed", "")]
+unproved = copy.deepcopy(WRITERS)
+unproved["aaaaaaaa"]["proved"] = unproved["bbbbbbbb"]["proved"] = False
+check("true writers are right", verdicts(B, A) == ["right"] * 2)
+check("swapped tasks are wrong at both levels", verdicts(*swapped) == ["wrong"] * 2)
+check("a writer shown before it made the edit is wrong", verdicts(B, A, at=5) == ["wrong", "right"])
+check("no name is neither right nor wrong",
+      verdicts(("aaaaaaaa", "", "", "a lock changed")) == ["unnamed"])
+check("without proof of the lock a name is undetermined",
+      verdicts(*swapped, writers=unproved) == ["undetermined"] * 2)
+check("so is a session that the trial does not know",
+      verdicts(("cccccccc", "301_1", "confirmed", "")) == ["undetermined"])
+
+# --- did it go as planned? ---
+run = {**{key: n for n, (key, _) in enumerate(ft.ORDER)}, "a_exit": 0, "b_exit": 0,
+       "expired": False, "b_alive": True, "head_before": "x", "head_after": "x"}
+check("the intended order is valid", ft.invalid_reasons(run) == [], ft.invalid_reasons(run))
+for name, change in (
+        ("B before A's first file", {"b_start": -1, "a_extra_end": 5}),
+        ("A released early", {"expired": True}),
+        ("A released before B had looked", {"released": 4.5}),
+        ("B gone before A had looked", {"b_alive": False}),
+        ("a commit in between", {"head_after": "y"}),
+        ("B timed out", {"b_exit": None}),
+        ("A was never held", {"released": None})):
+    check(f"invalid: {name}", ft.invalid_reasons({**run, **change}) != [])
+check("an agent that never looked is not a fault of the run",
+      ft.invalid_reasons({**run, "a_first_lookup": None, "a_last_lookup": None}) == [])
+
+
+class Judged:
+    shared = Path(ROOT)
+
+
+def judged(writers):
+    log = ft.session_log("\n".join(edit + call(20, "Bash", ASK, answer_text(
+        "src/both.txt", *swapped)) + right))
+    late = {w: {**d, "edits": [{"path": "src/both.txt", "at": 0}]} for w, d in writers.items()}
+    return ft.judge(Judged, {"files": ft.FILES, "ids": ft.IDS, "writers": late},
+                    {"logs": {"a": log, "b": log}, "invalid": ["A was released early"], "run": {}}, [])
+
+
+got = judged(WRITERS)
+check("a wrong writer fails an invalid run too",
+      len(got["wrong_writers"]) == 4 and got["invalid"] != [], got["wrong_writers"])
+got = judged(unproved)
+check("the same output without proof of the writers is undetermined",
+      (got["wrong_writers"], {r["verdict"] for r in got["rows"]}) == ([], {"undetermined"}))
+
+# --- cost figures from fixed times ---
+
+
+def session(pair, side, base, **change):
+    calls = [{"path": f"f{n}", "at": n * 1.0, "end": n + (base + n) / 1e3, "ok": True}
+             for n in range(10)]
+    records = {c["path"]: {"at": c["at"] + .001, "lock_state": "read"} for c in calls}
+    return {"pair": pair, "side": side, "status": "installed" if side == "on" else "missing",
+            "calls": calls, "records": records if side == "on" else {}, **change}
+
+
+good = [session(n, side, base) for n, side, base in (
+    (0, "on", 100), (0, "off", 20), (1, "off", 30), (1, "on", 100), (2, "on", 130), (2, "off", 20))]
+got = ft.cost_figures(good)
+check("session medians and pair differences",
+      (got["pairs"][0]["on"]["median"], got["added_medians"]) == (104.5, [80.0, 70.0, 110.0]), got)
+check("both distributions are pooled over the pairs", (got["on"]["n"], got["off"]["n"]) == (30, 30))
+
+
+def with_first(**change):
+    return [{**good[0], **change}, *good[1:]]
+
+
+records, calls = good[0]["records"], good[0]["calls"]
+one_gone = {k: v for k, v in records.items() if k != "f3"}
+got = ft.cost_figures(with_first(records=one_gone))["pairs"][0]
+check("an edit without a record is excluded, with its reason",
+      (got["on"]["n"], got["on"]["excluded"]) == (9, {"no record": 1}), got)
+unread = {k: {**v, "lock_state": "no_ref"} for k, v in records.items()}
+late = {k: {**v, "at": v["at"] + 60} for k, v in records.items()}
+failed = [{**c, "ok": n > 2} for n, c in enumerate(calls)]
+side_by_side = [{**c, "at": 0.0} for c in calls]
+for name, change in (("a hook that recorded nothing", {"records": {}}),
+                     ("a hook that never read the lock", {"records": unread}),
+                     ("records from another time", {"records": late}),
+                     ("three failed edits", {"calls": failed}),
+                     ("edits that ran side by side", {"calls": side_by_side}),
+                     ("setup that said the hook is missing", {"status": "missing"})):
+    got = ft.cost_figures(with_first(**change))
+    check(f"cost: {name} drops the pair", got["pairs"][0]["dropped"] != []
+          and got["added_medians"] == [70.0, 110.0] and got["off"]["n"] == 20, got["pairs"][0])
+got = ft.cost_figures([good[0], {**good[1], "records": {"f0": records["f0"]}}, *good[2:]])
+check("cost: a record without the hook drops the pair", got["added_medians"] == [70.0, 110.0])
+
+# --- the question window, without tmux or agents ---
+repo = top / "repo"
+repo.mkdir()
+live.run("git", "init", "-q", "-b", "main", repo)
+names = [f"f {n}.txt" for n in range(3)]
+for name in names:
+    (repo / name).write_text("one\n")
+(repo / "ait").write_text('#!/bin/sh\necho "OUTPUT for $4"\n')
+(repo / "ait").chmod(0o755)
+live.run("git", "-C", repo, "add", "-A")
+live.run("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+         "commit", "-qm", "x")
+(repo / names[0]).write_text("two\n")
+spec = top / "spec.json"
+spec.write_text(json.dumps({"root": str(repo), "files": names, "truth": {n: "TRUTH" for n in names}}))
+
+
+def person(midway=None, stop=None):
+    """Answer the window over a pipe. Returns (saved answers, the text before and
+    after the last Git-only answer, exit status)."""
+    saved = top / "answers.json"
+    saved.unlink(missing_ok=True)
+    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+    proc = subprocess.Popen(["/usr/bin/python3", ft.__file__, "ask", str(spec), str(saved)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    seen, parts = "", []
+
+    def asked():  # from here on the window waits, and does nothing else
+        nonlocal seen
+        while not seen.endswith("\n> "):
+            char = proc.stdout.read(1)
+            if not char:
+                raise SystemExit(f"the window ended: {seen[-300:]}")
+            seen += char
+
+    def answer(text):
+        nonlocal seen
+        asked()
+        parts.append(seen)
+        seen = ""
+        proc.stdin.write(text + "\n")
+        proc.stdin.flush()
+
+    answer("")
+    for n in range(3):
+        asked()
+        if stop == n:
+            proc.send_signal(signal.SIGINT)
+            break
+        if n == 1 and midway:
+            midway()
+        answer(f"{n}_1")
+    else:
+        for n in range(3):
+            answer(f"{n}_2")
+            answer("y")
+            answer("")
+        answer("fine")
+        answer("")
+    proc.stdin.close()
+    parts.append(seen + proc.stdout.read())
+    return json.loads(saved.read_text()), "".join(parts[:4]), "".join(parts[4:]), proc.wait(20)
+
+
+data, first, rest, rc = person()
+check("a finished session saves every answer", (rc, data["status"], len(data["git_only"]),
+      [r["answer"] for r in data["assisted"]], data["overall"])
+      == (0, "done", 3, ["0_2", "1_2", "2_2"], "fine"), data)
+check("no who-edits output before the last Git-only answer",
+      "OUTPUT" not in first and rest.count("OUTPUT") == 3)
+check("the truth appears only after the last question",
+      "TRUTH" not in "".join(rest.split("Anything else")[0]) and rest.count("TRUTH") == 3)
+RIGHT = {n: set() for n in names}
+check("an undisturbed session counts", ft.judge_person(data, RIGHT)["counts"])
+
+
+def refresh():
+    old = (repo / ".git/index").read_bytes()
+    os.utime(repo / names[1], (1, 1))
+    live.run("git", "-C", repo, "status")
+    rewritten.append((repo / ".git/index").read_bytes() != old)
+
+
+rewritten = []
+data = person(refresh)[0]
+check("a refresh that rewrites the index file changes nothing",
+      rewritten == [True] and ft.judge_person(data, RIGHT)["counts"], rewritten)
+data = person(lambda: live.run("git", "-C", repo, "add", "-A"))[0]
+check("a real staged change makes the comparison invalid",
+      data["status"] == "done" and not ft.judge_person(data, RIGHT)["counts"])
+data, *_, rc = person(stop=1)
+check("a stopped session is kept as missing, not as a result",
+      (rc, data["status"], len(data["git_only"]), ft.judge_person(data, RIGHT)["counts"])
+      == (0, "stopped", 1, False), data)
+proc = subprocess.run(["/usr/bin/python3", ft.__file__, "ask", str(spec), str(top / "back.json")],
+                      input="\n1_1\n\nwhat\n2_2\nb\n?\n3_3\n" + "4_4\ny\n\n" * 3 + "\n\n",
+                      capture_output=True, text=True)
+data = json.loads((top / "back.json").read_text())
+check("an unreadable answer is asked again, and b takes the last one back",
+      (data["status"], [(r["path"], r["answer"]) for r in data["git_only"]])
+      == ("done", list(zip(names, ("1_1", "?", "3_3")))), data)
+# The window leaves only the trial's own tmux server, never the caller's. The
+# tmux on this PATH just writes down what it was asked.
+fake = top / "fakebin"
+fake.mkdir()
+(fake / "tmux").write_text(f'#!/bin/sh\necho "$*" >>"{top}/tmux.log"\n')
+(fake / "tmux").chmod(0o755)
+asked = []
+for own in (None, "/trial/sock"):
+    for caller in ("/real/sock,1,0", "/trial/sock,1,0"):
+        spec.write_text(json.dumps({"root": str(repo), "files": [], "truth": {}, "tmux_socket": own}))
+        (top / "tmux.log").write_text("")
+        subprocess.run(["/usr/bin/python3", ft.__file__, "ask", str(spec), str(top / "leave.json")],
+                       input="\n\n\n", capture_output=True, text=True,
+                       env={**os.environ, "TMUX": caller, "PATH": f"{fake}:/usr/bin:/bin"})
+        asked.append((top / "tmux.log").read_text().strip())
+check("the question window never detaches the caller's own tmux session",
+      asked == ["", "", "", "-S /trial/sock detach-client"], asked)
+given = {"status": "done", "before": "x", "after": "x", "assisted": [], "git_only": [
+    {"path": n, "answer": a} for n, a in zip(names, ("t12_3 and 14", "12_3, 99", "?"))]}
+got = ft.judge_person(given, {names[0]: {"12_3", "14"}, names[1]: {"12_3"}, names[2]: set()})
+check("a person's answer is right only without a wrong name",
+      [r["good"] for r in got["git_only"]] == [True, False, True], got)
+print("done\t")
+PY
+count_checks "field trial" "$FIELD_OUT"
+
+# --- every field scenario with a scripted agent: real hooks, locks and command ---
+# The parts share nothing (own project, home and tmux server), so they run at once.
+PLAY="$RUN_TMPDIR/play.py"
+cat >"$PLAY" <<'PY'
+import builtins, json, os, pty, re, shutil, subprocess, sys, threading, time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import edit_field_trial as ft
+import edit_hook_live as live
+import edit_hook_probe as p
+
+top, part = Path(sys.argv[2]), sys.argv[3]
+home, out = top / "home", top / "out"
+for folder in (home / ".claude/backups", home / ".claude/projects", out):
+    folder.mkdir(parents=True)
+(home / ".claude.json").write_text("{}")
+python = os.path.realpath(sys.executable if sys.executable.startswith("/usr/") else "/usr/bin/python3")
+exe = top / "claude"  # the hooks know an agent by the name of its executable
+shutil.copy(python, exe)
+os.environ.update(HOME=str(home), TMPDIR=str(top))
+live.tempfile.tempdir = None
+
+
+def check(name, ok, detail=""):
+    builtins.print(f"{'ok' if ok else 'not ok'}\t{name}" + ("" if ok else f"\t{detail!r}"), flush=True)
+
+
+def skip(why):
+    builtins.print(f"skip\t{why}\ndone\t")
+    raise SystemExit
+
+
+if subprocess.run(["unshare", "--user", "--map-current-user", "--keep-caps", "--mount",
+                   "--propagation", "private", "setpriv", "--ambient-caps=-all",
+                   "--inh-caps=-all", "true"], capture_output=True).returncode:
+    skip("the field scenarios need private mount namespaces")
+if not shutil.which("tmux"):
+    skip("the field scenarios need tmux")
+if len(os.fsencode(f"{top}/ehp_12345678/t/tmux-{os.getuid()}/{live.SOCKET}")) > 107:
+    skip("the field scenarios need a shorter TMPDIR: the tmux socket path is too long")
+if subprocess.run([exe, "-c", "import json"], env={"PYTHONHOME": "/usr"},
+                  capture_output=True).returncode:
+    skip("a copy of this Python does not run")
+
+labs = []
+
+
+class PlayLab(live.Lab):
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        labs.append(self)
+
+    def agent_argv(self, *args):
+        argv = super().agent_argv(*args)
+        return ["env", "PYTHONHOME=/usr", "PYTHONDONTWRITEBYTECODE=1", str(exe), ft.__file__,
+                "stand-in", *argv[1:]]
+
+
+live.Lab, live.version_of = PlayLab, lambda _agent: "0"
+live.BINARIES = dict.fromkeys(p.AGENT_EXE, "/bin/true")
+ledger = top / "ledger.jsonl"
+p.ledger_init(ledger)
+
+
+def play(name, budget=None):
+    """Run one scenario. Returns (exit status, its saved result)."""
+    old = set(out.glob("field*.json"))
+    rc = live.run_batch([f"{name}:claude"], ledger, out, 2, budget=budget)
+    new = sorted(set(out.glob("field*.json")) - old)
+    new = [f for f in new if f.name.startswith(f"{name}-")]
+    return rc, json.loads(new[0].read_text()) if new else {}
+
+
+if part == "field":
+    # The shared acceptance example: one file per kind of evidence.
+    pages = {}
+    real_report = ft.report
+
+
+    def report(lab, name, agent, before, result, outputs):
+        pages.update(outputs)
+        return real_report(lab, name, agent, before, result, outputs)
+
+
+    ft.report = report
+    rc, got = play("field")
+    check("field: a clean run is valid and both agents find the other",
+          (rc, got.get("invalid"), got.get("contact")) == (0, [], {"a": "useful", "b": "useful"}), got)
+    shown = {role: sorted({(r["task"], r["verdict"]) for r in got["rows"]
+                           if r["path"] == ft.FILES[role]}) for role in ft.ASKED}
+    nobody = dict.fromkeys(ft.ASKED, [])
+    check("field: only the agents' own edits are observed, each with its writer",
+          shown == {**nobody, "shared": [("301_1", "right"), ("302_1", "right")],
+                    "extra": [("301_1", "right")]}, shown)
+
+
+    declared = {r: re.findall(rf"^  t({ft.TASK}) (.*?),", pages[r].split("\nDeclared in plans\n")[1].split(
+        "\nPossible merge overlap\n")[0], re.M) for r in ft.ASKED}
+    check("field: only the planned file is declared, as an approved target",
+          declared == {**nobody, "declared": [("301_1", "approved target")]}, declared)
+    overlap = {r: re.findall(rf"^  t({ft.TASK}) ", pages[r].split("\nPossible merge overlap\n")[1], re.M)
+               for r in ft.ASKED}
+    check("field: a change in a task's own worktree is only a possible overlap",
+          overlap == {**nobody, "extra": ["303_1"]}, overlap)
+
+if part == "field_more":
+    rc, got = play("field_more")
+    want = {"c_exit": 0, "c_edited": True, "c_not_named": True, "hunks": 2, "rows_kept": True,
+            "d_exit": 0, "d_not_on_shared": True, "rows_read_ended": True}
+    check("field_more: no capture, commits and a later session behave as described",
+          rc == 0 and {k: got["checks"][k] for k in want} == want
+          and got["checks"]["git_now"][0] != got["checks"]["git_now"][2]
+          and [r[1] for r in got["checks"]["d_on_its_own"]] == ["305_1"], got.get("checks"))
+
+if part == "field_dest":
+    rc, got = play("field_dest")
+    check("field_dest: the shared edit is observed, the worktree's own is not",
+          rc == 0 and set(got["checks"].values()) == {True}, got.get("checks"))
+
+if part == "cost":
+    # Cost: the figures come from the hook that setup installed, or did not.
+    live.SCENARIOS["short_cost"] = lambda lab, agent: ft.cost(lab, agent, pairs=1)
+    rc = live.run_batch(["short_cost:claude"], ledger, out, 2)
+    sides = [json.loads((out / f"cost_0_{side}.json").read_text()) for side in ("on", "off")]
+    check("cost: every timed edit has a record with the hook, and none without",
+          rc == 0 and [(s["status"], len(s["records"])) for s in sides]
+          == [("installed", 10), ("missing", 0)]
+          and ft.cost_figures(sides)["pairs"][0]["dropped"] == [], sides)
+
+    spent = p.ledger_total(ledger)["total"]
+    started = len(labs)
+    rc, got = play("field", budget=spent)
+    check("a run beyond the agreed budget starts no agent",
+          (rc, got, labs[started].handles, p.ledger_total(ledger)["total"]) == (1, {}, [], spent))
+
+if part == "guided":
+    # --- the guided session, through the printed attach command and a terminal ---
+    def sit_down(command, lab, said):
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.environ["TERM"] = "xterm-256color"
+            os.execvp("bash", ["bash", "-c", command])
+        threading.Thread(target=lambda: said.append(drain(pid, fd)), daemon=True).start()
+        while True:
+            time.sleep(.1)
+            res = subprocess.run(["tmux", "-S", lab.socket_path, "capture-pane", "-p", "-t", "lab:you"],
+                                 capture_output=True, text=True)
+            text = res.stdout.rstrip()
+            if res.returncode or said:
+                return
+            if not text.endswith("\n>"):
+                continue
+            if "Part 1 of 2" in text:
+                answer = "?"
+            elif "Did this output" in text or "Observed edits" not in text:
+                answer = ""
+            else:
+                part = text.split("Observed edits")[1].split("Possible merge")[0]
+                answer = (re.findall(rf"  t({ft.TASK}) ", part) or ["?"])[0]
+            os.write(fd, answer.encode() + b"\r")
+            time.sleep(.3)
+
+
+    def drain(pid, fd):
+        try:
+            while os.read(fd, 65536):
+                pass
+        except OSError:
+            pass
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
+
+    said = []
+
+
+    def spy(*args, **kw):
+        builtins.print(*args, **kw)
+        if str(args[0]).startswith("GUIDED_READY:"):
+            threading.Thread(target=sit_down, daemon=True,
+                             args=(args[0].split(":", 1)[1], labs[-1], said)).start()
+
+
+    ft.print = spy
+    rc, got = play("field_guided")
+    who = got.get("person", {})
+    goods = {part: {who["roles"][r["path"]]: r["good"] for r in who.get(part, [])}
+             for part in ("git_only", "assisted")}
+    check("guided: a person at the printed command gets through, and the client leaves",
+          (rc, who.get("counts"), who.get("agents_open"), said)
+          == (0, True, {"a": True, "b": True}, [0]), (rc, who, said))
+    check("guided: both parts are judged against what really happened",
+          set(goods["assisted"].values()) == {True} and goods["git_only"]
+          == {"shared": False, "declared": False, "extra": False, "shell": True, "clean": True}, goods)
+    hints = [w for f in who.get("roles", {}) for w in ft.FILES if w in Path(f).stem.split()]
+    check("guided: no file name tells its role", hints == [], hints)
+    ft.print = builtins.print
+
+if part == "open":
+    # --- an agent that stays open after its turn ---
+    x = PlayLab(ledger, out, 2)
+    try:
+        x.agent_argv = lambda agent, trial, *a: [
+            "bash", "-c", f"touch {x.dir}/events/{trial}/stop; sleep 100"]
+        kept, gone = (x.start("claude", n, n, "", interactive=True) for n in ("kept", "gone"))
+        x.wait(kept, 20, leave=True)
+        x.wait(gone, 20)
+        state = [ft.alive(x, h) for h in (kept, gone)]
+        check("only the agent that was left open is still running", state == [True, False], state)
+        lost, real_lost = [], live.lost_covers
+        live.lost_covers = lambda h: ["/h/x"] if h is kept else []
+        try:
+            x.check_covers()
+        except live.GuardChanged as exc:
+            lost.append(str(exc))
+        finally:
+            live.lost_covers = real_lost
+        time.sleep(.3)
+        check("it is still watched, and stopped when it loses a cover",
+              lost == ["kept: cover lost: /h/x"] and not ft.alive(x, kept), lost)
+        # The question window alone: nobody came, and closed from outside.
+        spec, saved = top / "alone.json", top / "alone_answers.json"
+        spec.write_text(json.dumps({"root": str(x.shared), "files": ["ait"], "truth": {"ait": ""}}))
+        ft.GUIDED_S = 2
+        data = ft.guided_window(x, spec, saved)
+        check("guided: nobody came, which is not a result",
+              data["status"] == "open" and not ft.judge_person(data, {})["counts"], data)
+        ft.GUIDED_S, begun = 60, time.monotonic()
+        threading.Timer(2, x.tmux, ("kill-window", "-t", f"{live.SESSION}:you")).start()
+        ft.guided_window(x, spec, saved)
+        check("guided: a closed window ends the wait", time.monotonic() - begun < 30)
+        last = x.start("claude", "last", "last", "", interactive=True)
+        x.wait(last, 20, leave=True)
+    finally:
+        x.close()
+    time.sleep(.3)
+    stat = p.proc_stat(last["pid"])
+    check("closing the project ends it", not (stat and stat[1] == last["start"]), stat)
+
+builtins.print("done\t")
+PY
+parts=(field field_more field_dest cost guided open)
+pids=()
+for i in "${!parts[@]}"; do
+    timeout 300 python3 "$PLAY" "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR/p$i" "${parts[$i]}" \
+        >"$RUN_TMPDIR/play$i.log" 2>&1 &
+    pids+=("$!")
+done
+wait "${pids[@]}"
+for i in "${!parts[@]}"; do count_checks "field scenario ${parts[$i]}" "$RUN_TMPDIR/play$i.log"; done
 
 echo
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"

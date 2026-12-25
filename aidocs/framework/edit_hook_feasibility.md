@@ -353,8 +353,11 @@ was checked only offline, against a scratch copy of the uncommitted
 | One read of this repository's real lock branch | 377 ms | 425 ms | 10 |
 
 The "on" calls are from interactive sessions and the "off" calls from headless
-ones, so their difference does not isolate the cost of the hook. The field trial
-(t2554_4) should measure both in the same launch mode. In all but the last row the "remote" is a local directory. A real fetch
+ones, so their difference does not isolate the cost of the hook. The shipped hook,
+measured on and off in the same launch mode, adds about 160 ms per edit: see
+`edit_attribution_evaluation.md`.
+
+In all but the last row above, the "remote" is a local directory. A real fetch
 adds about 0.4 s per network round trip to every edit, and the probe makes two.
 Reading the branch tip first and fetching only when that commit is missing
 locally would usually save the second one. That variant is not measured.
@@ -382,5 +385,5 @@ full timeout, so keep that short.
 These trials cannot rule out a rare wrong name. "Both, fetched" was
 judged on 123 live events over all agents and modes, 13 of them in the proposed
 Claude interactive mode. A fault in a few percent of edits could go unseen
-overall, and a more frequent one could go unseen in that mode. The field trial
-must keep looking for wrong names.
+overall, and a more frequent one could go unseen in that mode. The field trial in
+`edit_attribution_evaluation.md` found none either, in a smaller sample.

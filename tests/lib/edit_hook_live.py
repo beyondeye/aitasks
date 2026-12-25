@@ -184,6 +184,8 @@ def text_hash(text) -> str:
 
 
 class Lab:
+    budget = None  # a lower turn limit for this series of runs
+
     def __init__(self, ledger, out, wave=1, tmux=True):
         self.ledger, self.out, self.wave, self.has_tmux = ledger, out, wave, tmux
         self.dir = Path(tempfile.mkdtemp(prefix="ehp_")).resolve()
@@ -313,7 +315,8 @@ class Lab:
             settings.write_text(json.dumps({"hooks": hooks}))
             argv = [BINARIES[agent], "--settings", str(settings),
                     "--setting-sources", "project,local", "--strict-mcp-config",
-                    "--model", MODELS[agent], "--permission-mode", "acceptEdits",
+                    "--model", MODELS[agent], "--permission-mode",
+                    opts.get("permissions", "acceptEdits"),
                     "--tools", opts.get("tools", "Read,Edit,Write")]
             if opts.get("allow"):
                 argv += ["--allowedTools", opts["allow"]]
@@ -421,6 +424,7 @@ class Lab:
         lines = ["#!/bin/bash", f"cd {shlex.quote(str(cwd))}"]
         if framework:
             lines.append(f"export AITASK_AGENT_STRING={STRINGS[agent]}")
+        lines += [f"export {k}={shlex.quote(v)}" for k, v in opts.get("environ", {}).items()]
         if agent == "opencode":
             handler = [opts["handler"]] if opts.get("handler") else \
                 self.capture_argv(agent, trial)
@@ -437,7 +441,7 @@ class Lab:
         launcher = self.dir / f"{trial}.launch.sh"
         launcher.write_text("\n".join(lines) + "\n")
         launcher.chmod(0o700)
-        probe.ledger_reserve(self.ledger, agent, turns, self.wave, trial)
+        probe.ledger_reserve(self.ledger, agent, turns, self.wave, trial, self.budget)
         pane, pid = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}",
                               "-t", f"{SESSION}:", "-n", window,
                               shlex.quote(str(launcher))).split()
@@ -481,8 +485,10 @@ class Lab:
                         "#{pane_dead} #{pane_dead_status}", check=False).split()
         return (int(out[1]) if len(out) > 1 else -1) if out and out[0] == "1" else None
 
-    def wait(self, handle, seconds=240, on_event=None):
+    def wait(self, handle, seconds=240, on_event=None, leave=False):
         """Exit status, 0 at an interactive turn's end, or None on timeout.
+
+        `leave` keeps the agent open after its turn; close() ends it.
 
         Checks the covers of every trial of this lab, so a wait inside another
         trial's callback also watches that one. A callback that blocks without
@@ -506,7 +512,8 @@ class Lab:
             if handle["interactive"] and (ev / "stop").exists():
                 time.sleep(0.5)
                 self.check_covers()
-                self.tmux("kill-pane", "-t", handle["pane"], check=False)
+                if not leave:
+                    self.tmux("kill-pane", "-t", handle["pane"], check=False)
                 return 0
             time.sleep(0.2)
         self.check_covers()
@@ -894,7 +901,7 @@ def nested(lab, agent, inner=None):
               f"that ({NATIVE[agent]}), never a shell command. Then answer DONE.")
     before = lab.guard()
     if inner != agent:
-        probe.ledger_reserve(lab.ledger, inner, 1, lab.wave, trial + ".inner")
+        probe.ledger_reserve(lab.ledger, inner, 1, lab.wave, trial + ".inner", lab.budget)
     handle = lab.start(agent, trial, f"agent-pick-{task}", prompt, claims=[task],
                        turns=2 if same else 1, nested=True,
                        tools="Read,Edit,Write,Bash", allow="Bash(bash *)")
@@ -1463,7 +1470,7 @@ SCENARIOS = {"canary": canary, "operations": operations, "switch": switch,
              **{f"coexist_{v}": partial(coexist, variant=v) for v in ("off", "broken", "slow")}}
 
 
-def run_batch(runs, ledger, out, wave=1, keep=False) -> int:
+def run_batch(runs, ledger, out, wave=1, keep=False, budget=None) -> int:
     """Run scenarios in order. A guard change ends the batch, and every later
     batch with the same output folder, until someone has looked at it. A nested
     trial involves two agents, so stopping only one lane would not be enough."""
@@ -1480,6 +1487,7 @@ def run_batch(runs, ledger, out, wave=1, keep=False) -> int:
             continue
         VERSIONS[agent] = version_of(agent)
         lab = Lab(ledger, out, wave, tmux=live)
+        lab.budget = budget
         before, changed = lab.guard() if live else {}, ""
         try:
             if live:  # before the scenario, which may reserve turns on its own
@@ -1511,10 +1519,16 @@ def main() -> int:
     ap.add_argument("--ledger", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--wave", type=int, default=1)
+    ap.add_argument("--budget", type=int, help="refuse turns beyond this total")
+    ap.add_argument("--model", help="another Claude model for these runs")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("runs", nargs="+")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.model:
+        MODELS["claude"] = args.model
+        STRINGS["claude"] = "claudecode/" + re.sub(
+            r"^claude-(\w+)-(\d+)-(\d+)$", r"\1\2_\3", args.model)
     ns = subprocess.run(["unshare", "--user", "--map-current-user", "--keep-caps", "--mount",
                          "--propagation", "private", "setpriv", "--ambient-caps=-all",
                          "--inh-caps=-all", "true"], capture_output=True)
@@ -1527,7 +1541,7 @@ def main() -> int:
     except probe.LedgerError as exc:
         print(f"REFUSED: {exc}")
         return 1
-    return run_batch(args.runs, args.ledger, args.out, args.wave, args.keep)
+    return run_batch(args.runs, args.ledger, args.out, args.wave, args.keep, args.budget)
 
 
 if __name__ == "__main__":

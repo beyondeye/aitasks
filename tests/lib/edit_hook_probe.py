@@ -519,8 +519,11 @@ def cmd_capture(argv) -> int:
     hold = ctx.get("hold_after", [])
     if any(d["token"] in hold for d in record.get("destinations", [])):
         release = out_dir / f"{name}.go"
-        deadline = time.monotonic() + 45
-        while not release.exists() and time.monotonic() < deadline:
+        deadline = time.monotonic() + ctx.get("hold_seconds", 45)
+        while not release.exists():
+            if time.monotonic() >= deadline:  # the agent goes on by itself
+                (out_dir / f"{name}.expired").touch()
+                break
             time.sleep(0.05)
     return 0
 
@@ -933,8 +936,10 @@ def ledger_total(path: Path) -> dict:
     return out
 
 
-def ledger_reserve(path: Path, agent: str, turns: int, wave: int, label: str) -> dict:
-    """Spend turns BEFORE the launch. Refuses rather than overspends."""
+def ledger_reserve(path: Path, agent: str, turns: int, wave: int, label: str,
+                   budget: int = None) -> dict:
+    """Spend turns BEFORE the launch. Refuses rather than overspends. `budget`
+    is a lower total that was agreed for this series of runs."""
     if agent not in AGENT_EXE or turns < 1:
         raise LedgerError("invalid reservation")
     try:
@@ -946,6 +951,8 @@ def ledger_reserve(path: Path, agent: str, turns: int, wave: int, label: str) ->
         rows = _ledger_rows(handle.read())
         total = sum(r["turns"] for r in rows)
         mine = sum(r["turns"] for r in rows if r["agent"] == agent)
+        if budget is not None and total + turns > budget:
+            raise LedgerError(f"budget: {total} + {turns} > {budget}")
         if total + turns > TOTAL_CAP:
             raise LedgerError(f"total cap: {total} + {turns} > {TOTAL_CAP}")
         if wave == 1 and mine + turns > FIRST_WAVE_CAP:

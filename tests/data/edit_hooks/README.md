@@ -67,6 +67,29 @@ Scenarios: `canary`, `operations`, `switch`, `switch_tui`, `manual`,
 `coexist_off`, `coexist_broken`, `coexist_slow`, and, without
 an agent, `replay`, `ownership` and `bench`. Set `AITASKS_EDIT_HOOK_WAVE=2` after
 the first 15 turns per agent. The ledger refuses turn 121.
+`AITASKS_EDIT_HOOK_BUDGET=<n>` sets a lower limit for the whole ledger, and
+`AITASKS_EDIT_HOOK_MODEL=<id>` another Claude model.
+
+### Field trial
+
+`tests/lib/edit_field_trial.py` adds scenarios that ask whether `ait who-edits`
+helps. They need Claude. The findings are in
+`aidocs/framework/edit_attribution_evaluation.md`.
+
+| Scenario | Turns | Content |
+| --- | --- | --- |
+| `field` | 2 | Two agents on one file. Each looks up seven files before any commit and says whom to contact. |
+| `field_more` | 4 | The same, then a session without capture, a partial and a full commit, and a later session. |
+| `field_dest` | 1 | From a task's own worktree: a shared file, and the file of the same name there. |
+| `field_guided` | 2 | Two open agents and a person. Prints `GUIDED_READY:` with an attach command and waits up to 45 minutes. |
+| `cost` | 6 | The shipped hook on and off, three pairs. |
+
+- Results go to the output folder and are not committed: they hold real paths.
+- A wrong writer name ends the batch with a `guard_stop` file, like a guard change.
+- A run that did not follow the planned order is marked `invalid` with its reasons.
+  Its printed names are still checked.
+- `field_guided` shows no `ait who-edits` output before all Git-only answers are
+  saved. Input to an agent's window would spend a turn.
 
 Each agent runs on a private tmux server, in a private mount namespace:
 
