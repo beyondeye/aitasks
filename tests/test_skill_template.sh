@@ -3,6 +3,10 @@
 #   - .aitask-scripts/lib/skill_template.py    (minijinja renderer)
 #   - .aitask-scripts/lib/agent_skills_paths.sh (per-agent path helper)
 #   - .aitask-scripts/aitask_skill_resolve_profile.sh (active-profile resolver)
+#
+# Every fixture lives under a temp dir. The live skill trees are only read: suites
+# running beside this one walk them, and a killed run must leave nothing behind.
+#
 # Run: bash tests/test_skill_template.sh
 
 set -e
@@ -21,6 +25,8 @@ TOTAL=0
 
 # Shared assertion helpers (see tests/lib/asserts.sh)
 . "$PROJECT_DIR/tests/lib/asserts.sh"
+. "$PROJECT_DIR/tests/lib/skill_checkout.sh"
+clear_skill_env_overrides
 
 
 # --- Resolve Python interpreter (framework venv) ---
@@ -170,13 +176,16 @@ assert_eq "resolver: 'default' when no configs exist" "default" "$OUT"
 
 # --- 6. t777_22 unit tests: discover_refs + rewrite_ref ---
 
-# Scratch closure: A (sibling/skill-relative ref), B (target of ref). Use the
-# real repo's .claude/skills/ tree under a _t777_22_test_unit_ prefix so the
-# resolver can find the files.
+# Scratch closure: A (sibling/skill-relative ref), B (target of ref), under a
+# repository root of their own, which discover_refs takes as an argument. The
+# apostrophe keeps the calls below honest: a temp dir may have one in its path, so
+# paths go to Python as arguments, never inside its source.
 
-REAL_SK_DIR="$PROJECT_DIR/.claude/skills"
-UNIT_A="${REAL_SK_DIR}/_t777_22_test_unit_a"
-UNIT_B="${REAL_SK_DIR}/_t777_22_test_unit_b"
+UNIT_PREFIX="_t777_22_test_unit_"
+UNIT_ROOT="$TMP_DIR/user's unit"
+UNIT_A="$UNIT_ROOT/.claude/skills/${UNIT_PREFIX}a"
+UNIT_B="$UNIT_ROOT/.claude/skills/${UNIT_PREFIX}b"
+LIVE_BEFORE="$(fixture_state "$PROJECT_DIR" "$UNIT_PREFIX")" || { echo "FATAL: live fixture state"; exit 1; }
 mkdir -p "$UNIT_A" "$UNIT_B"
 cat > "$UNIT_A/SKILL.md" <<'EOF'
 # Skill A
@@ -184,28 +193,22 @@ EOF
 cat > "$UNIT_B/SKILL.md" <<'EOF'
 # Skill B
 EOF
-# This trap REPLACES the TMP_DIR one above, so it removes TMP_DIR too (t2302).
-unit_cleanup() {
-    rm -rf "${REAL_SK_DIR}"/_t777_22_test_unit_*
-    rm -rf "$TMP_DIR"
-}
-trap unit_cleanup EXIT
 
 # Helper: invoke discover_refs and print resolved kind+rel paths.
 disco_call() {
     local text="$1" current="$2"
     "$PYTHON" -c "
 import sys
-sys.path.insert(0, '$PROJECT_DIR/.aitask-scripts/lib')
+sys.path.insert(0, sys.argv[1])
 from skill_template import discover_refs
 from pathlib import Path
 text = sys.stdin.read()
-current = Path('$current').resolve()
-repo_root = Path('$PROJECT_DIR').resolve()
+current = Path(sys.argv[2]).resolve()
+repo_root = Path(sys.argv[3]).resolve()
 for r in discover_refs(text, current, repo_root):
     rel = r['resolved_source'].relative_to(repo_root)
     print(r['kind'], r['original_str'], str(rel))
-" <<< "$text"
+" "$PROJECT_DIR/.aitask-scripts/lib" "$current" "$UNIT_ROOT" <<< "$text"
 }
 
 # Full-path ref
@@ -286,6 +289,15 @@ for k, v in AGENT_ROOTS.items():
 ")"
 assert_contains_ci "AGENT_ROOTS claude maps to .claude/skills" "claude .claude/skills" "$AR_OUT"
 assert_contains_ci "AGENT_ROOTS opencode maps to .opencode/skills" "opencode .opencode/skills" "$AR_OUT"
+
+# --- Isolation ---
+
+# Checked while the fixtures exist: after cleanup a suite that wrote them into the
+# live trees would look the same. The first assertion proves the lister sees them.
+assert_contains "isolation: the fixtures are in the scratch root" \
+    ".claude/skills/${UNIT_PREFIX}a" "$(fixture_paths "$UNIT_ROOT" "$UNIT_PREFIX")"
+assert_eq "isolation: the live skill trees are unchanged" "$LIVE_BEFORE" \
+    "$(fixture_state "$PROJECT_DIR" "$UNIT_PREFIX")"
 
 # --- Summary ---
 

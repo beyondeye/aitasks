@@ -8,6 +8,10 @@
 # identity transform, closure-aware skip-if-fresh, --force, cross-agent
 # rewriting, and walk-check error propagation.
 #
+# Every fixture is written into a scratch checkout, and the copy's own scripts run
+# there. The live skill trees and profiles are only read: suites running beside
+# this one walk them, and a killed run must leave nothing behind in them.
+#
 # Run: bash tests/test_skill_render_uniform.sh
 
 set -e
@@ -24,6 +28,7 @@ TOTAL=0
 
 # Shared core helpers (assert_eq, assert_contains, …) live in tests/lib/asserts.sh.
 . "$PROJECT_DIR/tests/lib/asserts.sh"
+. "$PROJECT_DIR/tests/lib/skill_checkout.sh"
 
 assert_file_absent() {
     local desc="$1" path="$2"
@@ -45,18 +50,26 @@ if ! "$PYTHON" -c 'import minijinja' 2>/dev/null; then
     exit 0
 fi
 
-RENDER="$PROJECT_DIR/.aitask-scripts/aitask_skill_render.sh"
-SKILL_TEMPLATE_PY="$PROJECT_DIR/.aitask-scripts/lib/skill_template.py"
-PREFIX="_t777_22_test_"
+# The scripts run from the scratch checkout, where a relative interpreter path
+# would not resolve.
+PYTHON="$(project_path "$PYTHON")"
+export AIT_PYTHON="$PYTHON"
+clear_skill_env_overrides
 
-cleanup() {
-    rm -rf \
-        "$PROJECT_DIR"/.claude/skills/"${PREFIX}"* \
-        "$PROJECT_DIR"/.agents/skills/"${PREFIX}"* \
-        "$PROJECT_DIR"/.opencode/skills/"${PREFIX}"*
-}
-trap cleanup EXIT
-cleanup
+# --- Scratch checkout ---
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+ROOT="$TMP_DIR/checkout"
+skill_checkout_scripts "$PROJECT_DIR" "$ROOT" || { echo "FATAL: scratch checkout"; exit 1; }
+
+RENDER="$ROOT/.aitask-scripts/aitask_skill_render.sh"
+SKILL_TEMPLATE_PY="$ROOT/.aitask-scripts/lib/skill_template.py"
+PREFIX="_t777_22_test_"
+LIVE_BEFORE="$(fixture_state "$PROJECT_DIR" "$PREFIX")" || { echo "FATAL: live fixture state"; exit 1; }
+
+# Every relative path below is inside the scratch checkout.
+cd "$ROOT" || exit 1
 
 _t_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
 
@@ -327,7 +340,7 @@ EOF
 set +e
 "$PYTHON" "$SKILL_TEMPLATE_PY" walk-check \
     ".claude/skills/$SK_WCHK/SKILL.md.j2" \
-    "aitasks/metadata/profiles/default.yaml" claude "$PROJECT_DIR"
+    "aitasks/metadata/profiles/default.yaml" claude "$ROOT"
 RC=$?
 set -e
 assert_eq "Test10: walk-check clean closure exits 0" "0" "$RC"
@@ -354,7 +367,7 @@ EOF
 set +e
 "$PYTHON" "$SKILL_TEMPLATE_PY" walk-check \
     ".claude/skills/$SK_BAD_P/SKILL.md.j2" \
-    "aitasks/metadata/profiles/default.yaml" claude "$PROJECT_DIR" 2>/dev/null
+    "aitasks/metadata/profiles/default.yaml" claude "$ROOT" 2>/dev/null
 RC=$?
 set -e
 assert_exit_nonzero_rc "Test11: walk-check surfaces bad-Jinja leaf as non-zero" "$RC"
@@ -436,6 +449,17 @@ if echo "$B_AFTER" | grep -qF 'STALE DRIFT MARKER'; then
 else
     PASS=$((PASS + 1))
 fi
+
+# ============================================================================
+# Isolation
+# ============================================================================
+
+# Checked while the fixtures exist: after cleanup a suite that wrote them into the
+# live trees would look the same. The first assertion proves the lister sees them.
+assert_contains "isolation: the fixtures are in the scratch checkout" \
+    ".claude/skills/$SK_A" "$(fixture_paths "$ROOT" "$PREFIX")"
+assert_eq "isolation: the live skill trees are unchanged" "$LIVE_BEFORE" \
+    "$(fixture_state "$PROJECT_DIR" "$PREFIX")"
 
 # ============================================================================
 # Summary

@@ -28,12 +28,20 @@
 # the single source of truth for rendered-path shapes; it is NOT restated here —
 # the expectation comes from agent_skill_dir and from the stub itself.
 #
+# Every fixture and every render is written into a scratch checkout, and the
+# copy's own scripts run there. The live skill trees and profiles are only read:
+# suites running beside this one walk them, and a killed run must leave nothing
+# behind in them.
+#
 # Run: bash tests/test_skill_dispatch_contract.sh
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# Clear every inherited git repository selector before any git call; fails closed.
+. "$PROJECT_DIR/tests/lib/git_selectors.sh"
+clear_git_local_env_vars || exit 1
 # Start from an empty read-only dir, never the invoking one (t1826).
 . "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
 enter_scratch_cwd
@@ -44,6 +52,7 @@ TOTAL=0
 
 # Shared core helpers (assert_eq, assert_contains, …) live in tests/lib/asserts.sh.
 . "$PROJECT_DIR/tests/lib/asserts.sh"
+. "$PROJECT_DIR/tests/lib/skill_checkout.sh"
 
 cd "$PROJECT_DIR" || exit 1
 
@@ -55,12 +64,25 @@ if ! "$PYTHON" -c 'import minijinja' 2>/dev/null; then
     exit 0
 fi
 
+# The scripts run from the scratch checkout, where a relative interpreter path
+# would not resolve.
+PYTHON="$(project_path "$PYTHON")"
+export AIT_PYTHON="$PYTHON"
+clear_skill_env_overrides
+
+# --- Scratch checkout ---
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+ROOT="$TMP_DIR/checkout"
+skill_checkout_full "$PROJECT_DIR" "$ROOT" || { echo "FATAL: scratch checkout"; exit 1; }
+
 # Canonical seam for rendered-dir naming — reused, not restated.
 # shellcheck source=.aitask-scripts/lib/agent_skills_paths.sh
-source "$PROJECT_DIR/.aitask-scripts/lib/agent_skills_paths.sh"
+source "$ROOT/.aitask-scripts/lib/agent_skills_paths.sh"
 
-RENDER="$PROJECT_DIR/.aitask-scripts/aitask_skill_render.sh"
-RESOLVE="$PROJECT_DIR/.aitask-scripts/aitask_skill_resolve_profile.sh"
+RENDER="$ROOT/.aitask-scripts/aitask_skill_render.sh"
+RESOLVE="$ROOT/.aitask-scripts/aitask_skill_resolve_profile.sh"
 
 # One profile is enough: the stub body is profile-agnostic by contract
 # (stub-skill-pattern.md §3b/§3f), so the dispatch shape is profile-invariant.
@@ -72,19 +94,12 @@ PROFILE="default"
 # from agent_skill_dir. OpenCode has two stubs that dispatch to one rendered dir.
 SURFACES="claude codex opencode-cmd opencode-skill"
 
-# Scratch control fixture (Test 3). Prefix makes cleanup unambiguous.
+# Scratch control fixture (Test 3).
 CTRL="_t1317_ctrl"
+LIVE_BEFORE="$(fixture_state "$PROJECT_DIR" "$CTRL")" || { echo "FATAL: live fixture state"; exit 1; }
 
-cleanup() {
-    # shellcheck disable=SC2115
-    rm -rf "$PROJECT_DIR"/.claude/skills/"${CTRL}"* \
-           "$PROJECT_DIR"/.agents/skills/"${CTRL}"* \
-           "$PROJECT_DIR"/.opencode/skills/"${CTRL}"* \
-           "$PROJECT_DIR"/.opencode/commands/"${CTRL}".md
-}
-trap cleanup EXIT
-# Pre-clean in case a prior aborted run left scratch dirs behind.
-cleanup
+# Every relative path below is inside the scratch checkout.
+cd "$ROOT" || exit 1
 
 # Memo of already-rendered "<skill>|<agent>" pairs so the two OpenCode surfaces
 # do not pay for the same render twice. Mutated by check_surface, which
@@ -232,6 +247,32 @@ fi
 # Test 2 — dispatch contract for every templated skill x every agent surface
 # ============================================================================
 
+# rendered_dirs: the rendered dirs of $PROFILE under the working directory, over the
+# three agent roots. agent_skill_dir gives the exact generated name, so an
+# authoring dir that merely contains the profile's name is not one.
+rendered_dirs() {
+    local agent dir pattern
+    for agent in claude codex opencode; do
+        pattern="$(agent_skill_dir "$agent" "*" "$PROFILE")" || return 1
+        # shellcheck disable=SC2086  # a glob; agent roots hold no spaces
+        for dir in $pattern; do
+            if [[ -d "$dir" ]]; then printf '%s\n' "$dir"; fi
+        done
+    done
+}
+NAMES="$TMP_DIR/names"
+for SKILLS_ROOT in .claude/skills .agents/skills .opencode/skills; do
+    mkdir -p "$NAMES/$SKILLS_ROOT/choose-$PROFILE-profile"
+    : > "$NAMES/$SKILLS_ROOT/a-file-$PROFILE-"
+done
+mkdir -p "$NAMES/.claude/skills/x-$PROFILE-" "$NAMES/.agents/skills/x-$PROFILE-codex-" \
+    "$NAMES/.opencode/skills/x-$PROFILE-"
+assert_eq "rendered_dirs lists generated dirs only" \
+    ".claude/skills/x-$PROFILE- .agents/skills/x-$PROFILE-codex- .opencode/skills/x-$PROFILE-" \
+    "$(cd "$NAMES" || exit 1; rendered_dirs | tr '\n' ' ' | sed 's/ $//')"
+# So checks 3 and 4 can only be satisfied by this run's renders.
+assert_eq "the scratch checkout starts without rendered variants" "" "$(rendered_dirs)"
+
 echo ""
 echo "=== Test 2: dispatch contract (skill x surface, profile=$PROFILE) ==="
 for skill in "${SKILLS[@]}"; do
@@ -251,17 +292,17 @@ done
 #
 # A passing suite proves nothing unless a weakened contract actually breaks it.
 # Each control mutates a SCRATCH fixture only — never a committed file — so the
-# restore is `rm -rf` of the scratch dirs (trap cleanup EXIT), explicitly NOT
+# restore is a rewrite of the fixture in the scratch checkout, explicitly NOT
 # `git checkout`, which would also discard unrelated in-flight work.
 # ============================================================================
 
 echo ""
 echo "=== Test 3: negative controls ==="
 
-CTRL_CLAUDE_DIR="$PROJECT_DIR/.claude/skills/$CTRL"
-CTRL_CODEX_DIR="$PROJECT_DIR/.agents/skills/$CTRL"
-CTRL_OC_SKILL_DIR="$PROJECT_DIR/.opencode/skills/$CTRL"
-CTRL_OC_CMD="$PROJECT_DIR/.opencode/commands/$CTRL.md"
+CTRL_CLAUDE_DIR="$ROOT/.claude/skills/$CTRL"
+CTRL_CODEX_DIR="$ROOT/.agents/skills/$CTRL"
+CTRL_OC_SKILL_DIR="$ROOT/.opencode/skills/$CTRL"
+CTRL_OC_CMD="$ROOT/.opencode/commands/$CTRL.md"
 
 mkdir -p "$CTRL_CLAUDE_DIR" "$CTRL_CODEX_DIR" "$CTRL_OC_SKILL_DIR"
 
@@ -359,6 +400,19 @@ assert_eq "post-restore: fixture clean again [claude]" \
     "clean" "$(probe "$CTRL" "claude")"
 assert_eq "post-restore: fixture clean again [codex]" \
     "clean" "$(probe "$CTRL" "codex")"
+
+# ============================================================================
+# Isolation
+# ============================================================================
+
+# Checked while the fixtures exist: after cleanup a suite that wrote them into the
+# live trees would look the same. The first assertion proves the lister sees them.
+assert_contains "isolation: the fixtures are in the scratch checkout" \
+    ".claude/skills/$CTRL" "$(fixture_paths "$ROOT" "$CTRL")"
+assert_eq "isolation: the live skill trees are unchanged" "$LIVE_BEFORE" \
+    "$(fixture_state "$PROJECT_DIR" "$CTRL")"
+assert_contains "isolation: the renders are in the scratch checkout" \
+    ".claude/skills/$CTRL-$PROFILE-" "$(rendered_dirs)"
 
 # ============================================================================
 # Summary

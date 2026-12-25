@@ -2,6 +2,11 @@
 # test_skill_render.sh - Automated tests for t777_2:
 #   - .aitask-scripts/aitask_skill_render.sh (per-profile renderer + dispatch)
 #   - helper whitelist touchpoints for aitask_skill_render.sh
+#
+# Every fixture is written into a scratch checkout, and the copy's own scripts run
+# there. The live skill trees and profiles are only read: suites running beside
+# this one walk them, and a killed run must leave nothing behind in them.
+#
 # Run: bash tests/test_skill_render.sh
 
 set -e
@@ -19,6 +24,7 @@ TOTAL=0
 
 # Shared assertion helpers (see tests/lib/asserts.sh)
 . "$PROJECT_DIR/tests/lib/asserts.sh"
+. "$PROJECT_DIR/tests/lib/skill_checkout.sh"
 
 # --- Resolve Python interpreter ---
 
@@ -31,27 +37,35 @@ if ! "$PYTHON" -c 'import minijinja' 2>/dev/null; then
     exit 0
 fi
 
-RENDER="$PROJECT_DIR/.aitask-scripts/aitask_skill_render.sh"
+# The scripts run from the scratch checkout, where a relative interpreter path
+# would not resolve.
+PYTHON="$(project_path "$PYTHON")"
+export AIT_PYTHON="$PYTHON"
+clear_skill_env_overrides
 
-# --- Scratch workspace ---
+# --- Scratch checkout ---
 
 TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+ROOT="$TMP_DIR/checkout"
+skill_checkout_scripts "$PROJECT_DIR" "$ROOT" || { echo "FATAL: scratch checkout"; exit 1; }
 
-# Scratch skills under .claude/skills/ that the script will discover via
-# agent_authoring_template. Prefix _t777_2_test_ to make cleanup unambiguous.
+RENDER="$ROOT/.aitask-scripts/aitask_skill_render.sh"
+
+# Scratch skills that the renderer discovers via agent_authoring_template.
 TEST_SKILL_PREFIX="_t777_2_test_"
 
-cleanup() {
-    rm -rf "$TMP_DIR"
-    # Remove any scratch skill dirs (template authoring dirs + rendered output dirs).
-    # shellcheck disable=SC2115
-    rm -rf "$PROJECT_DIR"/.claude/skills/"${TEST_SKILL_PREFIX}"* \
-           "$PROJECT_DIR"/.agents/skills/"${TEST_SKILL_PREFIX}"* \
-           "$PROJECT_DIR"/.opencode/skills/"${TEST_SKILL_PREFIX}"*
-}
-trap cleanup EXIT
-# Pre-clean in case a prior aborted run left scratch dirs.
-cleanup
+# Scratch profile of Test 4.
+SCRATCH_PROFILE_NAME="_t777_2_test_profile"
+SCRATCH_PROFILE_REL="aitasks/metadata/profiles/${TEST_SKILL_PREFIX}testprofile.yaml"
+
+LIVE_BEFORE="$(fixture_state "$PROJECT_DIR" "$TEST_SKILL_PREFIX")" || { echo "FATAL: live fixture state"; exit 1; }
+# An older version of this suite may have left a live file of that name behind;
+# this run must not change it either way.
+LIVE_PROFILE_BEFORE="$(path_state "$PROJECT_DIR" "$SCRATCH_PROFILE_REL")" || { echo "FATAL: live fixture state"; exit 1; }
+
+# Every relative path below is inside the scratch checkout.
+cd "$ROOT" || exit 1
 
 # Resolve mtime portably for assertions inside the test.
 _t_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
@@ -101,22 +115,13 @@ fi
 
 # --- Test 4: Newer profile YAML mtime triggers re-render ---
 
-# Use a scratch profile YAML so the test does NOT touch the real fast.yaml mtime.
-SCRATCH_PROFILE_DIR="$PROJECT_DIR/aitasks/metadata/profiles"
-SCRATCH_PROFILE_FILE="${TEST_SKILL_PREFIX}testprofile.yaml"
-SCRATCH_PROFILE_PATH="$SCRATCH_PROFILE_DIR/$SCRATCH_PROFILE_FILE"
-SCRATCH_PROFILE_NAME="_t777_2_test_profile"
+# Use a scratch profile YAML so the test does not depend on the mtime of fast.yaml.
+SCRATCH_PROFILE_PATH="$ROOT/$SCRATCH_PROFILE_REL"
 cat > "$SCRATCH_PROFILE_PATH" <<EOF
 name: $SCRATCH_PROFILE_NAME
 description: scratch profile for test_skill_render.sh
 skip_task_confirmation: false
 EOF
-# Augment cleanup to also remove the scratch profile YAML.
-cleanup_with_profile() {
-    rm -f "$SCRATCH_PROFILE_PATH"
-    cleanup
-}
-trap cleanup_with_profile EXIT
 
 "$RENDER" "$SK1" --profile "$SCRATCH_PROFILE_NAME" --agent claude
 TARGET1_SCRATCH=".claude/skills/${SK1}-${SCRATCH_PROFILE_NAME}-/SKILL.md"
@@ -303,6 +308,7 @@ else
 fi
 
 # --- Test 18: whitelist touchpoints each have exactly one entry ---
+# Read from the live checkout: the scratch copy does not carry them.
 
 WL_FILES=(
     ".claude/settings.local.json"
@@ -312,11 +318,24 @@ WL_FILES=(
     "seed/opencode_config.seed.json"
 )
 for wlf in "${WL_FILES[@]}"; do
-    count=$(grep -c "aitask_skill_render" "$wlf" 2>/dev/null || echo 0)
+    count=$(grep -c "aitask_skill_render" "$PROJECT_DIR/$wlf" 2>/dev/null || echo 0)
     # macOS `grep -c` on missing pattern returns "0"; tr-strip just in case.
     count="$(echo "$count" | tr -d ' ')"
     assert_eq "whitelist entry count in $wlf" "1" "$count"
 done
+
+# --- Isolation ---
+
+# Checked while the fixtures exist: after cleanup a suite that wrote them into the
+# live trees would look the same. The first assertion proves the lister sees them.
+assert_contains "isolation: the fixtures are in the scratch checkout" \
+    ".claude/skills/$SK1" "$(fixture_paths "$ROOT" "$TEST_SKILL_PREFIX")"
+assert_eq "isolation: the live skill trees are unchanged" "$LIVE_BEFORE" \
+    "$(fixture_state "$PROJECT_DIR" "$TEST_SKILL_PREFIX")"
+assert_contains "isolation: the scratch profile is in the scratch checkout" \
+    "name: $SCRATCH_PROFILE_NAME" "$(cat "$ROOT/$SCRATCH_PROFILE_REL" 2>/dev/null || true)"
+assert_eq "isolation: the live profile of that name is unchanged" \
+    "$LIVE_PROFILE_BEFORE" "$(path_state "$PROJECT_DIR" "$SCRATCH_PROFILE_REL")"
 
 # --- Summary ---
 

@@ -27,23 +27,14 @@ TOTAL=0
 
 # Shared assertion helpers (see tests/lib/asserts.sh)
 . "$PROJECT_DIR/tests/lib/asserts.sh"
-. "$PROJECT_DIR/tests/lib/headless_release_fixture.sh"
+. "$PROJECT_DIR/tests/lib/skill_checkout.sh"
+clear_skill_env_overrides
 
 # The user's global/system excludes must not decide what is ignored here.
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
 
 # --- Resolve Python interpreter ---
-
-# project_path <path>: <path>, made absolute against the project root when it is
-# relative. Links are kept: a venv's python is a symlink, and following it would
-# leave the venv.
-project_path() {
-    case "$1" in
-        /*) printf '%s\n' "$1" ;;
-        *)  printf '%s\n' "$PROJECT_DIR/$1" ;;
-    esac
-}
 
 # The resolver tests a relative AIT_PYTHON against the working directory, which
 # is not the project root here.
@@ -63,97 +54,16 @@ export AIT_PYTHON="$PYTHON"
 
 # --- Scratch checkout ---
 
-# ait_headless_prerender_dirs, ait_headless_ancestor_state
-# shellcheck source=.aitask-scripts/lib/headless_prerenders.sh
-source "$PROJECT_DIR/.aitask-scripts/lib/headless_prerenders.sh"
-
 TEST_SKILL_PREFIX="_t777_4_test_"
-# The four stub surfaces' roots: the only places this suite writes fixtures.
-SURFACE_ROOTS=(.claude/skills .agents/skills .opencode/skills .opencode/commands)
-
-# Fixture names that suites write into the live skill trees. A copy taken while
-# one of them runs holds its fixtures, which are not this repository's skills.
-# Exact prefixes only: any other `_t<digits>` name is a skill to verify.
-FOREIGN_FIXTURE_PREFIXES=(
-    _t777_2_test_           # test_skill_render.sh
-    _t777_20_test_          # test_skill_rerender.sh
-    _t777_22_test_          # test_skill_render_uniform.sh, test_skill_template.sh
-    _t1317_ctrl             # test_skill_dispatch_contract.sh
-    "$TEST_SKILL_PREFIX"    # leftovers of killed runs of older versions of this suite
-)
-
-# drop_foreign_fixtures <root>: remove those fixtures from a scratch copy.
-drop_foreign_fixtures() {
-    local root="$1" surface prefix
-    for surface in "${SURFACE_ROOTS[@]}"; do
-        for prefix in "${FOREIGN_FIXTURE_PREFIXES[@]}"; do
-            rm -rf -- "${root:?}/$surface/$prefix"* || return 1
-        done
-    done
-}
-
-# carry_symlinks <src> <dst>: hr_build_release_checkout skips symlinks, but the
-# verifier's orphan guard counts them (dangling ones too) in the committed
-# headless prerender dirs. Recreate those as they are, so the verifier judges
-# them. Refuse any other symlink under the skill trees: recreated, it could route
-# this suite's fixture writes and cleanup outside the copy; dropped, it could
-# hide a wrapper from the parity check. Each link is also added to <dst>'s index:
-# the guard lists tracked and not-ignored files, so a tracked link that matches an
-# ignore rule would be invisible to it as an untracked one.
-carry_symlinks() {
-    local src="$1" dst="$2" dirs list f d inside state
-    dirs="$(ait_headless_prerender_dirs)"
-    [[ -n "$dirs" ]] || { echo "FATAL: no headless prerender dir list" >&2; return 1; }
-    list="$(mktemp "$TMP/links.XXXXXX")" || return 1
-    git -C "$src" ls-files -z -co --exclude-standard -- .claude/skills .agents/skills .opencode \
-        > "$list" || { echo "FATAL: cannot list the skill trees of $src" >&2; return 1; }
-    while IFS= read -r -d '' f; do
-        [[ -L "$src/$f" ]] || continue
-        inside=""
-        while IFS= read -r d; do
-            [[ "$f" != "${d%/}/"* ]] || inside=1
-        done <<< "$dirs"
-        if [[ -z "$inside" ]]; then
-            echo "FATAL: unsupported symlink: $f" >&2
-            return 1
-        fi
-        if ! state="$(ait_headless_ancestor_state "$dst" "$f")" || [[ -e "$dst/$f" || -L "$dst/$f" ]]; then
-            echo "FATAL: cannot recreate symlink: $f (${state:-path is taken})" >&2
-            return 1
-        fi
-        if ! mkdir -p "$dst/$(dirname "$f")" || ! cp -P "$src/$f" "$dst/$f" \
-            || ! git --literal-pathspecs -C "$dst" add -f -- "$f"; then
-            echo "FATAL: cannot recreate symlink: $f" >&2
-            return 1
-        fi
-    done < "$list"
-}
-
-# fixture_paths <root>: this suite's fixtures under <root>'s four surfaces.
-fixture_paths() {
-    local surface p
-    for surface in "${SURFACE_ROOTS[@]}"; do
-        for p in "$1/$surface/$TEST_SKILL_PREFIX"*; do
-            if [[ -e "$p" || -L "$p" ]]; then printf '%s\n' "${p#"$1"/}"; fi
-        done
-    done
-}
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 ROOT="$TMP/checkout"
 
-# Tracked and untracked-not-ignored files, uncommitted edits included, plus the
-# project's ignore rules and the live shipped profiles the verifier reads.
-hr_build_release_checkout "$PROJECT_DIR" "$ROOT" || { echo "FATAL: scratch checkout"; exit 1; }
-cp "$PROJECT_DIR/.gitignore" "$ROOT/.gitignore"
-mkdir -p "$ROOT/aitasks/metadata/profiles"
-cp "$PROJECT_DIR"/aitasks/metadata/profiles/*.yaml "$ROOT/aitasks/metadata/profiles/"
-carry_symlinks "$PROJECT_DIR" "$ROOT" || { echo "FATAL: copying symlinks"; exit 1; }
-drop_foreign_fixtures "$ROOT" || { echo "FATAL: dropping other suites' fixtures"; exit 1; }
+skill_checkout_full "$PROJECT_DIR" "$ROOT" || { echo "FATAL: scratch checkout"; exit 1; }
 
 VERIFY="$ROOT/.aitask-scripts/aitask_skill_verify.sh"
-LIVE_BEFORE="$(fixture_paths "$PROJECT_DIR")"
+LIVE_BEFORE="$(fixture_state "$PROJECT_DIR" "$TEST_SKILL_PREFIX")" || { echo "FATAL: live fixture state"; exit 1; }
 
 # Every relative path below is inside the scratch checkout.
 cd "$ROOT" || exit 1
@@ -161,7 +71,7 @@ cd "$ROOT" || exit 1
 # Remove this suite's fixtures from the scratch checkout, between test cases.
 reset_fixtures() {
     local surface
-    for surface in "${SURFACE_ROOTS[@]}"; do
+    for surface in "${SKILL_SURFACE_ROOTS[@]}"; do
         rm -rf -- "${ROOT:?}/$surface/$TEST_SKILL_PREFIX"*
     done
 }
@@ -289,6 +199,82 @@ for LINKED in .opencode/commands .claude/skills/some-skill "$PRE_DIR"; do
         "$(ls -A "$TMP/$CASE-external"):$(cat "$TMP/$CASE-external/${TEST_SKILL_PREFIX}sentinel.md")"
 done
 
+# Fixtures that a killed run of an older suite left in the live trees: not copied
+# as skills, and not touched where they are.
+_link_repo stale
+STALE="$TMP/stale"
+for SK in real-skill _t1317_ctrl _t777_2_test_x; do
+    mkdir -p "$STALE/.claude/skills/$SK"
+    echo "# $SK" > "$STALE/.claude/skills/$SK/SKILL.md.j2"
+done
+mkdir -p "$STALE/aitasks/metadata/profiles"
+echo 'name: real' > "$STALE/aitasks/metadata/profiles/real.yaml"
+echo 'name: stale' > "$STALE/aitasks/metadata/profiles/_t777_2_test_testprofile.yaml"
+: > "$STALE/.gitignore"
+STALE_BEFORE="$(fixture_state "$STALE" "")" || { echo "FATAL: stale fixture state"; exit 1; }
+RC=0; skill_checkout_full "$STALE" "$TMP/stale-out" || RC=$?
+assert_exit_zero_rc "test 0: a source with stale fixtures → copied" "$RC"
+assert_eq "test 0: ... only the real skill is in the copy" ".claude/skills/real-skill" \
+    "$(fixture_paths "$TMP/stale-out" "")"
+assert_eq "test 0: ... and only the real profile" "real.yaml" \
+    "$(ls "$TMP/stale-out/aitasks/metadata/profiles")"
+assert_eq "test 0: ... and the source keeps its stale skills" "$STALE_BEFORE" "$(fixture_state "$STALE" "")"
+assert_file_exists "test 0: ... and its stale profile" \
+    "$STALE/aitasks/metadata/profiles/_t777_2_test_testprofile.yaml"
+
+# The filter must not depend on the sourcing suite: an empty prefix would match
+# every skill. Run it from a shell that sets none of this suite's variables.
+# _drop_in_fresh_shell <root> [<extra prefix>]
+_drop_in_fresh_shell() {
+    env -u TEST_SKILL_PREFIX PROJECT_DIR="$PROJECT_DIR" bash -c '
+        . "$PROJECT_DIR/tests/lib/skill_checkout.sh"
+        root="$1"; shift
+        FOREIGN_FIXTURE_PREFIXES+=("$@")
+        drop_foreign_fixtures "$root"' _ "$@"
+}
+DROP="$TMP/drop"
+mkdir -p "$DROP/.claude/skills/real-skill" "$DROP/.claude/skills/${TEST_SKILL_PREFIX}x" \
+    "$DROP/.opencode/commands" "$DROP/aitasks/metadata/profiles"
+: > "$DROP/.opencode/commands/real-skill.md"
+: > "$DROP/aitasks/metadata/profiles/real.yaml"
+DROP_LISTING="$(cd "$DROP" && find . | LC_ALL=C sort)"
+RC=0; OUT="$(_drop_in_fresh_shell "$DROP" "" 2>&1)" || RC=$?
+assert_exit_nonzero_rc "test 0: an empty fixture prefix → refused" "$RC"
+assert_contains "test 0: ... naming the reason" "unsafe fixture prefix" "$OUT"
+assert_eq "test 0: ... before anything is deleted" "$DROP_LISTING" "$(cd "$DROP" && find . | LC_ALL=C sort)"
+RC=0; _drop_in_fresh_shell "$DROP" || RC=$?
+assert_exit_zero_rc "test 0: the filter runs without this suite's variables" "$RC"
+assert_eq "test 0: ... real skill and command stay, the fixture goes" \
+    ".claude/skills/real-skill .opencode/commands/real-skill.md" \
+    "$(fixture_paths "$DROP" "" | tr '\n' ' ' | sed 's/ $//')"
+assert_file_exists "test 0: ... and the real profile stays" "$DROP/aitasks/metadata/profiles/real.yaml"
+
+# fixture_state must see every change and never pass off a failed read as a state.
+_compare() { if [[ "$1" == "$2" ]]; then echo same; else echo different; fi; }
+STATE="$TMP/state"
+STATE_FILE="$STATE/.claude/skills/x/two"$'\n'"lines"
+mkdir -p "$STATE/.claude/skills/x"
+echo one > "$STATE_FILE"
+ln -s a "$STATE/.claude/skills/x/link"
+STATE_ONE="$(fixture_state "$STATE" x)" || { echo "FATAL: fixture_state"; exit 1; }
+echo two > "$STATE_FILE"
+STATE_TWO="$(fixture_state "$STATE" x)" || { echo "FATAL: fixture_state"; exit 1; }
+assert_eq "test 0: fixture_state sees an overwrite of a file with a newline in its name" \
+    different "$(_compare "$STATE_ONE" "$STATE_TWO")"
+ln -sfn b "$STATE/.claude/skills/x/link"
+assert_eq "test 0: ... and a link's new target" different \
+    "$(_compare "$STATE_TWO" "$(fixture_state "$STATE" x)")"
+RC=0; OUT="$(cksum() { return 1; }; fixture_state "$STATE" x 2>/dev/null)" || RC=$?
+assert_exit_nonzero_rc "test 0: ... a file that cannot be read → failure" "$RC"
+assert_not_contains "test 0: ... and no complete state" "complete" "$OUT"
+# No fixture before, and a surface that cannot be listed after: both list nothing.
+STATE_NONE="$(fixture_state "$STATE" absent)" || { echo "FATAL: fixture_state"; exit 1; }
+: > "$STATE/.agents"
+RC=0; OUT="$(fixture_state "$STATE" absent 2>/dev/null)" || RC=$?
+assert_exit_nonzero_rc "test 0: ... a surface that cannot be listed → failure" "$RC"
+assert_eq "test 0: ... which does not equal the state without fixtures" different \
+    "$(_compare "$STATE_NONE" "$OUT")"
+
 # --- Test 1: baseline repository templates verify cleanly ---
 
 set +e
@@ -372,9 +358,9 @@ assert_contains_ci "test 4: stdout reports 'OK'" "aitask_skill_verify.sh: OK" "$
 # Checked while the fixture exists: after cleanup a suite that wrote it into the
 # live trees would look the same. The first assertion proves the lister sees it.
 assert_eq "test 4: the fixture is in the scratch checkout, on 4 surfaces" "4" \
-    "$(fixture_paths "$ROOT" | wc -l | tr -d ' ')"
+    "$(fixture_paths "$ROOT" "$TEST_SKILL_PREFIX" | wc -l | tr -d ' ')"
 assert_eq "test 4: the live skill trees hold no fixture of this run" "$LIVE_BEFORE" \
-    "$(fixture_paths "$PROJECT_DIR")"
+    "$(fixture_state "$PROJECT_DIR" "$TEST_SKILL_PREFIX")"
 
 # --- Test 4b (t1325): the OpenCode skill-dir surface is load-bearing ---
 # Negative control for Test 4: starting from the passing 4-surface fixture,
