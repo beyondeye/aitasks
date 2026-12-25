@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [tests]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 600
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-23 17:46
-updated_at: 2026-12-24 19:25
+updated_at: 2026-12-25 13:05
+completed_at: 2026-12-25 13:05
+archival_id: arc_3c93db7ebb6ccdb1
 ---
 
 ## Origin
@@ -44,3 +46,14 @@ Run each suite in a scratch checkout, as `tests/test_skill_verify.sh` does: `hr_
 > **✅ gate:review_requested** run=2026-12-24T17:59:39Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-25T11:03:21Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-25T11:05:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:44557430eb5ecb34
+
+> **✅ gate:risk_evaluated** run=2026-12-25T11:05:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2634/risk_evaluated_2026-12-25T11:05:06Z-risk_evaluated-a1.log`
