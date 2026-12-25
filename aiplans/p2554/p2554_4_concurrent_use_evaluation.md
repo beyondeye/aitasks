@@ -180,3 +180,31 @@ None identified.
 
 ### Planned mitigations
 - timing: pre-phase | name: rehearse_guided_session | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: the guided session happens only once | desc: Run the whole guided session with plain shells instead of agents before any live turn
+
+## Final Implementation Notes
+
+### Expansion decision
+
+- **Decision: expand.** The user's answer, word for word: "Expand (Recommended)", given on 2026-12-25 at the Step 8 review.
+- **The question was:** what should happen with the remaining work, t2554_5 (Codex and OpenCode adapters) and t2554_6 (coordination and retrospective)? The options were *Expand* ("t2554_5 and t2554_6 may proceed as planned"), *Revise and repeat* and *Pause*. Expand was marked as the agent's recommendation.
+- **Evidence shown with it:** 11 of 12 agent sessions named the right task for the shared file. The command printed 60 names, none wrong, from 20 independent session and file pairs. The person named 0 of 3 tasks with Git alone and 2 of 3 with the command. The hook adds about 160 ms per edit. 21 of 24 agreed turns were spent.
+- **Stated as not shown:** whether agents run the command without being told, and how people read a `probably`.
+- No wrong writer was printed, so no support decision was needed first.
+- Full evidence: `aidocs/framework/edit_attribution_evaluation.md`.
+
+### Notes
+
+- **Actual work done:** All 11 steps and the rehearsal. The trial code is `tests/lib/edit_field_trial.py`, with scenarios `field`, `field_more`, `field_dest`, `field_guided` and `cost`. `edit_hook_live.py` and `edit_hook_probe.py` got the turn budget, `--model`, `leave=True`, a longer hold and a marker for a hold that ran out. The report and the changes to the feasibility report and the harness README are written.
+- **Deviations from plan:** The scenarios are in their own file instead of `edit_hook_live.py`. The guided session ran twice: the first one stopped after one answer, because the window showed an example task number that looked like an answer. It counts as missing, and its two turns are in the total. The agents' prompt now asks for a task's full number, after one answer gave the parent's number. That answer stays scored as wrong.
+- **Files added during implementation:** `tests/lib/edit_field_trial.py`
+- **Issues encountered:** The first session ended before the review. A second one took over the uncommitted work, spent no turns, recomputed every figure from the saved results, read all agent answers again and re-ran the offline tests. The question window could detach the tmux session that a test was started from. It now acts only on the trial's own tmux server, and a test covers that.
+- **Key decisions:** Wrong writers are judged in every run, valid or not, from each session's own transcript, process and lock. An answer earns credit only after a lookup that supports it. The offline tests run every scenario with a scripted agent through the real hook, locks and command.
+- **Verification results:** `test_edit_hook_probe.sh` 259 passed, `test_who_edits.sh` 48 passed, `test_edit_observations` 39 passed. Shellcheck reports only the five "not following" notes it already had. No guard change in any live run, no trial lock or commit in this repository, and no new scratch record in the real `~/.claude.json` (one before and after, from an older trial).
+- **Documentation review:** `aidocs/framework/edit_attribution_evaluation.md` and `aidocs/framework/edit_hook_feasibility.md`: prose ok, reader not-run(untagged), claims ok, one level finding each (no `depth`), left as it is because contributor pages carry no frontmatter. No page was deleted or renamed.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:**
+  - t2554_5: `field:<agent>` and the scoring work on Claude transcripts (`session_log`). Another agent needs its own reader. Judge names with `writer_rows` and keep the check that a wrong name stops the batch.
+  - t2554_5: the cost method (on and off in the same launch mode, a stored record as proof for every timed edit) can be reused. Figures from different launch modes cannot be compared.
+  - t2554_6: open questions are whether anyone runs the command unprompted, whether a declared-only row is understood (the person did not name that task), and how `probably` is read.
+  - t2554_6: while any `PostToolUse` hook runs, Claude Code reports another session's edit as the work of a formatter. The user guide may need to say so.
+  - The raw results are not in the repository and were only in a temporary folder.
