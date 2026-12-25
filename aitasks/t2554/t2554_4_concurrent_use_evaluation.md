@@ -16,7 +16,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-24 19:25
+updated_at: 2026-12-25 13:00
 ---
 
 ## Context
