@@ -33,3 +33,11 @@ The lint exists because an unguarded `cd` that fails leaves a test running in th
 ## Suggested fix
 
 Give each reported `cd` the guarded form from `aidocs/framework/testing_conventions.md`, and call `enter_scratch_cwd` (`tests/lib/scratch_cwd.sh`) first in the five suites that lack it. Do not loosen the scanner unless a reported line is shown to be safe. Run each edited suite as well as the lint.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2634** id=2026-12-25T11:13:45Z.4b1ac664696b97898797070f from=t2634 at=2026-12-25T11:13:45Z base=6b9dc18effd4a3f9401defeb94d1299fdf9de8b6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context, found while assessing this task's priority on 2025-12-25 style
+> | evidence from the current tree. It corrects parts of the task body.
