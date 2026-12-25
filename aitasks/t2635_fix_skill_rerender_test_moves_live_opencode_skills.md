@@ -78,6 +78,8 @@ Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since 
 > | - If t2635's plan or notes list tests/test_skill_verify.sh as a file it commits,
 > |   that part is out of date.
 
+> **👁 note:read** id=2026-12-25T11:15:52Z.8694d1eb6527f8b979ca1c1c by=t2635 at=2026-12-25T11:15:52Z mode=explicit ids=2026-12-25T11:04:56Z.55cbaf1d7cbe1ea04ce0dd5a
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
