@@ -41,3 +41,34 @@ Give each reported `cd` the guarded form from `aidocs/framework/testing_conventi
 >
 > | Advisory context, found while assessing this task's priority on 2025-12-25 style
 > | evidence from the current tree. It corrects parts of the task body.
+
+> **✉ note:t2634** id=2026-12-25T11:13:55Z.21d760b183ac8fa9e13835fc from=t2634 at=2026-12-25T11:13:55Z base=6b9dc18effd4a3f9401defeb94d1299fdf9de8b6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory context, found while assessing this task's priority on 2026-12-25.
+> | This replaces note 2026-12-25T11:13:45Z.4b1ac664696b97898797070f, which was sent
+> | unfinished by mistake: ignore that one.
+> | 
+> | 1. The task body overstates the danger. It says an unguarded cd that fails
+> |    usually leaves the test running in this checkout. For the lines reported now,
+> |    that does not seem to be the case:
+> |    - The nine test files with cd violations call enter_scratch_cwd first, so they
+> |      start in an empty, read-only directory. tests/lib/integration_fixture.sh
+> |      does not, but every test found sourcing it does. A stray write there should
+> |      fail with EACCES (not when run as root).
+> |    - tests/test_task_worktree_helper.sh:485 returns to PROJECT_DIR, but only
+> |      prints its summary after that.
+> |    - The five files without enter_scratch_cwd looked safe at the lines read:
+> |      guarded, or confined to a subshell. test_who_edits.sh, for example, moves to
+> |      its own temp dir with `|| exit 1`.
+> |    Not checked: only the reported lines and their surroundings were read, not
+> |    every test in full.
+> | 
+> | 2. What the failure costs: while the lint is always red, a new and really
+> |    dangerous cd would go unnoticed.
+> | 
+> | 3. The violations are recent. A t2535 note on t2296 says the lint passed 92/92
+> |    on 2026-12-15. On 2026-12-25 it gave 90/92, with 15 files reported.
+> | 
+> | 4. Small overlap with t2296: its third item is an older failure of this same lint
+> |    (tests/test_issue_update_ledger.sh:231). That t2535 note says t2308 already
+> |    fixed it, and the lint output of 2026-12-25 does not list that file.
