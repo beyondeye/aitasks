@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: low
+risk_goal_achievement: medium
 effort: medium
 depends: [t2554_3, 2611]
 issue_type: test
@@ -101,6 +103,8 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - The changes made during review were tested offline only; no live run has used the committed version. Each live run needs the user's consent for its turns.
 
 > **👁 note:read** id=2026-12-23T15:46:47Z.34549d8b06e8052c53a8cf5d by=t2554_4 at=2026-12-23T15:46:47Z mode=explicit ids=2026-12-17T10:02:26Z.f8863ee56751d6e247e35821,2026-12-22T08:04:43Z.6c290727cf978caec6fdbc07,2026-12-22T20:57:13Z.bff24bf00b78f2e2ed295675
+
+> **👁 note:read** id=2026-12-25T10:59:57Z.faf34b7cfaabd0b62c9d0879 by=t2554_4 at=2026-12-25T10:59:57Z mode=explicit ids=2026-12-23T15:38:11Z.29b8efecde206cf25ea44868
 
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
