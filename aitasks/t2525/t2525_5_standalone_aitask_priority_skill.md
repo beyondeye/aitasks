@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: low
+risk_goal_achievement: medium
 effort: high
 depends: [t2525_1]
 issue_type: feature
@@ -139,3 +141,5 @@ description's producer name.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-25T06:13:46Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-25T06:58:35Z status=pass attempt=1 type=human
