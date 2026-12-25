@@ -76,3 +76,19 @@ Afterwards: Step 9 (Post-Implementation) for gates, archival and push.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-24 19:37)
+- **Requested by user:** The extraction took the physical line above the fallback, so a commented-out copy of the list made the check pass although `trail` was no longer listed. Skip comment and blank lines, and verify that negative case with the others.
+- **Changes made:** The `awk` extraction ignores blank and comment lines. The match is also limited to the text before the arm's first `)`, so a trailing comment on the arm cannot satisfy it either. Verified on eleven variants of `ait`: the six planned ones, a commented copy (with and without a blank line after it), the whole arm commented out, a trailing comment, and a comment between the arm and the fallback.
+- **Files affected:** `tests/test_trail_command.sh`
+
+## Final Implementation Notes
+- **Actual work done:** `tests/test_trail_command.sh` finds the update-check skip list as the last active line above the `*) check_for_updates ;;` fallback, and matches `trail` as a whole entry in any position of that `case` arm. The test reports 113 passed, 0 failed.
+- **Deviations from plan:** The extraction also ignores comment and blank lines, and the match stops at the arm's first `)` (Change Request 1).
+- **Files added during implementation:** None
+- **Issues encountered:** The planned extraction printed the physical line above the fallback, so a commented-out copy of the list could satisfy the check. Fixed in review.
+- **Key decisions:** The list is located by its role in the dispatcher, not by its entries. If the `case` is restructured so that nothing is found, the assertion fails.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
