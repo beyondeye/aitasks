@@ -42,3 +42,5 @@ Match `trail` as a whole entry anywhere in the list, for example `\|trail(\||\))
 > **✅ gate:plan_approved** run=2026-12-24T17:31:38Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-24T17:32:02Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-25T10:32:41Z status=pass attempt=1 type=human
