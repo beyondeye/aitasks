@@ -86,6 +86,7 @@ from textual.screen import Screen  # noqa: E402
 from textual.widgets import Markdown, OptionList, Static, TextArea  # noqa: E402
 from textual.widgets.option_list import Option  # noqa: E402
 
+import frozen_processing as fp  # noqa: E402
 import frozen_sitrep  # noqa: E402
 import sitrep_cli  # noqa: E402
 import sitrep_harvest as sh  # noqa: E402
@@ -344,7 +345,7 @@ class ItemDetailScreen(_OpenLinkMixin, ShortcutsMixin, GuardedDismissMixin, Scre
         if about:
             lines.append(_field("About", about))
         for src in self._frozen:
-            lines.append(_field("Frozen", frozen_sitrep.describe_source(src)))
+            lines.append(_field("Frozen", fp.describe_source(src)))
         meta = self._task_meta
         if meta is False:
             lines.append(_field("Task", "task file not found"))

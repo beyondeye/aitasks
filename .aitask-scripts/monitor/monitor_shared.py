@@ -32,6 +32,7 @@ import agent_sessions  # noqa: E402
 # A frozen agent's sitrep state (t2337): the advisory "drop ok" badge, derived
 # off the event loop by one coalesced background pass (see AgentMarksMixin).
 import frozen_sitrep  # noqa: E402
+from frozen_drop_line import ProcessingLine  # noqa: E402
 # The ONE authority for follow-up glyphs and colours (t1468_1), shared with the
 # board's card marker — imported, never mirrored (t1468_5).
 from followup_kinds import marker_for  # noqa: E402
@@ -1270,6 +1271,16 @@ class AgentMarksMixin:
         if snap.frozen_sitrep not in FROZEN_SITREP_BADGES:
             return frozen_sitrep.UNKNOWN
         return snap.frozen_sitrep
+
+    def _drop_status_line(self, snap) -> ProcessingLine:
+        """The advisory line of ``k``'s drop confirm. The snapshot's badge goes
+        in only when it says the drop is ok, and the line shows it only beside
+        its own fresh "eligible" with nothing unknown."""
+        state = self._frozen_sitrep_state(snap)
+        badge = (frozen_sitrep_badge_text(state)
+                 if state in frozen_sitrep.SAFE_STATES else "")
+        return ProcessingLine(snap.frozen_record_id, badge=badge,
+                              id="freeze-status")
 
     def _is_frozen(self, snap: PaneSnapshot) -> bool:
         """Whether this snapshot is a frozen agent's stand-in (t1705_7).
@@ -3862,6 +3873,7 @@ class FreezeConfirmDialog(ModalScreen):
     #freeze-header { text-style: bold; color: $accent; margin: 0 0 1 0; }
     FreezeConfirmDialog.-destructive #freeze-header { color: $error; }
     #freeze-details { margin: 0 0 1 0; }
+    #freeze-body { height: auto; max-height: 45vh; margin: 0 0 1 0; }
     #freeze-buttons {
         width: 100%; height: auto; layout: horizontal; align: center middle;
     }
@@ -3870,11 +3882,21 @@ class FreezeConfirmDialog(ModalScreen):
 
     def __init__(self, title: str, body: str | Content, *,
                  confirm_label: str = "Freeze",
-                 destructive: bool = False) -> None:
+                 destructive: bool = False,
+                 status_line: "ProcessingLine | None" = None,
+                 focus_cancel: bool = False) -> None:
         """``body`` is markup, or a ``Content`` when it names user text (a
         window name): build that with ``Content.from_markup(template,
-        **variables)`` so the name is never parsed (t2017)."""
+        **variables)`` so the name is never parsed (t2017).
+
+        ``status_line`` is placed under the body, and both then scroll: the line
+        grows after the dialog is up, and the buttons must stay on the screen.
+        ``focus_cancel`` starts the focus on Cancel instead of the affirmative
+        button."""
         super().__init__()
+        self._status_line = status_line
+        if focus_cancel:
+            self.AUTO_FOCUS = "#btn-cancel"
         self._title = title
         self._body = body
         self._confirm_label = confirm_label
@@ -3885,7 +3907,12 @@ class FreezeConfirmDialog(ModalScreen):
     def compose(self) -> ComposeResult:
         with Container(id="freeze-dialog"):
             yield Static(f"[bold]{escape(self._title)}[/]", id="freeze-header")
-            yield Static(self._body, id="freeze-details")
+            if self._status_line is None:
+                yield Static(self._body, id="freeze-details")
+            else:
+                with VerticalScroll(id="freeze-body"):
+                    yield Static(self._body, id="freeze-details")
+                    yield self._status_line
             with Container(id="freeze-buttons"):
                 yield Button(
                     self._confirm_label,

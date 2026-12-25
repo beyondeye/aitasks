@@ -49,6 +49,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "board"))
+# Appended, not prepended: a test helper must never shadow a production module.
+sys.path.append(str(REPO_ROOT / "tests" / "lib"))
 
 # Neither app is run against a real tmux here; scrub the ambient env (t1240).
 os.environ.pop("TMUX", None)
@@ -74,6 +76,7 @@ from monitor.monitor_core import (  # noqa: E402
     PaneCategory, PaneSnapshot, TaskInfo, TmuxPaneInfo,
 )
 from monitor.tmux_control import TmuxControlState  # noqa: E402
+from scratch_registry import setUpModule, tearDownModule  # noqa: E402,F401
 
 SESSION = "demo"
 OPEN, CLOSE = "[", "]"

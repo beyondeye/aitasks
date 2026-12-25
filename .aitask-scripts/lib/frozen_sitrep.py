@@ -499,59 +499,6 @@ class FrozenSitrepTracker:
         return candidate
 
 
-# --- wording -------------------------------------------------------------------
-
-#: At most this many ids are named in one `describe` line; the rest are counted.
-#: The line sits in the 40-column minimonitor's `h` dialog, so it stays short.
-_MAX_NAMED = 3
-
-
-def _named(parts: list) -> str:
-    if len(parts) <= _MAX_NAMED:
-        return ", ".join(parts)
-    return ", ".join(parts[:_MAX_NAMED]) + f" +{len(parts) - _MAX_NAMED} more"
-
-
-def _cids(pairs, *, open_only: bool = False) -> str:
-    return _named([c for c, s in pairs if not open_only or s in _OPEN_ITEM_STATES])
-
-
-def describe(st: FrozenSitrepState) -> str:
-    """The long wording for the `h` dialog. Never calls ``unknown`` safe."""
-    s = st.state
-    if s == UNHARVESTED:
-        return ("not harvested yet — Drop harvests it first and keeps the "
-                "agent if that fails")
-    if s == NOTHING:
-        return "harvested — safe to drop; nothing to triage"
-    if s == TRIAGE_OPEN:
-        return ("harvested — safe to drop; follow-ups still to triage "
-                f"({_cids(st.triage, open_only=True)})")
-    if s == TRIAGED:
-        return f"harvested — safe to drop; follow-ups triaged ({_cids(st.triage)})"
-    if s == CLOSED:
-        parts = [f"{c} {state}" for c, state in st.triage]
-        parts += [f"{c} review {state}" for c, state in st.review]
-        return ("harvested — safe to drop; linked sitrep items closed "
-                f"({_named(parts)})")
-    if s == REVIEW_PENDING:
-        return ("harvested — safe to drop (raw output kept); review pending "
-                f"({_cids(st.review, open_only=True)})")
-    if s == UNLINKED:
-        return ("harvested — safe to drop; triage link not recorded yet (the "
-                "next maintenance harvest records it)")
-    return f"sitrep state unknown ({st.reason or 'unreadable'})"
-
-
-def describe_record(record_id: str, sessions_path=None) -> str:
-    """A one-shot fresh derivation, described. Best effort: ``""`` on failure."""
-    try:
-        st = FrozenSitrepTracker(sessions_path).states([record_id])[record_id]
-        return describe(st)
-    except Exception:  # noqa: BLE001 - dialog decoration only
-        return ""
-
-
 # --- the reverse index (t2350) ----------------------------------------------------
 
 @dataclass(frozen=True)
@@ -660,24 +607,3 @@ def verify_source(store_dir: str, num: int, record_id: str, instance,
         return ""
     except Exception:  # noqa: BLE001 - an unproven source is never typed
         return VERIFY_ERROR
-
-
-def describe_source(src: FrozenSource) -> str:
-    """The sitrep TUI's details line for one source. Display only: it names the
-    two ways to drop the agent and does neither.
-
-    The fallback is `ait frozenagent` LIST mode (open with Enter, drop with
-    `k`), which works with no monitor card and does not stamp the pane it runs
-    in -- never `ait frozenagent --record <id>`, which stamps its own pane as
-    the record's stand-in. The keys named are those TUIs' defaults.
-    """
-    who = src.window or src.record_id
-    bits = [f"t{src.task_id}"] if src.task_id else []
-    if src.frozen_at:
-        bits.append(f"frozen {src.frozen_at}")
-    head = f"{who} ({', '.join(bits)})" if bits else who
-    kept = " (raw output kept)" if src.state.state == REVIEW_PENDING else ""
-    return (f"{head} is still frozen — harvested, safe to drop{kept}. Drop it "
-            "with  h  (Harvest) on its card in ait monitor / minimonitor; if the "
-            "card is missing (e.g. after a tmux restart), run  ait frozenagent , "
-            "open it (Enter) and press  k  (Drop).")

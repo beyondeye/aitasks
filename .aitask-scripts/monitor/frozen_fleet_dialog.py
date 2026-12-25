@@ -41,6 +41,7 @@ from textual.containers import Container, VerticalScroll  # noqa: E402
 from textual.content import Content  # noqa: E402
 from textual.widgets import Markdown, Static  # noqa: E402
 
+from frozen_drop_line import ProcessingLine  # noqa: E402
 from guarded_dismiss import GuardedModalScreen  # noqa: E402
 from mark_glyphs import mark_markup  # noqa: E402
 from monitor.monitor_shared import (  # noqa: E402
@@ -1186,7 +1187,9 @@ class FrozenDetailModal(GuardedModalScreen):
 
     Every field in full — the list clips them at 40 columns — and, for a
     record with a task, the task's full description, read by ``body_loader``
-    off the UI thread once the dialog is up. It dismisses ``None`` and the
+    off the UI thread once the dialog is up. ``status_line`` is a record's
+    ``Processing`` field; it reads on its own, so a record with no task or no
+    task file has it too. It dismisses ``None`` and the
     list puts the focus back on the row it was opened from.
     """
 
@@ -1221,11 +1224,13 @@ class FrozenDetailModal(GuardedModalScreen):
                  fields: Sequence[tuple[str, Text]], *,
                  body_loader: "Callable[[], TaskBody] | None" = None,
                  heading_for: "Callable[[str], str] | None" = None,
+                 status_line: "ProcessingLine | None" = None,
                  ) -> None:
         super().__init__()
         self._heading = heading
         self._fields = list(fields)
         self._body_loader = body_loader
+        self._status_line = status_line
         #: Heading for a title, to re-head the view from the body's own read.
         self._heading_for = heading_for
 
@@ -1238,6 +1243,10 @@ class FrozenDetailModal(GuardedModalScreen):
                     yield Static(value, classes="frozen-detail-value",
                                  id="frozen-detail-title"
                                  if label == "Title" else None)
+                if self._status_line is not None:
+                    yield Static(Text("Processing"),
+                                 classes="frozen-detail-label")
+                    yield self._status_line
                 if self._body_loader is not None:
                     yield Static(Text("Task description"),
                                  classes="frozen-detail-label",
@@ -1438,11 +1447,12 @@ class FrozenFleetModal(GuardedModalScreen):
     def show_detail(self, row: _FleetRow) -> None:
         """``Enter`` — the row's full detail. On close the focus goes back to
         ``row``, the row it was opened from, whatever focus did meanwhile."""
-        loader = heading_for = None
+        loader = heading_for = status_line = None
         if isinstance(row, _FleetRecordRow):
             rec = row.record
             heading, fields = record_detail(rec, row.title,
                                             row.short_id, self._current_root)
+            status_line = self._status_line(rec.id, rec.frozen_at)
             if rec.task_id and rec.root:
                 def loader(root=rec.root, task_id=rec.task_id):
                     return self._load_task_body(root, task_id)
@@ -1454,6 +1464,7 @@ class FrozenFleetModal(GuardedModalScreen):
         elif isinstance(row, _FleetErrorRow):
             heading, fields = error_detail(row.rid, row.reason, row.short_id,
                                            row.root)
+            status_line = self._status_line(row.rid)
         else:
             return
 
@@ -1464,7 +1475,16 @@ class FrozenFleetModal(GuardedModalScreen):
 
         self.app.push_screen(
             FrozenDetailModal(heading, fields, body_loader=loader,
-                              heading_for=heading_for), restore)
+                              heading_for=heading_for,
+                              status_line=status_line), restore)
+
+    @staticmethod
+    def _status_line(rid: str, frozen_at: str = "") -> ProcessingLine:
+        """A record's ``Processing`` field. The census is older than this view:
+        a record frozen again since reads as changed, not as this row's."""
+        return ProcessingLine(rid, expect_frozen_at=frozen_at,
+                              id="frozen-detail-processing",
+                              classes="frozen-detail-value")
 
     def toggle_row(self, row: _FleetRow) -> None:
         if isinstance(row, _FleetRootRow):

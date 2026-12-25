@@ -28,6 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
 
 import agent_sessions  # noqa: E402
+import frozen_processing as fp  # noqa: E402
 import frozen_sitrep as fs  # noqa: E402
 import sitrep_harvest  # noqa: E402
 import sitrep_todo  # noqa: E402
@@ -226,7 +227,6 @@ class StatesTests(_TrackerCase):
         st = self.state()
         self.assertEqual(fs.TRIAGE_OPEN, st.state)
         self.assertEqual((("c3", "open"),), st.triage)
-        self.assertIn("(c3)", fs.describe(st))
 
     def test_item_state_unknown_counts_as_open(self):
         self.receipt(triage=[3])
@@ -243,40 +243,30 @@ class StatesTests(_TrackerCase):
         self.todo(_item(3, "done"), _item(4, "dismissed"))
         st = self.state()
         self.assertEqual(fs.CLOSED, st.state)
-        self.assertNotIn("triaged", fs.describe(st))
-        self.assertIn("c4 dismissed", fs.describe(st))
 
     def test_only_a_closed_review_is_closed_not_triaged(self):
         self.receipt(review=[9])
         self.todo(_item(9, "done"))
         st = self.state()
         self.assertEqual(fs.CLOSED, st.state)
-        self.assertIn("c9 review done", fs.describe(st))
 
     def test_triaged_with_a_closed_review_alongside(self):
         self.receipt(triage=[3], review=[9])
         self.todo(_item(3, "done"), _item(9, "dismissed"))
         self.assertEqual(fs.TRIAGED, self.state().state)
 
-    def test_a_long_item_list_is_named_up_to_three_then_counted(self):
-        st = fs.FrozenSitrepState(fs.TRIAGE_OPEN, triage=tuple(
-            (f"c{n}", "open") for n in range(1, 9)))
-        self.assertIn("(c1, c2, c3 +5 more)", fs.describe(st))
-
     def test_an_open_review_wins(self):
         self.receipt(triage=[3], review=[9])
         self.todo(_item(3, "open"), _item(9, "open"))
         st = self.state()
         self.assertEqual(fs.REVIEW_PENDING, st.state)
-        self.assertIn("(c9)", fs.describe(st))
 
-    def test_unknown_is_never_safe_and_never_says_so(self):
+    def test_unknown_is_never_safe(self):
         for st in (fs.FrozenSitrepState(fs.UNKNOWN, reason="x"),
                    fs.FrozenSitrepState(fs.UNHARVESTED)):
             self.assertFalse(st.safe)
-            self.assertNotIn("safe to drop", fs.describe(st))
         for name in fs.SAFE_STATES:
-            self.assertIn("safe to drop", fs.describe(fs.FrozenSitrepState(name)))
+            self.assertTrue(fs.FrozenSitrepState(name).safe)
 
     def test_the_instance_is_record_pane_and_standin_pid(self):
         self.receipt()
@@ -482,7 +472,7 @@ class ReverseIndexTests(_TrackerCase):
         self.todo(_item(4, "open"))
         (src,) = self.scan()[4]
         self.assertEqual("review", src.link)
-        self.assertIn("(raw output kept)", fs.describe_source(src))
+        self.assertIn("(raw output kept)", fp.describe_source(src))
 
     def test_another_stores_receipt_maps_nothing(self):
         other = self.tmp / "other" / ".aitask-sitrep"
@@ -595,11 +585,14 @@ class ReverseIndexTests(_TrackerCase):
     def test_the_wording_names_both_drop_routes_and_never_record_mode(self):
         self.receipt(triage=[3])
         self.todo(_item(3, "open"))
-        text = fs.describe_source(self.scan()[3][0])
+        text = fp.describe_source(self.scan()[3][0])
         self.assertTrue(text.startswith("agent-pick-7 ("), text)
         for part in (" h ", "ait monitor", "ait frozenagent", " k "):
             self.assertIn(part, text)
         self.assertNotIn("--record", text)
+        # Eligible, in the one wording, and never "safe".
+        self.assertIn(fp.ELIGIBILITY_TEXT[fp.ELIGIBLE], text)
+        self.assertNotIn("safe", text)
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0,
                      "root reads a mode-000 file")

@@ -58,7 +58,7 @@ from rich.text import Text  # noqa: E402
 from textual.actions import SkipAction  # noqa: E402
 from textual.app import App, ComposeResult  # noqa: E402
 from textual.binding import Binding  # noqa: E402
-from textual.containers import Horizontal, VerticalScroll  # noqa: E402
+from textual.containers import Horizontal, Vertical, VerticalScroll  # noqa: E402
 from textual.screen import ModalScreen, Screen  # noqa: E402
 from textual.strip import Strip  # noqa: E402
 from textual.widgets import (  # noqa: E402
@@ -73,6 +73,7 @@ import agent_frozen_ops  # noqa: E402
 import agent_restore  # noqa: E402
 import agent_sessions  # noqa: E402
 from agent_launch_utils import compact_root  # noqa: E402
+from frozen_drop_line import ProcessingLine  # noqa: E402
 from frozenagent.capture_log import CaptureLog  # noqa: E402
 from monitor.ansi_utils import strip_ansi  # noqa: E402
 from monitor.monitor_core import (  # noqa: E402
@@ -142,7 +143,14 @@ class ConfirmDialog(ModalScreen[bool]):
     Deliberately a local copy of that *shape* rather than an import: pulling in
     `monitor_shared` would drag the whole monitor runtime into a stand-in whose
     job is to start fast in a respawned pane.
+
+    The text scrolls and the buttons do not: ``status_line`` (the drop's
+    :class:`ProcessingLine`) grows after the dialog is up, and buttons inside
+    the scrolling part would leave a small screen.
     """
+
+    #: Not the destructive button, and not the scrolling text above it.
+    AUTO_FOCUS = "#fa-confirm-no"
 
     BINDINGS = [
         Binding("escape", "cancel", "Cancel", show=False),
@@ -153,20 +161,27 @@ class ConfirmDialog(ModalScreen[bool]):
     DEFAULT_CSS = """
     ConfirmDialog { align: center middle; }
     ConfirmDialog #fa-confirm {
-        width: 60%; max-width: 70; height: auto;
+        width: 90%; max-width: 70; height: auto;
         background: $surface; border: thick $error; padding: 1 2;
     }
+    ConfirmDialog #fa-confirm-body { height: auto; max-height: 45vh; }
+    ConfirmDialog #fa-confirm-status { margin: 1 0 0 0; }
     ConfirmDialog #fa-confirm-buttons { height: auto; padding: 1 0 0 0; align-horizontal: right; }
-    ConfirmDialog #fa-confirm-buttons Button { margin: 0 1; }
+    ConfirmDialog #fa-confirm-buttons Button { width: auto; min-width: 10; margin: 0 1; }
     """
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *,
+                 status_line: "ProcessingLine | None" = None) -> None:
         super().__init__()
         self._message = message
+        self._status_line = status_line
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="fa-confirm"):
-            yield Static(markup_escape(self._message), id="fa-confirm-text")
+        with Vertical(id="fa-confirm"):
+            with VerticalScroll(id="fa-confirm-body"):
+                yield Static(markup_escape(self._message), id="fa-confirm-text")
+                if self._status_line is not None:
+                    yield self._status_line
             with Horizontal(id="fa-confirm-buttons"):
                 yield Button("Cancel", id="fa-confirm-no")
                 # The destructive verb must name itself, and it must be the
@@ -1249,7 +1264,9 @@ class FrozenAgentApp(TuiSwitcherMixin, ShortcutsMixin, App):
 
         self.push_screen(
             ConfirmDialog("Drop the frozen record and its capture? "
-                          "This cannot be undone."),
+                          "This cannot be undone.",
+                          status_line=ProcessingLine(
+                              rid, id="fa-confirm-status")),
             confirmed,
         )
 

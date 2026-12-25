@@ -3824,6 +3824,8 @@ class MonitorApp(
                 # while deleting the only copy of the agent's output (t1705_7).
                 confirm_label="Drop",
                 destructive=True,
+                status_line=self._drop_status_line(snap),
+                focus_cancel=True,
             ),
             confirmed,
         )

@@ -128,10 +128,10 @@ _UNUSABLE_WINDOWS = frozenset({"-", "sitrep"})
 #: Reason code -> one plain sentence. `{arg}` is what follows the code's `:`
 #: (an item id), `{id}` the record id.
 UNKNOWN_TEXT = {
-    "in_flight": "a restore, drop or harvest holds this agent; it is checked "
-                 "again when that ends",
-    "changed_during_read": "something changed while this was read; the next "
-                           "check reads it again",
+    "in_flight": "a restore, drop or harvest holds this agent; check again "
+                 "when that ends",
+    "changed_during_read": "something changed while this was read; check "
+                           "again",
     "registry_unreadable": "the list of agent sessions cannot be read",
     "record_gone": "this agent is no longer frozen",
     "foreign": "this agent belongs to another repository",
@@ -165,7 +165,9 @@ UNKNOWN_TEXT = {
     "unconfirmed_item": "{arg} may belong to this agent, but nothing ties it to "
                         "this freeze; check it before calling this agent "
                         "finished",
-    "instance_changed": "the agent was restored and frozen again since",
+    "instance_changed": "this agent changed since this dialog opened: it was "
+                        "restored and frozen again",
+    "no_record_id": "the pane carries no record id",
     "timeout": "the check took too long",
     "error": "the check failed",
 }
@@ -790,6 +792,29 @@ def status_for(rec) -> AgentStatus:
     return status(rec.id, root, os.path.join(root, sh.STORE_NAME))
 
 
+def publish_reason(open_rec, status_: AgentStatus, now) -> str:
+    """May a dialog still show ``status_``? ``""`` for yes, else the reason code
+    to show instead.
+
+    ``open_rec`` is the record read when the dialog opened, ``now`` the same id
+    read at delivery with ``agent_sessions.read_drop_record_strict`` (None: gone;
+    the caller handles an unreadable registry). Settledness is checked on its
+    own, because the instance token survives ``restore_begin`` and a lease.
+    """
+    if now is None or now.state == agent_sessions.STATE_LIVE:
+        return "record_gone"
+    token = sfo.instance_token(open_rec)
+    if sfo.instance_token(now) != token or status_.record.instance not in ("", token):
+        return "instance_changed"
+    if not fs.settled(now):
+        return "in_flight"
+    # The derivation reads a missing or blank registry as an empty one, so one
+    # that was briefly away looks like a vanished agent. ``now`` disproves that.
+    if status_.finished.reasons == ("record_gone",):
+        return "changed_during_read"
+    return ""
+
+
 class FrozenProcessingTracker:
     """Statuses of all of a repository's frozen agents, with a cache."""
 
@@ -863,6 +888,30 @@ def eligibility_text(status_: AgentStatus) -> str:
         return ELIGIBILITY_TEXT[UNKNOWN].replace(
             "{reason}", reason_text(d.reason, status_.record.id))
     return ELIGIBILITY_TEXT[d.reason or d.value]
+
+
+def describe_source(src: "fs.FrozenSource") -> str:
+    """The sitrep TUI's details line for one frozen agent an item came from.
+    Display only: it names the two ways to drop the agent and does neither.
+
+    A source is always certified (``frozen_sitrep.LINKED_STATES``), so its drop
+    is eligible; whether it is processed is not known here.
+
+    The fallback is `ait frozenagent` LIST mode (open with Enter, drop with
+    `k`), which works with no monitor card and does not stamp the pane it runs
+    in -- never `ait frozenagent --record <id>`, which stamps its own pane as
+    the record's stand-in. The keys named are those TUIs' defaults.
+    """
+    who = src.window or src.record_id
+    bits = [f"t{src.task_id}"] if src.task_id else []
+    if src.frozen_at:
+        bits.append(f"frozen {src.frozen_at}")
+    head = f"{who} ({', '.join(bits)})" if bits else who
+    kept = " (raw output kept)" if src.state.state == fs.REVIEW_PENDING else ""
+    return (f"{head} is still frozen{kept}. {ELIGIBILITY_TEXT[ELIGIBLE]}. To drop "
+            "it, press  h  (Harvest) on its card in ait monitor / minimonitor; if "
+            "the card is missing (e.g. after a tmux restart), run  ait "
+            "frozenagent , open it (Enter) and press  k  (Drop).")
 
 
 def _next_text(status_: AgentStatus, keys: "dict | None") -> str:

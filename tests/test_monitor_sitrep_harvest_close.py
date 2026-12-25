@@ -33,11 +33,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "lib"))
 sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "board"))
+# Appended, not prepended: a test helper must never shadow a production module.
+sys.path.append(str(REPO_ROOT / "tests" / "lib"))
 
 os.environ.pop("TMUX", None)
 os.environ.pop("TMUX_PANE", None)
@@ -54,6 +57,7 @@ from monitor.monitor_core import (  # noqa: E402
     PaneCategory, PaneSnapshot, RunIdentity, TmuxPaneInfo,
 )
 from monitor.monitor_shared import AgentMarksMixin  # noqa: E402
+from scratch_registry import setUpModule, tearDownModule  # noqa: E402,F401
 
 SESSION = "demo"
 
@@ -212,7 +216,6 @@ class GoneProbeTests(unittest.TestCase):
     """The cleanup assertions' own probe must not read "unknown" as "gone"."""
 
     def test_a_live_process_is_alive_without_proc(self):
-        from unittest import mock
         real_open = open
 
         def no_proc(path, *a, **k):
@@ -224,7 +227,6 @@ class GoneProbeTests(unittest.TestCase):
             self.assertFalse(_gone(os.getpid()))
 
     def test_without_proc_or_ps_a_live_process_is_alive(self):
-        from unittest import mock
         real_open = open
 
         def no_proc(path, *a, **k):
@@ -441,19 +443,6 @@ class ActionGuardTests(unittest.TestCase):
 
 
 class HarvestFlowTests(unittest.TestCase):
-    def setUp(self):
-        # The frozen flow describes the record's sitrep state (t2337); never
-        # let it read the real session store.
-        self.described = []
-
-        def describe(record_id, sessions_path=None):
-            self.described.append(record_id)
-            return "harvested — safe to drop; nothing to triage"
-        from unittest import mock
-        patcher = mock.patch.object(sc.frozen_sitrep, "describe_record", describe)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
     def run_flow(self, host, state="live"):
         asyncio.run(host._harvest_close(host.snap, state, host.root))
         self.assertFalse(host._harvest_close_inflight)
@@ -469,51 +458,22 @@ class HarvestFlowTests(unittest.TestCase):
         self.assertEqual(h.harvests, [(["record", "abcd1234", "--force"], None)])
         self.assertTrue(dialog._report.ok)
 
-    def test_frozen_passes_the_records_sitrep_line_to_the_dialog(self):
+    def test_the_record_reaches_the_dialogs_processing_line(self):
+        # The line itself is tests/test_monitor_frozen_drop_line.py's subject;
+        # the flow derives nothing before the dialog is up.
         snap = snapshot(frozen=True, record="abcd1234")
-        h = _Host(snap, state="frozen",
-                  identities=[ident_line(frozen="abcd1234")],
-                  harvest=(0, "HARVEST_NONE:abcd1234|nothing_found\n"))
-        dialog, _cb = self.run_flow(h, "frozen")
-        self.assertEqual(["abcd1234"], self.described)
-        self.assertEqual("harvested — safe to drop; nothing to triage",
-                         dialog._sitrep_line)
+        for out, want in (((0, "HARVEST_NONE:abcd1234|nothing_found\n"), "abcd1234"),
+                          ((1, "HARVEST_FAILED:abcd1234|harvest_lock_busy\n"), "")):
+            with self.subTest(harvest=out):
+                h = _Host(snap, state="frozen",
+                          identities=[ident_line(frozen="abcd1234")], harvest=out)
+                dialog, _cb = self.run_flow(h, "frozen")
+                self.assertEqual(want, dialog._record_id)
 
-    def test_a_failed_frozen_harvest_gets_no_sitrep_line(self):
-        snap = snapshot(frozen=True, record="abcd1234")
-        h = _Host(snap, state="frozen",
-                  identities=[ident_line(frozen="abcd1234")],
-                  harvest=(1, "HARVEST_FAILED:abcd1234|harvest_lock_busy\n"))
-        dialog, _cb = self.run_flow(h, "frozen")
-        self.assertFalse(dialog._report.ok)
-        self.assertEqual([], self.described, "no decoration on a failed report")
-        self.assertEqual("", dialog._sitrep_line)
-
-    def test_a_slow_sitrep_read_never_holds_back_the_dialog(self):
-        import threading
-        from unittest import mock
-        gate = threading.Event()
-        self.addCleanup(gate.set)
-
-        def slow(record_id, sessions_path=None):
-            gate.wait(timeout=10)
-            return "late"
-        snap = snapshot(frozen=True, record="abcd1234")
-        h = _Host(snap, state="frozen",
-                  identities=[ident_line(frozen="abcd1234")],
-                  harvest=(0, "HARVEST_NONE:abcd1234|nothing_found\n"))
-        with mock.patch.object(sc.frozen_sitrep, "describe_record", slow), \
-                mock.patch.object(sc, "SITREP_LINE_TIMEOUT", 0.2):
-            dialog, _cb = self.run_flow(h, "frozen")
-        gate.set()
-        self.assertTrue(dialog._report.ok)
-        self.assertEqual("", dialog._sitrep_line)
-
-    def test_a_live_agent_gets_no_sitrep_line(self):
+    def test_a_live_agent_gets_no_processing_line(self):
         h = _Host(snapshot(window="agent-pick-42"), capture=(0, "the wrap-up\n"))
         dialog, _cb = self.run_flow(h)
-        self.assertEqual([], self.described)
-        self.assertEqual("", dialog._sitrep_line)
+        self.assertEqual("", dialog._record_id)
 
     def test_live_captures_then_feeds_capture_with_the_text(self):
         h = _Host(snapshot(window="agent-pick-42"),
@@ -1136,50 +1096,32 @@ class HarvestResultDialogTests(unittest.TestCase):
         seen, _results = self._run(d)
         self.assertEqual(seen["labels"], ["Drop", "Keep"])
 
-    def test_the_sitrep_line_is_shown_and_never_changes_the_buttons(self):
-        line = "harvested — safe to drop; follow-ups still to triage (c3)"
+    def test_the_processing_line_needs_an_ok_report_of_a_frozen_agent(self):
         ok = sc.parse_harvest_output(0, "HARVEST_NONE:ab|nothing_found")
-        d = sc.HarvestResultDialog("agent-x", "frozen", ok, sitrep_line=line)
-        seen, _ = self._run(d)
-        self.assertEqual(seen["labels"], ["Drop", "Keep"])
-        self.assertEqual([f"Sitrep: {line}"], seen["sitrep"])
-        # A failed report still offers no confirm, whatever the line says.
-        bad = sc.HarvestResultDialog("agent-x", "frozen",
-                                     sc.HarvestReport.failed("capture_failed"),
-                                     sitrep_line="harvested — safe to drop")
-        seen, _ = self._run(bad)
-        self.assertEqual(seen["buttons"], ["btn-cancel"])
+        failed = sc.HarvestReport.failed("capture_failed")
+        for state, report, rid, shown in (
+                ("frozen", ok, "abcd1234", True), ("frozen", ok, "", False),
+                ("live", ok, "abcd1234", False), ("frozen", failed, "abcd1234", False)):
+            with self.subTest(state=state, ok=report.ok, rid=rid):
+                d = sc.HarvestResultDialog("agent-x", state, report, record_id=rid)
+                seen, _ = self._run(d)
+                self.assertEqual(shown, bool(seen["sitrep"]))
+                self.assertEqual("btn-confirm" in seen["buttons"], report.ok)
 
-    def test_a_long_sitrep_line_never_pushes_the_buttons_away(self):
-        """40x24 with eight linked items plus the line, and with forty items:
-        both buttons stay clickable. The line scrolls inside the body, and the
-        body is bounded by the viewport (`45vh`), not a fixed 20 rows."""
-        import frozen_sitrep
-        line = frozen_sitrep.describe(frozen_sitrep.FrozenSitrepState(
-            frozen_sitrep.CLOSED,
-            triage=tuple((f"c{n}", "dismissed") for n in range(10, 18))))
-        self.assertIn("+5 more", line)
-        ok = sc.parse_harvest_output(0, "\n".join(
-            [f"HARVEST_ITEM:a|c{n}|exists|question|-" for n in range(10, 18)]
-            + ["HARVESTED:a|added=0|existing=8"]))
-        many = sc.parse_harvest_output(0, "\n".join(
-            [f"HARVEST_ITEM:a|c{n}|exists|question|-" for n in range(10, 50)]
-            + ["HARVESTED:a|added=0|existing=40"]))
-        for report, sline in ((ok, line), (many, ""), (many, line)):
+    def test_many_items_and_the_line_never_push_the_buttons_away(self):
+        """40x24: the items and the line scroll inside the body, which is
+        bounded by the viewport (`45vh`), not a fixed 20 rows."""
+        for count in (8, 40):
+            report = sc.parse_harvest_output(0, "\n".join(
+                [f"HARVEST_ITEM:a|c{n}|exists|question|-" for n in range(10, 10 + count)]
+                + [f"HARVESTED:a|added=0|existing={count}"]))
             for click, want in (("btn-confirm", [True]), ("btn-cancel", [False])):
-                with self.subTest(items=len(report.items), line=bool(sline),
-                                  click=click):
+                with self.subTest(items=count, click=click):
                     d = sc.HarvestResultDialog("agent-x", "frozen", report,
-                                               sitrep_line=sline)
+                                               record_id="abcd1234")
                     seen, results = self._run(d, click=click, size=(40, 24))
                     self.assertEqual(seen["labels"], ["Drop", "Keep"])
                     self.assertEqual(results, want)
-
-    def test_no_sitrep_line_renders_no_widget(self):
-        ok = sc.parse_harvest_output(0, "HARVEST_NONE:ab|nothing_found")
-        d = sc.HarvestResultDialog("agent-x", "frozen", ok)
-        seen, _ = self._run(d)
-        self.assertEqual([], seen["sitrep"])
 
     def test_markup_in_harvested_text_renders_literally(self):
         report = sc.parse_harvest_output(

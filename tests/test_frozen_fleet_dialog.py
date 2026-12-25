@@ -58,6 +58,7 @@ from monitor.minimonitor_app import MiniMonitorApp  # noqa: E402
 from monitor.monitor_app import MonitorApp  # noqa: E402
 from monitor.monitor_shared import FreezeConfirmDialog  # noqa: E402
 from loop_heartbeat import heartbeat_lateness  # noqa: E402
+from scratch_registry import setUpModule, tearDownModule  # noqa: E402,F401
 
 BOTH_APPS = (MonitorApp, MiniMonitorApp)
 SESSION = "demo"

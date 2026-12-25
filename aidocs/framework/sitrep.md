@@ -1843,17 +1843,45 @@ the store, so nothing is marked by hand:
   and the producer stamps it only on a pane that matches all three. A
   restore + re-freeze keeps the record id, so a verdict from an earlier freeze
   is withheld until a pass settles against the new stand-in.
-- **`h`.** After a SUCCESSFUL harvest of a frozen agent, the dialog adds a
-  `Sitrep: …` line (`frozen_sitrep.describe_record`, a fresh one-shot
-  derivation bounded by `SITREP_LINE_TIMEOUT`).
-  - A failed report gets no line, and a slow read opens the dialog without it.
-  - The line names at most three ids (`+N more`) and sits inside the scrolling
-    body, which is bounded by the viewport (`max-height: 45vh`), so both
-    buttons stay on a 40x24 screen.
-  - The line is advisory: the buttons depend on `report.ok` alone.
 - **`unknown` is never cached:** its cause (a store not yet readable, an item
   not yet written) can clear with no change to the versions a cache hit
   rechecks.
+
+**Processing line on the drop surfaces.** `lib/frozen_drop_line.py`
+(`ProcessingLine`) is one widget, placed by every dialog that leads to a drop
+outside the sitrep TUI: the `k` confirms of `ait frozenagent`, the monitor and the
+minimonitor, the `h` result dialog, and the record details of the `F` fleet
+dialog. It shows the drop fact, the processing fact and the next step
+(`frozen_processing.drop_confirm_lines`).
+
+- **It never holds anything up.** The dialog opens at once with
+  `Processing: checking…`, and the widget's own worker derives the status in a
+  thread, bounded by `PROCESSING_LINE_TIMEOUT`. The buttons, the harvest and the
+  guarded drop never read it. Closing the dialog cancels the worker.
+- **It is checked again before it is shown.** At delivery the registry is read
+  once more on the event loop, and `frozen_processing.publish_reason` compares
+  the record with the one read when the dialog opened. Another freeze, a lease or
+  restore that began meanwhile, or a record that is gone gives
+  `Processing: unknown — <reason>`, never the finished verdict. The registry
+  reads use `read_drop_record_strict`, so an unreadable or missing store is not
+  reported as a vanished agent.
+- **`k` starts on Cancel**, and shows the card's badge only beside a fresh
+  "eligible" with nothing unknown: the badge comes from the snapshot and can be
+  older than the line.
+- **`h`** shows the line only after a successful harvest of a frozen agent.
+- **`F`** shows it as the `Processing` field, for records without a task too. A
+  record frozen again since the census reads as changed. The list rows carry no
+  status, because deriving one reads that agent's saved output.
+- **Wording.** A drop is "eligible", never "safe". `ELIGIBILITY_TEXT` is the only
+  wording of that fact outside the badge, and the sitrep TUI's `Frozen` line
+  (`frozen_processing.describe_source`) uses it too.
+- **Small screens.** The text scrolls inside `max-height: 45vh` and the buttons
+  sit outside it, so both stay on a 40x20 screen. The `h` dialog also has a
+  header and a verdict that wrap to different heights, so it measures them and
+  gives its scrolling body the rows that are left (`_fit_body`). Under 24 rows it
+  drops its padding and margins (`-short`).
+- **Lazy import.** `frozen_processing` is imported in the worker, so the
+  `ait frozenagent` stand-in still starts fast.
 
 **Reverse index (t2350).** The sitrep TUI asks the same question from the other
 side: a question item's details carry a `Frozen` line per frozen record linked

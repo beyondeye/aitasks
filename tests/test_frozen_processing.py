@@ -10,6 +10,7 @@ Run: python3 tests/test_frozen_processing.py
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import re
@@ -205,6 +206,38 @@ class FieldTests(Case):
                 self.assertEqual((s.next.code, s.finished.value, s.drop.reason),
                                  ("wait", "unknown", "in_flight"))
                 self.assertEqual(s.record.window, "agent-pick-1")
+
+
+class PublishTests(Case):
+    """May a dialog still show a status when it is delivered?"""
+
+    def test_the_table(self):
+        rid = self.make_record(TEXT)
+        rec = self.record(rid)
+
+        def now(**kw):
+            return dataclasses.replace(rec, **kw)
+        good = self.st(rid)
+        other = dataclasses.replace(
+            good, record=dataclasses.replace(good.record, instance="0" * 16))
+        gone = fp.unknown_status(fp.RecordInfo(rid), "record_gone")
+        gone_late = fp.unknown_status(good.record, "record_gone")
+        again = now(frozen_at="2030-01-01T00:00:00Z")
+        for name, status, current, want in (
+                ("unchanged", good, now(), ""),
+                ("gone", good, None, "record_gone"),
+                ("restored", good, now(state="live"), "record_gone"),
+                ("frozen again", good, again, "instance_changed"),
+                ("frozen again, leased", good,
+                 dataclasses.replace(again, **LEASE), "instance_changed"),
+                ("the status is of another freeze", other, now(), "instance_changed"),
+                ("leased", good, now(**LEASE), "in_flight"),
+                ("restoring", good, now(state="restoring", **LEASE), "in_flight"),
+                ("said gone, still here", gone, now(), "changed_during_read"),
+                ("said gone late, still here", gone_late, now(), "changed_during_read"),
+                ("said gone and is", gone, None, "record_gone")):
+            with self.subTest(name):
+                self.assertEqual(want, fp.publish_reason(rec, status, current))
 
 
 class TriageReadyTests(Case):

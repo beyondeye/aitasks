@@ -38,9 +38,9 @@ _LIB_DIR = _SCRIPT_DIR / "lib"
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
-import frozen_sitrep  # noqa: E402
 import sitrep_harvest  # noqa: E402
 import sitrep_todo  # noqa: E402
+from frozen_drop_line import ProcessingLine  # noqa: E402
 # The `ait sitrep open` wording is shared with the TUI switcher, which lives in
 # lib/ and cannot import this package — so it lives there.
 from sitrep_cli import sitrep_open_message  # noqa: E402,F401
@@ -82,10 +82,6 @@ HARVEST_CRASHED_TIMEOUT = 120.0
 HARVEST_CAPTURE_LINES = 50000
 #: The capture itself is one tmux call returning up to that many lines.
 HARVEST_CAPTURE_TIMEOUT = 30.0
-#: The `h` dialog's optional Sitrep line (t2337) waits at most this long for
-#: its one-shot derivation; past it the dialog opens without the line. The
-#: read is decoration, so it must never hold back the dialog or the result.
-SITREP_LINE_TIMEOUT = 3.0
 #: `ait sitrep open` launches an agent and waits for its stamp.
 SITREP_OPEN_TIMEOUT = 45.0
 
@@ -367,6 +363,11 @@ class HarvestResultDialog(GuardedModalScreen):
 
     BINDINGS = [Binding("escape", "dismiss_dialog", "Close", show=False)]
 
+    #: Under 24 rows the frame and the margins are dropped, so the scrolling body
+    #: keeps a few readable rows. The buttons do not depend on this: see
+    #: ``_fit_body``.
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (24, "-tall")]
+
     DEFAULT_CSS = """
     HarvestResultDialog { align: center middle; }
     #harvest-dialog {
@@ -380,8 +381,6 @@ class HarvestResultDialog(GuardedModalScreen):
     #harvest-header { text-style: bold; color: $accent; margin: 0 0 1 0; }
     HarvestResultDialog.-failed #harvest-header { color: $error; }
     #harvest-body { height: auto; max-height: 45vh; margin: 0 0 1 0; }
-    /* Size the error body after the wrapped text and dismissal row. */
-    HarvestResultDialog.-failed #harvest-body { height: 1fr; max-height: 100%; }
     #harvest-verdict { text-style: bold; margin: 0 0 1 0; }
     #harvest-sitrep { margin: 1 0 0 0; }
     #harvest-buttons {
@@ -389,11 +388,18 @@ class HarvestResultDialog(GuardedModalScreen):
     }
     HarvestResultDialog.-failed #harvest-buttons { dock: bottom; }
     #harvest-buttons Button { width: auto; min-width: 10; margin: 0 1; }
+    HarvestResultDialog.-short #harvest-dialog { padding: 0 2; }
+    HarvestResultDialog.-short #harvest-header { margin: 0; }
+    HarvestResultDialog.-short #harvest-verdict { margin: 0; }
+    HarvestResultDialog.-short #harvest-body { margin: 0; }
+    /* Size the error body after the wrapped text and dismissal row. Last, so it
+       also wins on a short screen. */
+    HarvestResultDialog.-failed #harvest-body { height: 1fr; max-height: 100%; }
     """
 
     def __init__(self, window: str, state: str, report: HarvestReport,
                  titles: "dict | None" = None, *, still_active: bool = False,
-                 sitrep_line: str = "", error_detail: str = ""):
+                 record_id: str = "", error_detail: str = ""):
         super().__init__()
         self._window = window
         self._state = state
@@ -401,9 +407,9 @@ class HarvestResultDialog(GuardedModalScreen):
         self._titles = dict(titles or {})
         self._still_active = still_active
         self._error_detail = error_detail
-        #: The frozen agent's sitrep state after the harvest (t2337), advisory
-        #: wording only: the buttons below depend on ``report.ok`` alone.
-        self._sitrep_line = sitrep_line
+        #: The frozen agent whose processing line is shown after a successful
+        #: harvest. Advisory: the buttons depend on ``report.ok`` alone.
+        self._record_id = (record_id if report.ok and state == "frozen" else "")
         if not report.ok:
             self.add_class("-failed")
 
@@ -441,9 +447,8 @@ class HarvestResultDialog(GuardedModalScreen):
                 yield Static(Content(self.body_text()), id="harvest-items")
                 # Inside the bounded, scrolling body (t2337): a long list of
                 # linked items must never push the buttons off a small screen.
-                if self._sitrep_line:
-                    yield Static(Content(f"Sitrep: {self._sitrep_line}"),
-                                 id="harvest-sitrep")
+                if self._record_id:
+                    yield ProcessingLine(self._record_id, id="harvest-sitrep")
             yield Static(Content(verdict), id="harvest-verdict")
             with Container(id="harvest-buttons"):
                 if self._report.ok:
@@ -453,6 +458,29 @@ class HarvestResultDialog(GuardedModalScreen):
                     yield Button("Keep", variant="default", id="btn-cancel")
                 else:
                     yield Button("Close", variant="default", id="btn-cancel")
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self._fit_body)
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._fit_body)
+
+    def _fit_body(self) -> None:
+        """Bound the scrolling body by the rows the rest of the dialog leaves.
+
+        The header and the verdict wrap to a different height for each window
+        name, report and width, so no fixed share of the screen keeps the
+        buttons on it. A failed report sizes its body in CSS."""
+        if not self._report.ok or not self.is_attached:
+            return
+        dialog = self.query_one("#harvest-dialog")
+        body = self.query_one("#harvest-body")
+        height = self.size.height
+        used = (dialog.styles.gutter.height + body.styles.margin.height
+                + sum(w.outer_size.height + w.styles.margin.height
+                      for w in dialog.children if w is not body))
+        body.styles.max_height = max(1, min(height * 45 // 100,
+                                            height * 90 // 100 - used))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "btn-confirm" and self._report.ok)
@@ -602,19 +630,6 @@ class SitrepCloseMixin:
             if report.items:
                 titles = await asyncio.to_thread(
                     item_titles, root, [it.cid for it in report.items])
-            sitrep_line = ""
-            if state == "frozen" and report.ok and snap.frozen_record_id:
-                # The record's sitrep state after a SUCCESSFUL harvest
-                # (t2337): a fresh one-shot derivation, best effort and
-                # bounded -- a slow read opens the dialog without the line
-                # (the abandoned thread only reads), a failed report gets none.
-                try:
-                    sitrep_line = await asyncio.wait_for(
-                        asyncio.to_thread(frozen_sitrep.describe_record,
-                                          snap.frozen_record_id),
-                        timeout=SITREP_LINE_TIMEOUT)
-                except asyncio.TimeoutError:
-                    sitrep_line = ""
             self.notify(report.verdict(), markup=False,
                         severity="information" if report.ok else "error")
             still_active = (state == "live"
@@ -623,7 +638,7 @@ class SitrepCloseMixin:
             self.push_screen(
                 HarvestResultDialog(snap.pane.window_name, state, report,
                                     titles, still_active=still_active,
-                                    sitrep_line=sitrep_line,
+                                    record_id=snap.frozen_record_id,
                                     error_detail=error_detail),
                 lambda yes: self._on_harvest_close_confirmed(
                     yes, report, identity, state),
