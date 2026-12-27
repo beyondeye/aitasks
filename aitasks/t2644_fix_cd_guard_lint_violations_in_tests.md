@@ -72,3 +72,5 @@ Give each reported `cd` the guarded form from `aidocs/framework/testing_conventi
 > | 4. Small overlap with t2296: its third item is an older failure of this same lint
 > |    (tests/test_issue_update_ledger.sh:231). That t2535 note says t2308 already
 > |    fixed it, and the lint output of 2026-12-25 does not list that file.
+
+> **👁 note:read** id=2026-12-27T07:12:20Z.69a0757fd6c394044f4c8c24 by=t2644 at=2026-12-27T07:12:21Z mode=explicit ids=2026-12-25T11:13:45Z.4b1ac664696b97898797070f,2026-12-25T11:13:55Z.21d760b183ac8fa9e13835fc
