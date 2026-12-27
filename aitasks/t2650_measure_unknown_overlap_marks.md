@@ -38,8 +38,8 @@ Baseline, one scan on 2026-12-27 while t1343_3 was being finished: 15 tasks, all
 |---|---|---|
 | `own_no_declaration` | 8 | the task has no recorded list |
 | `own_approval_unverified` | 5 | no recorded approval covers the plan as it is now |
-| `own_absent` | 1 | no usable list was found for the task |
-| `peer_unapproved` | 1 | its own list is approved, but other running tasks have none |
+| `own_absent` | 1 | no file list from the task's plan is recorded |
+| `peer_unapproved` | 1 | its own list is approved, but other running tasks have no fully approved list |
 
 ## Steps
 
