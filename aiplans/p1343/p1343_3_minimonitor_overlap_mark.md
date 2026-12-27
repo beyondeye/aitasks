@@ -190,7 +190,7 @@ The monitor files were clean on 2026-12-27 and no running task names them. Check
 - An empty space means "clear", so a missing mark would mislead. Absent results read as `?`, and the fitting tests forbid losing a mark · severity: medium · → mitigation: none
 
 ### Planned mitigations
-- timing: after | name: measure_unknown_overlap_marks | type: chore | priority: medium | effort: low | inline_risk: high | added_complexity: medium | addresses: most cards show `?` until more tasks carry approved lists | desc: After about a week of use, count how often minimonitor cards show `?` and why (no list, notes added to an approved plan, peers still planning), then recommend whether to relax a rule or leave it.
+- timing: after | name: measure_unknown_overlap_marks | type: chore | priority: medium | effort: low | inline_risk: high | added_complexity: medium | addresses: most cards show `?` until more tasks carry approved lists | desc: After about a week of use, count how often minimonitor cards show `?` and why (no list, notes added to an approved plan, peers still planning), then recommend whether to relax a rule or leave it. | created: t2650
 
 ## Post-Review Changes
 
