@@ -126,3 +126,32 @@ current branch, so there is no merge.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-27 09:11)
+- **Requested by user:** three concerns, all verified as valid:
+  1. A negative control always applied its inverse, so a marker that was already in the file (interrupted or overlapping run) was silently rewritten or deleted.
+  2. With the POSTIMPL anchor missing, the parent still launched the controls that depend on it and added misleading wrong-reason failures.
+  3. The uniqueness check counted matching lines while the offset lookup returned every occurrence, so two prefixes on one line caused a Bash arithmetic error.
+- **Changes made:**
+  1. `negctrl` now runs `mutation_problem` first, on temp copies: the break must change the file, and break-then-restore must reproduce it exactly. Otherwise the control fails by name and the file is not touched. This covers every control in the suite. Both line-deletion inverses now match only the exact inserted line.
+  2. The three POSTIMPL controls are skipped, with a message, when the baseline anchor does not resolve (`POSTIMPL_ANCHOR_OK`).
+  3. One `grep -nboF` lookup supplies the count, the line and the offset; exactly one occurrence is required.
+- **Files affected:** tests/test_task_workflow_reentry_drift.sh
+- **Verified (scratch copies):** clean tree 99/99; missing anchor and doubled anchor each give exactly one failure, naming the anchor; a leftover `BROKEN run` marker and a leftover inserted line are each refused by name; an unrelated `BROKEN-NEGCTRL:` line survives and the suite passes. No probe changed its workflow files.
+
+### Change Request 2 (2026-12-27 09:15)
+- **Requested by user:** the new check does not close the window between validation and restoration; concurrent writes remain possible. Pre-existing limitation; a separate follow-up that runs the controls on isolated copies is appropriate.
+- **Changes made:** none here. Recorded under "Upstream defects identified".
+- **Files affected:** none
+
+## Final Implementation Notes
+- **Actual work done:** both suites now find the POSTIMPL route by its stable prefix and name a missing anchor. The drift suite also requires exactly one occurrence, its exclusion guard ignores case, it has two new negative controls, and `negctrl` refuses a mutation it cannot undo exactly. Test 6b of the prior-session suite now checks that its anchors resolve, so it cannot pass vacuously. No skill text changed: it was correct.
+- **Deviations from plan:** `mutation_problem`, the skipped dependent controls and the occurrence count were added in review (Change Request 1).
+- **Files added during implementation:** None
+- **Issues encountered:** a scratch copy for these suites needs `.aitask-scripts/skill_templates/` as well as `lib/`; without it `planning.md` does not render and the prior-session suite reports 28 unrelated failures.
+- **Key decisions:** the precondition is a break-then-restore round trip, not "the marker is absent", because the inverse of `pa-planning-preflight-follows-drift` matches text of the clean file.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:**
+  - `tests/test_task_workflow_reentry_drift.sh:426 — negative controls rewrite the live .claude/skills/task-workflow files, so concurrent agents can read broken instructions and a write between validation and restoration can be lost or leave a marker`
