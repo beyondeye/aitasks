@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 18:40
-updated_at: 2026-12-24 18:49
+updated_at: 2026-12-27 09:00
 ---
 
 ## Origin
@@ -32,3 +33,8 @@ Reported by fresh agents that followed the rendered refresh flow in the live tri
 ## Suggested fix
 
 Decide where the fact should be kept, then make both steps say the same. One option is to treat it as consumed by the refresh, like every other drift reason: show it in the diff-style summary, and state it in the affected wave's narrative or the entry's `caveats`. Regenerate the goldens and update the contract test and `aidocs/implementation_trail_design.md` if they describe the old behaviour.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-27T07:00:07Z status=pass attempt=1 type=human
