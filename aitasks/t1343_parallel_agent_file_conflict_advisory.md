@@ -10,10 +10,10 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t1343_3, t1343_4]
+children_to_implement: [t1343_3, t1343_4, t1343_6]
 folded_tasks: [666]
 created_at: 2026-07-29 22:01
-updated_at: 2026-12-27 09:00
+updated_at: 2026-12-27 11:29
 boardidx: 102400
 ---
 

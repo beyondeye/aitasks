@@ -1,0 +1,35 @@
+---
+priority: medium-high
+effort: high
+depends: [t1343_3]
+issue_type: enhancement
+status: Ready
+labels: [aitask_monitormini, concurrency]
+anchor: 1343
+created_at: 2026-12-27 11:29
+updated_at: 2026-12-27 11:29
+---
+
+## Goal
+
+Use the observed edits behind `ait who-edits` to reduce spurious minimonitor overlap warnings and flag real shared-file activity that plans missed. A large overlap between approved file lists can deserve less attention than two agents editing one unexpected file. Keep the indicator advisory. It must never authorize an edit or commit, or stop an agent.
+
+## Starting point
+
+Follow up on t1343_3. The shared status server from t1343_5 compares declarations. The current level counts shared paths. The opt-in capture from t2554_3 records successful edits by session and destination checkout, including edits outside a plan. The field trial in `aidocs/framework/edit_attribution_evaluation.md` found that shell edits and sessions without capture were missed, and both full and partial commits left observations intact. Review current coverage when picking this up. Coordinate with t2554_5 and t2554_6 and reuse any measurements of unknown marks from t1343_3. Measuring how often cards show ? alone cannot establish warning accuracy.
+
+## Implementation
+
+1. Compare planned targets and observed edits for each task pair, path and verified checkout. Reuse the record readers and attribution rules in `.aitask-scripts/lib/edit_observations.py` and `file_claims.py`. Perform bounded work once in the shared service in `.aitask-scripts/lib/claims_overlap.py`. Avoid per-card commands, per-file remote lookups and new per-monitor scans. Preserve the existing fallback and refresh budgets.
+2. Separate the evidence behind a warning from its urgency. Keep approved intent visible, including early warnings before the first edit. Evaluate lower urgency for broad planned overlaps when reliable evidence narrows the active risk. Distinguish plans alone, one observed writer against another task's plan, and two observed writers. Rank by strength and current relevance of evidence, using path count as a secondary factor. Document and validate the downgrade rules before choosing thresholds.
+3. Report unexpected overlaps even if one or both plans omit the file, are absent or previously yielded clear. A missing declaration elsewhere must not hide a known overlap. Deduplicate the same task/path across evidence sources. Shared paths in separate verified worktrees belong to possible merge risk. Preserve uncertain attribution and unknown checkout identity. Never infer a writer from Git dirt alone.
+4. Missing or incomplete capture, silence, elapsed time or edits elsewhere alone cannot establish clear or erase a planned warning. Retain plan-based behavior when observation coverage is unavailable. Distinguish recent activity from historical edits, handovers and ended sessions. Prevent stale observations from producing indefinite urgent warnings. A successful edit does not prove outstanding changes, and a commit does not prove every writer finished. Define what evidence permits a downgrade and how fresh activity restores urgency.
+5. Keep the list, pinned card, counter and O details consistent. Explain which tasks and files triggered a warning, whether each was planned or observed, and why urgency changed. Preserve narrow layouts. Document coverage limits and the distinction between same-file activity and a confirmed conflicting change. Keep pre-implementation admission and line-level merge analysis separate.
+
+## Acceptance and verification
+
+- Demonstrate at least one reproducible, justified reduction in noisy warnings versus the existing path-count rule. Show a counterexample where missing evidence must retain the warning. Verify that an agent editing a shared target later raises urgency again.
+- Test one unexpected writer against a declared target and two writers on the same undeclared file, including previously clear and unknown cards. One active shared file should outrank a large, speculative overlap. Verify the named peer and details agree with the most urgent finding.
+- Exercise absent hooks, shell edits, weak task identity, identical paths in different checkouts, stale data, handover, partial and full commits, ended sessions and an old observation followed by a new edit. Include incomplete coverage and failures without false clearance.
+- Compare old and new warnings on the same labeled concurrent sessions or reproducible replays with independently known edits. Report sample sizes, false alarms, missed overlaps, warning lead time and unknowns separately. Check that noise falls without hiding known collisions or sacrificing useful advance warning. If evidence is insufficient for a downgrade, retain the conservative behavior and document the gap.
+- Extend the overlap, observation, status server and minimonitor tests. Check the shared-service load against the existing benchmark and update the minimonitor and file-claims docs.
