@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-14 10:35
-updated_at: 2026-12-27 09:12
+updated_at: 2026-12-27 22:47
 ---
 
 ## Goal
@@ -201,3 +202,8 @@ through the pending priority questions:
 > | Item states `done` and `dismissed` count as decided; `unknown` does not.
 
 > **👁 note:read** id=2026-12-27T07:11:38Z.25fdbdb0bb05bb140469d81a by=t2525_2 at=2026-12-27T07:11:38Z mode=explicit ids=2026-12-17T08:28:37Z.415d96d9621707b4dcebc02f,2026-12-21T10:23:03Z.de89c722dc0101966ecf18cf,2026-12-21T14:44:14Z.411bd65b8c65ac062b9c8300,2026-12-21T15:24:25Z.8d23ae5c8c1ce8cf7634871c,2026-12-22T15:45:35Z.ccca7b974badc3da6015d75b
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-27T20:47:32Z status=pass attempt=1 type=human
