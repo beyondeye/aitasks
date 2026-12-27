@@ -79,3 +79,5 @@ the matching `negctrl` at line ~526 still bites after the change.
 > **✅ gate:plan_approved** run=2026-12-25T11:07:33Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-25T11:08:38Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-27T08:51:14Z status=pass attempt=1 type=human
