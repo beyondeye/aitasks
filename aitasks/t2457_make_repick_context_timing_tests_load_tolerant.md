@@ -84,3 +84,5 @@ The following existing tasks have been folded into this task. Their requirements
 > | Afterwards it passed 3 of 3 on that tree and 9 of 9 on a clean HEAD checkout.
 > | 
 > | For `store_in_repo`: a `/tmp/.git` was seen to exist and was gone moments later. The store check refuses any ancestor with a `.git`, so something briefly creating one in /tmp would explain it. That is a guess: I did not find what creates it, and longer timeouts would not fix that case.
+
+> **👁 note:read** id=2026-12-27T08:22:29Z.b9296e4250c9c6686e574625 by=t2457 at=2026-12-27T08:22:29Z mode=explicit ids=2026-12-23T06:43:11Z.57492725fbcfc31974c2a946
