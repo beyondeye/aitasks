@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 plan_approved_at: 2026-12-24 15:17
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-18 12:45
-updated_at: 2026-12-27 10:21
+updated_at: 2026-12-27 12:47
 ---
 
 ## Context
@@ -103,3 +104,5 @@ User decisions on the look:
 > **✅ gate:plan_approved** run=2026-12-24T13:17:27Z status=pass attempt=1 type=human
 >
 > Note: deferred
+
+> **✅ gate:plan_approved** run=2026-12-27T10:47:59Z status=pass attempt=2 type=human
