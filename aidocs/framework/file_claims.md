@@ -413,8 +413,11 @@ content state exits 0. Misuse exits 2, and a refused or busy store exits 1 with
 
 ### The snapshot (`scan --max-age N [--wait S] [--refresh-timeout T]`)
 
-The snapshot lets a poller, such as the minimonitor mark that t1343_3 adds, read
-a shared result instead of scanning on every tick. It is
+The snapshot lets a poller read a shared result instead of scanning on every
+tick. Its reader is `OverlapService` (`lib/claims_overlap.py`), which turns a scan
+into overlap levels for a display. The shared status server runs it for all its
+clients, and a monitor client runs its own only while no such server covers it
+(`monitor_status_protocol.md`, "File overlaps"). The snapshot is
 `.aitask-gates/.claims-scan`: a `GENERATED:<epoch>` line, then the protocol
 lines.
 
@@ -455,6 +458,29 @@ lines.
 - **The expired form** is `SCAN:expired|<old generated or ->|<reason>`. Every old
   `TASK:` line is rewritten to `unknown` with reason `snapshot_expired`, and no
   `PAIR:` line is printed. An expired snapshot never yields `clear` or `overlap`.
+- **Callers that must be able to stop in time** pass the optional `cancelled`,
+  `grace` and `may_start` arguments of `cached_scan`; `resolve_root` takes the same
+  three and `timeout`. Without them both functions behave as described above.
+  - `cancelled()` is polled. Once it is true, the child is stopped, nothing is
+    published, and the answer is the expired form with reason `cancelled`.
+    `resolve_root` raises `no_main_root`.
+  - `grace` is the time between SIGTERM and SIGKILL for that child.
+  - `may_start()` is asked once, by `run_bounded` itself, right before the child
+    would start: the snapshot was read, the lock is held, and the runner has
+    prepared its files. If it says no, nothing starts and the answer is the expired
+    form with reason `not_started` (`resolve_root` raises `not_started`). It does
+    not stop a child that already runs.
+  - **The lock outlives a killed scan.** `run_bounded` waits only for the process
+    it started, and a child of that process can live a little longer. With any of
+    the three, the lock is released only once the whole process group is gone. If
+    that takes more than 0.5 s, `cached_scan` returns and a small thread keeps the
+    lock and releases it when the group ends, without another scan in that
+    process. Until then a reader that needs a newer snapshot gets
+    `snapshot_expired`.
+  - **Known limit:** if that thread cannot be started, for example because the
+    system is out of threads, the lock stays held until the process ends or
+    calls `cached_scan` again. The answer then has reason `lock_cleanup_failed`,
+    and `OverlapService` logs the process id to end.
 - Without `--max-age`, the scan runs fresh in-process and leaves the snapshot
   alone.
 - Every timing value must be finite: `--max-age` and `--refresh-timeout` above

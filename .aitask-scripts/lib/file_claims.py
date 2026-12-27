@@ -32,6 +32,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 _LIB_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -327,14 +328,31 @@ def section_digest(sec):
 # --- the store ----------------------------------------------------------------
 
 
-def resolve_root(start="."):
-    """The main checkout of the repository holding ``start``, or raise."""
+def resolve_root(start=".", *, timeout=None, cancelled=None, grace=None, may_start=None):
+    """The main checkout of the repository holding ``start``, or raise.
+
+    With any of the optional arguments the lookup is one killable process group
+    (bounded_run): at most ``timeout`` s, stopped early once ``cancelled()``, and
+    killed within ``grace`` s. A cancelled lookup raises like a failed one.
+    ``may_start`` is asked once, right before the process starts; when it says no,
+    the refusal is ``not_started``.
+    """
     script = os.path.join(_LIB_DIR, "data_symlinks.sh")
     cmd = 'source "$1" && ait_main_worktree_root "$2" --same-repo && printf %s "$AIT_WT_MAIN_ROOT"'
+    argv = ["bash", "-c", cmd, "_", script, start]
     try:
-        p = subprocess.run(["bash", "-c", cmd, "_", script, start],
-                           capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+        if timeout is None and cancelled is None and grace is None and may_start is None:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+        elif cancelled is not None and cancelled():
+            raise ClaimStoreRefused("no_main_root")
+        else:
+            p = bounded_run.run_bounded(argv, 10 if timeout is None else timeout,
+                                        cancelled=cancelled, grace=grace,
+                                        may_start=may_start, decode_errors="surrogateescape")
+            p.stdout.encode("utf-8")   # refuses a path that is not UTF-8
+    except bounded_run.NotStarted:
+        raise ClaimStoreRefused("not_started")
+    except (OSError, subprocess.TimeoutExpired, bounded_run.Cancelled, UnicodeEncodeError):
         raise ClaimStoreRefused("no_main_root")
     if p.returncode != 0 or not p.stdout:
         raise ClaimStoreRefused("no_main_root")
@@ -1476,13 +1494,106 @@ def _refresh_cmd(root):
     return [sys.executable, os.path.abspath(__file__), "--root", str(root), "scan"]
 
 
-def _refresh(root, timeout_s):
-    """``(snapshot or None, reason)`` from a bounded child scan."""
+# --- a refresh lock kept past its call ---
+#
+# A killed scan's process group can outlive the kill for a moment, and stuck in
+# the kernel for much longer. The refresh lock must not be free while it exists,
+# or a second scan would run beside it. When the group is still there after
+# _GROUP_GONE_WAIT_S, the call returns and the descriptor stays open here; one
+# daemon thread, alive only while something is kept, closes it once the group is
+# gone. It needs no further scan in this process, which may never run one (its
+# service was paused, or a status server took over).
+
+_GROUP_GONE_WAIT_S = 0.5
+_RELEASE_POLL_S = 0.25
+
+_kept_mutex = threading.Lock()  # guards the two below
+_kept = []                      # [(lock fd, process group)]
+_releaser = None
+
+
+def _release_gone_locked():
+    """Close every kept descriptor whose group has ended. Mutex held."""
+    still = []
+    for fd, pgid in _kept:
+        if bounded_run.wait_group_gone(pgid, 0):
+            os.close(fd)
+        else:
+            still.append((fd, pgid))
+    _kept[:] = still
+
+
+def _release_kept():
+    global _releaser
+    while True:
+        with _kept_mutex:
+            _release_gone_locked()
+            if not _kept:
+                _releaser = None
+                return
+        time.sleep(_RELEASE_POLL_S)
+
+
+def _ensure_releaser_locked():
+    """Whether the releasing thread runs, starting it if needed. Mutex held, so
+    no descriptor is added between its last look and its end."""
+    global _releaser
+    if _releaser is not None:
+        return True
+    thread = threading.Thread(target=_release_kept, name="claims-lock-release", daemon=True)
     try:
-        res = bounded_run.run_bounded(_refresh_cmd(root), timeout_s)
-    except subprocess.TimeoutExpired:
-        return None, "refresh_timeout"
-    except Exception:
+        thread.start()
+    except (RuntimeError, MemoryError):  # out of threads
+        return False
+    _releaser = thread
+    return True
+
+
+def _keep_lock(fd, pgid):
+    """Take over ``fd`` until ``pgid`` is gone. False: nothing will release it
+    before the next cached_scan call in this process, or the process's end."""
+    with _kept_mutex:
+        _kept.append((fd, pgid))
+        return _ensure_releaser_locked()
+
+
+def _retry_kept():
+    """Second chance for a descriptor whose thread could not be started."""
+    with _kept_mutex:
+        if _kept and _releaser is None:
+            _release_gone_locked()
+            if _kept:
+                _ensure_releaser_locked()
+
+
+def _refresh(root, timeout_s, cancelled=None, grace=None, leftover=None, may_start=None):
+    """``(snapshot or None, reason)`` from a bounded child scan.
+
+    With an optional argument, a killed child's process group is confirmed gone
+    before this returns. When that cannot be done in time its id is appended to
+    ``leftover``: the caller must keep the refresh lock held for it.
+    """
+    if cancelled is None and grace is None and may_start is None:
+        run = lambda: bounded_run.run_bounded(_refresh_cmd(root), timeout_s)  # noqa: E731
+        started = None
+    else:
+        if cancelled is not None and cancelled():
+            return None, "cancelled"
+        started = []
+        run = lambda: bounded_run.run_bounded(                                # noqa: E731
+            _refresh_cmd(root), timeout_s, cancelled=cancelled, grace=grace, may_start=may_start,
+            on_start=lambda proc: started.append(proc.pid))
+    try:
+        res = run()
+    except bounded_run.NotStarted:
+        return None, "not_started"
+    except Exception as exc:
+        if started and not bounded_run.wait_group_gone(started[0], _GROUP_GONE_WAIT_S):
+            leftover.append(started[0])
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return None, "refresh_timeout"
+        if isinstance(exc, bounded_run.Cancelled):
+            return None, "cancelled"
         return None, "refresh_failed"
     if res.returncode != 0:
         return None, "refresh_failed"
@@ -1495,9 +1606,21 @@ def _refresh(root, timeout_s):
     return (generated, lines), None
 
 
-def cached_scan(root, max_age, wait=DEFAULT_WAIT_S, refresh_timeout=DEFAULT_REFRESH_TIMEOUT_S):
+def cached_scan(root, max_age, wait=DEFAULT_WAIT_S, refresh_timeout=DEFAULT_REFRESH_TIMEOUT_S,
+                cancelled=None, grace=None, may_start=None):
     """Snapshot-backed scan. Prints verdicts only from a result that passes
-    ``is_fresh`` at the moment it is about to be printed."""
+    ``is_fresh`` at the moment it is about to be printed.
+
+    ``cancelled`` (polled) stops a running refresh; the answer is then the
+    expired form with reason ``cancelled`` and nothing is published. ``grace`` is
+    the kill grace of that child. ``may_start`` is asked once, right before the
+    child would start, and does not touch a running one; when it says no, the
+    answer is the expired form with reason ``not_started``. With any of the three,
+    the refresh lock is released only once a killed child's process group is gone
+    -- after this returns, if need be. ``lock_cleanup_failed`` says that nothing is
+    left to release it.
+    """
+    _retry_kept()
     snap = read_snapshot(root)
     if snap is not None and is_fresh(snap[0], _now(), max_age):
         return snap[1]
@@ -1518,8 +1641,17 @@ def cached_scan(root, max_age, wait=DEFAULT_WAIT_S, refresh_timeout=DEFAULT_REFR
             snap = read_snapshot(root)
             if snap is not None and is_fresh(snap[0], _now(), max_age):
                 return snap[1]
-            fresh, reason = _refresh(root, refresh_timeout)
+            leftover = []
+            if cancelled is None and grace is None and may_start is None:
+                fresh, reason = _refresh(root, refresh_timeout)
+            else:
+                fresh, reason = _refresh(root, refresh_timeout, cancelled=cancelled,
+                                         grace=grace, leftover=leftover, may_start=may_start)
             if fresh is None:
+                if leftover:
+                    kept_fd, fd = fd, None
+                    if not _keep_lock(kept_fd, leftover[0]):
+                        reason = "lock_cleanup_failed"
                 return expired_form(snap, reason)
             try:
                 published = _publish(root, fresh[0], fresh[1])
@@ -1541,7 +1673,8 @@ def cached_scan(root, max_age, wait=DEFAULT_WAIT_S, refresh_timeout=DEFAULT_REFR
                 return expired_form(snap, "snapshot_expired")
             time.sleep(0.05)
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 # --- restamp ------------------------------------------------------------------------

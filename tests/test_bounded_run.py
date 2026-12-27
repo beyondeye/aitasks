@@ -356,6 +356,21 @@ class TestGracePropagation(_TmpDirCase):
         self.assertEqual(br.effective_grace({br.GRACE_ENV: "2.5"}), 2.5)
         self.assertEqual(br.effective_grace({}), br.KILL_GRACE_SECONDS)
 
+    def test_a_call_can_set_its_own_grace(self):
+        probe = [sys.executable, "-c",
+                 f"import os; print(os.environ.get({br.GRACE_ENV!r}))"]
+        with patch.dict(os.environ, {br.GRACE_ENV: "9"}):
+            self.assertEqual(float(br.run_bounded(probe, 10, grace=6.0).stdout), 4.0)
+            self.assertEqual(float(br.run_bounded(probe, 10).stdout), 7.0)
+        killed = []
+        with patch.object(br, "kill_process_group",
+                          side_effect=lambda proc, grace: (killed.append(grace), proc.kill(),
+                                                           proc.wait())):
+            for kw, want in (({"grace": 0.5}, 0.5), ({}, br.effective_grace())):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    br.run_bounded(["sleep", "30"], 0.1, **kw)
+                self.assertEqual(killed.pop(), want)
+
     def test_the_cli_honours_an_inherited_grace(self):
         """The grace the CLI waits before SIGKILL is the one its parent handed it."""
         env = dict(os.environ, **{br.GRACE_ENV: "3"})
@@ -375,6 +390,44 @@ class TestGracePropagation(_TmpDirCase):
 
         pid = self._run_until_started(call, check, (0.5, 1, 2, 4))
         self.assertTrue(_gone_within(pid))
+
+
+class TestMayStart(unittest.TestCase):
+    def test_it_is_the_last_question_before_the_process(self):
+        order = []
+
+        def note(name, real):
+            return lambda *a, **kw: (order.append(name), real(*a, **kw))[1]
+        with patch.object(br.tempfile, "TemporaryFile", note("file", tempfile.TemporaryFile)), \
+                patch.object(br, "_child_isolation", note("isolation", br._child_isolation)), \
+                patch.object(br.subprocess, "Popen", note("process", subprocess.Popen)):
+            res = br.run_bounded(["true"], 10, may_start=note("asked", lambda: True))
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(order[-2:], ["asked", "process"])
+            self.assertEqual(order.count("asked"), 1)
+            order.clear()
+            with self.assertRaises(br.NotStarted):
+                br.run_bounded(["true"], 10, may_start=note("asked", lambda: False),
+                               on_start=lambda proc: self.fail("started"))
+            self.assertEqual(order[-1], "asked")
+            self.assertNotIn("process", order)
+
+
+class TestWaitGroupGone(_TmpDirCase):
+    def test_it_waits_for_the_last_member(self):
+        # The leader is gone and reaped; a member of its group lives on.
+        proc = subprocess.Popen(["sh", "-c", f"sleep 30 & echo $! > {self.pidfile}"],
+                                start_new_session=True)
+        member = _read_pid(self.pidfile)
+        self.addCleanup(lambda: _alive(member) and os.kill(member, signal.SIGKILL))
+        proc.wait()
+        self.assertFalse(br.wait_group_gone(proc.pid, 0))
+        start = time.monotonic()
+        self.assertFalse(br.wait_group_gone(proc.pid, 0.2))
+        self.assertGreaterEqual(time.monotonic() - start, 0.2)
+        os.kill(member, signal.SIGKILL)
+        self.assertTrue(br.wait_group_gone(proc.pid, 5))
+        self.assertTrue(br.wait_group_gone(proc.pid, 0))
 
 
 class TestCli(_TmpDirCase):

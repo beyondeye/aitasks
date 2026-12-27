@@ -75,6 +75,7 @@ try:  # imported as part of the `monitor` package
         load_monitor_config,
         load_project_tmux_config,
         parked_capture_skip,
+        task_id_from_window_name,
     )
     from .shadow_status import (
         DEFAULT_REFRESH_SECONDS, MAX_REFRESH_SECONDS, normalize_refresh_seconds,
@@ -106,6 +107,7 @@ except ImportError:  # run as a script
         load_monitor_config,
         load_project_tmux_config,
         parked_capture_skip,
+        task_id_from_window_name,
     )
     from shadow_status import (  # noqa: E402
         DEFAULT_REFRESH_SECONDS, MAX_REFRESH_SECONDS, normalize_refresh_seconds,
@@ -114,6 +116,7 @@ except ImportError:  # run as a script
     from shared_server_option import SERVER_READ_OPTIONS  # noqa: E402
 
 import agent_marks  # noqa: E402
+import claims_overlap  # noqa: E402
 import maintenance_pass  # noqa: E402
 from framework_version import read_installed_version  # noqa: E402
 from tmux_exec import TmuxClient  # noqa: E402
@@ -154,6 +157,13 @@ OPTION_READ_TIMEOUT = 0.5
 #: The timeout handed to the gateway for each option read: past the deadline,
 #: so the deadline's single cancel is the only cleanup route (t2522).
 OPTION_GATEWAY_BACKSTOP = 2 * OPTION_READ_TIMEOUT
+#: Cadence of the overlap job's loop; the job's own rhythm is slower
+#: (``claims_overlap``).
+OVERLAP_POLL = 1.0
+#: With a tick interval above this, a finished scan is published at once instead
+#: of with the next tick: a result expires 30 s after its scan, and a project may
+#: set a 60 s tick.
+OVERLAP_PUBLISH_ABOVE = 5.0
 
 SERVER_SCRIPT = Path(__file__).resolve()
 
@@ -551,6 +561,8 @@ class _Connection:
         self.subscribed = False
         #: Pins count toward the skip set (set when it starts subscribing).
         self.pins_active = False
+        #: Asked for overlap results. Demand only: every subscriber gets them.
+        self.overlaps = False
         self.pins = frozenset()
         self.outq: asyncio.Queue = asyncio.Queue()
         self.closing = asyncio.Event()
@@ -737,6 +749,9 @@ class _Connection:
         if kind == "capture":
             await server._capture(self, msg)
             return True
+        if kind == "overlap_detail":
+            server._overlap_detail(self, msg)
+            return True
         self.send_error("unknown_type", f"unhandled request {kind!r}", id=rid, request=kind)
         return True
 
@@ -763,7 +778,8 @@ class StatusServer:
                  watchdog_interval: float = WATCHDOG_INTERVAL,
                  interval_override: float | None = None,
                  start_control_client: bool = True,
-                 maintenance_job: bool = False):
+                 maintenance_job: bool = False,
+                 overlap_job: bool = False):
         self.monitor = monitor
         #: Run (and advertise) the shared maintenance job (t2443). Off by
         #: default so a server built by a test starts no helper; ``serve``
@@ -771,6 +787,15 @@ class StatusServer:
         self._maintenance_job = maintenance_job
         self._maintenance_identity: str | None = None
         self._maintenance_driver = None
+        #: The shared overlap job (lib/claims_overlap.py), or None when it is
+        #: off. Off by default for the same reason. It scans only while a
+        #: subscriber that asked for overlaps is connected.
+        self._overlap_service = (
+            claims_overlap.OverlapService(log=_log) if overlap_job else None)
+        self._overlap_wanted: asyncio.Event | None = None
+        #: The results last given to an encode, whether or not they fitted, so
+        #: a map that is too large is not tried again every second.
+        self._overlaps_tried: dict | None = None
         self.socket_path = str(socket_path)
         self.version = version
         self.project_root = Path(project_root) if project_root else _SCRIPTS_DIR.parent
@@ -845,6 +870,10 @@ class StatusServer:
                 tmux_key=self._maintenance_tmux_key)
             self._tasks.append(asyncio.create_task(self._maintenance_loop(),
                                                    name="status-maintenance"))
+        if self._overlap_service is not None:
+            self._overlap_wanted = asyncio.Event()
+            self._tasks.append(asyncio.create_task(self._overlap_loop(),
+                                                   name="status-overlaps"))
 
     # -- shared jobs (t2443) ---------------------------------------------------
 
@@ -852,6 +881,7 @@ class StatusServer:
         """The ``welcome.server`` member. Lists the shared jobs this server
         runs, each with the identity of what it works on."""
         info: dict = {"impl": "python", "pid": os.getpid()}
+        jobs = []
         if self._maintenance_job:
             if self._maintenance_identity is None:
                 try:
@@ -859,8 +889,12 @@ class StatusServer:
                 except Exception:  # noqa: BLE001 - then the job is not offered
                     self._maintenance_identity = ""
             if self._maintenance_identity:
-                info["jobs"] = [{"name": maintenance.JOB,
-                                 "identity": self._maintenance_identity}]
+                jobs.append({"name": maintenance.JOB,
+                             "identity": self._maintenance_identity})
+        if self._overlap_service is not None:
+            jobs.append({"name": claims_overlap.JOB, "identity": claims_overlap.RULES})
+        if jobs:
+            info["jobs"] = jobs
         return info
 
     def _maintenance_root(self, session: str):
@@ -887,6 +921,94 @@ class StatusServer:
             await asyncio.sleep(self.watchdog_interval * 2)
             await self._maintenance_driver.tick()
 
+    # The overlap job. A scan takes about a second and has a rhythm of its own,
+    # so it runs beside the ticks: the service scans on its own threads, the loop
+    # below only starts and collects that work, and a tick copies whatever is
+    # finished. A scan never holds the producer lock.
+
+    def _overlap_demand(self) -> bool:
+        return any(c.subscribed and c.overlaps for c in self._connections)
+
+    def _overlap_demand_changed(self) -> None:
+        if self._overlap_service is None or self._overlap_wanted is None:
+            return
+        if self._overlap_demand():
+            self._overlap_wanted.set()
+        else:
+            self._overlap_wanted.clear()
+            self._overlap_service.pause()
+
+    def _overlap_roots(self) -> set:
+        """The projects of live agent windows that name a task.
+
+        From the ADOPTED generation, whose panes and sessions belong together;
+        ``_mapping`` may already be one failed tick ahead of the panes."""
+        held = self._encoder.members()
+        parked = {tuple(p) for p in held["parked"]}
+        roots = set()
+        for rec in held["panes"].values():
+            pane = rec["pane"]
+            if (pane["category"] != PaneCategory.AGENT.value or rec["parked"] or rec["frozen"]
+                    or (pane["session_name"], pane["window_name"]) in parked
+                    or not task_id_from_window_name(pane["window_name"])):
+                continue
+            session = held["sessions"].get(pane["session_name"])
+            if session is not None and session["project_root"]:
+                roots.add(session["project_root"])
+        return roots
+
+    async def _overlap_loop(self) -> None:
+        service = self._overlap_service
+        while True:
+            if not self._overlap_demand():
+                await self._overlap_wanted.wait()
+                continue
+            try:
+                service.set_roots(self._overlap_roots())
+                service.tick()
+                if self.interval > OVERLAP_PUBLISH_ABOVE:
+                    await self._publish_overlaps()
+            except Exception as exc:  # noqa: BLE001 - the job must not end the stream
+                _log(f"overlap job failed: {exc!r}")
+            await asyncio.sleep(OVERLAP_POLL)
+
+    async def _publish_overlaps(self) -> None:
+        """Send changed results as a generation of their own, between slow ticks.
+
+        It is the last adopted frame with ``overlaps`` replaced, never a rebuilt
+        one: after a failed tick the producer's session map and panes may not
+        belong together. The full-tick clock is untouched."""
+        async with self._producer_lock:
+            overlaps = self._overlap_service.results()
+            if self._encoder.gen == 0 or overlaps == self._overlaps_tried:
+                return
+            self._overlaps_tried = overlaps
+            frame = self._encoder.frame()
+            for candidate in (overlaps, {}):
+                frame.overlaps = candidate
+                try:
+                    encoded = self._encode_generation(frame)
+                except sp.ProtocolError as exc:
+                    _log(f"overlap results of {len(candidate)} project(s) do not fit: {exc}")
+                    continue
+                self._adopt(*encoded)
+                return
+
+    def _overlap_detail(self, conn: _Connection, msg: dict) -> None:
+        """One task's full overlap lists, from memory. The root only selects a
+        held result; a path from a client is never opened."""
+        rid, kind = msg.get("id"), msg["type"]
+        if self._overlap_service is None:
+            conn.send_error("unavailable", "this server computes no overlaps", id=rid,
+                            request=kind)
+            return
+        found = self._overlap_service.detail(msg["root"], msg["task"])
+        if found is None:
+            conn.send_error("not_found", "no overlap result for this project", id=rid,
+                            request=kind)
+            return
+        conn.send_result(kind, id=rid, root=msg["root"], task=msg["task"], **found)
+
     def request_exit(self, reason: str) -> None:
         if self.exit_reason is None:
             self.exit_reason = reason
@@ -900,6 +1022,10 @@ class StatusServer:
         return self.exit_reason or "unknown"
 
     async def close(self) -> None:
+        # First, so that a running scan is being killed while the rest shuts
+        # down: a restart allows 5 s for all of it.
+        if self._overlap_service is not None:
+            self._overlap_service.cancel()
         if self._server is not None:
             self._server.close()
         for conn in list(self._connections):
@@ -924,6 +1050,8 @@ class StatusServer:
             await self.monitor.close_frozen_sitrep()
         with contextlib.suppress(Exception):
             await self.monitor.close_control_client()
+        if self._overlap_service is not None:
+            await self._overlap_service.close()
         self._unlink_own_socket()
 
     def _unlink_own_socket(self) -> None:
@@ -954,6 +1082,9 @@ class StatusServer:
         was = conn.subscribed
         self._connections.discard(conn)
         conn.subscribed = conn.pins_active = False
+        if conn.overlaps:
+            conn.overlaps = False
+            self._overlap_demand_changed()
         if conn.pins:
             self._publish_skip_set()
         if was and self._subscriber_count() == 0:
@@ -1238,28 +1369,49 @@ class StatusServer:
         encodes the widest age a reply may carry, WITHOUT expiry (which would
         drop the member and prove a smaller line than a real reply).
 
-        The sample is advisory, so it never costs a generation: when the frame
-        fits only without it, the generation is committed without ``options``
-        and the published sample is cleared. Snapshots then omit it, and a
-        subscriber stops trusting the sample it holds once that expires
-        (``ttl``), reading the options itself again."""
+        ``options`` and ``overlaps`` are advisory, so they never cost a
+        generation: see :meth:`_encode_reduced`. Without ``options`` the
+        published sample is cleared. Snapshots then omit it, and a subscriber
+        stops trusting the sample it holds once that expires (``ttl``), reading
+        the options itself again."""
         if options is not None:
             sample, sample_at = options
         else:
             sample, sample_at = self._published_options, self._published_options_at
         frame = self._build_frame()
         frame.options = sample
-        try:
-            encoder, delta, full = self._encode_generation(frame)
-        except sp.FramingError:
-            if frame.options is None:
-                raise
-            _log("options sample does not fit the line limit; "
-                 "committing the generation without it")
-            frame.options = sample = sample_at = None
-            encoder, delta, full = self._encode_generation(frame)
-        self._encoder = encoder
+        overlaps = None if self._overlap_service is None else self._overlap_service.results()
+        frame.overlaps = overlaps
+        encoded = self._encode_reduced(frame)
+        if frame.options is None and sample is not None:
+            sample = sample_at = None
         self._published_options, self._published_options_at = sample, sample_at
+        self._overlaps_tried = overlaps
+        return self._adopt(*encoded)
+
+    def _encode_reduced(self, frame: sp.StreamFrame):
+        """:meth:`_encode_generation`, giving up advisory members (in ``frame``
+        itself) until the line fits: first ``options``, then the overlap results.
+        Those become ``{}``, never absent: a delta cannot remove a member, and an
+        old "clear" must not stay on a client's screen."""
+        while True:
+            try:
+                return self._encode_generation(frame)
+            except sp.ProtocolError as exc:
+                if isinstance(exc, sp.FramingError) and frame.options is not None:
+                    _log("options sample does not fit the line limit; "
+                         "committing the generation without it")
+                    frame.options = None
+                elif frame.overlaps:
+                    _log(f"overlap results do not fit; committing without them: {exc}")
+                    frame.overlaps = {}
+                else:
+                    raise
+
+    def _adopt(self, encoder: sp.StreamEncoder, delta: dict, full: bytes) -> int:
+        """Make an encoded generation the current one and broadcast it.
+        Synchronous, like everything between an encode and its last enqueue."""
+        self._encoder = encoder
         for conn in list(self._connections):
             if not conn.subscribed:
                 continue
@@ -1340,12 +1492,15 @@ class StatusServer:
                 conn.content = msg["content"]
             if "include_shadows" in msg:
                 conn.include_shadows = msg["include_shadows"]
+            if "overlaps" in msg:
+                conn.overlaps = msg["overlaps"]
             conn.send(self._snapshot_for(conn, id=msg.get("id")))
             if not conn.subscribed:
                 conn.subscribed = True
                 self._has_subscribers.set()
                 if first:
                     self.monitor.resume_frozen_sitrep(self._snaps.values())
+            self._overlap_demand_changed()
 
     async def _set_pins(self, conn: _Connection, msg: dict) -> None:
         async with self._producer_lock:
@@ -1482,7 +1637,7 @@ def _cmd_serve(args) -> int:
         project_root=args.project_root, grace=args.grace,
         expected_tmux_socket=args.tmux_socket_path or actual,
         interval_override=args.interval,
-        maintenance_job=True,
+        maintenance_job=True, overlap_job=True,
     )
     reason = asyncio.run(_serve_main(server))
     print(f"EXIT:{reason}", file=sys.stderr, flush=True)

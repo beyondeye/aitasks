@@ -9,6 +9,7 @@ Liveness and host come through ``parallel_admission_collect._LIVENESS`` /
 import contextlib
 import glob
 import hashlib
+import fcntl
 import inspect
 import io
 import itertools
@@ -1151,6 +1152,316 @@ class SnapshotTests(SeamMixin, unittest.TestCase):
         self.assertEqual(task_fields(again, "11")[1], "clear")
 
 
+class CancellableScanTests(SeamMixin, unittest.TestCase):
+    """``cached_scan`` with ``cancelled`` / ``grace``: when it returns, what it
+    publishes, and who holds the refresh lock while a killed scan is still there."""
+
+    # The leader dies on TERM; its child ignores it and has memory to tear down,
+    # so it outlives the leader by a few milliseconds even after a KILL.
+    LEADER = """
+        import subprocess, sys, time
+        child = ("import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                 "b = bytearray(150 * 1024 * 1024); "
+                 "open(sys.argv[1], 'w').write('%d' % os.getpgid(0)); time.sleep(60)")
+        subprocess.Popen([sys.executable, "-c", child, sys.argv[1]])
+        time.sleep(60)
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.repo = Repo(self)
+        self.root = self.repo.root
+        self.repo.task("11", plan=section("`a.py` (new)"))
+        fc.declare(self.root, "11", approved=True)
+        self.lock_path = self.repo.p(".aitask-gates", ".claims-scan.lock")
+        self.pgfile = self.repo.p("group")
+        self.addCleanup(self._no_lock_is_kept)
+
+    def _no_lock_is_kept(self):
+        end = time.monotonic() + 5
+        while fc._kept and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertEqual((fc._kept, fc._releaser), ([], None))
+
+    def stubborn(self):
+        return mock.patch.object(
+            fc, "_refresh_cmd", lambda root: _child_script(self.LEADER) + [self.pgfile])
+
+    def group(self):
+        try:
+            with open(self.pgfile) as fh:
+                return int(fh.read() or 0)
+        except FileNotFoundError:
+            return 0
+
+    def take_lock(self):
+        """A second open file, so it conflicts like another process would."""
+        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(fd)
+
+    def take_lock_elsewhere(self, seconds):
+        """Whether a separate process gets the lock within ``seconds``."""
+        body = """
+            import fcntl, os, sys, time
+            fd, end = os.open(sys.argv[1], os.O_RDWR), time.monotonic() + float(sys.argv[2])
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    sys.exit(0)
+                except BlockingIOError:
+                    if time.monotonic() > end:
+                        sys.exit(1)
+                    time.sleep(0.01)
+        """
+        return subprocess.run(_child_script(body) + [self.lock_path, str(seconds)],
+                              timeout=30).returncode == 0
+
+    def observe(self):
+        """A thread that keeps trying the lock from the moment the child runs.
+        ``early`` is set when it ever got it while the group still existed."""
+        result = {"early": False, "taken": False}
+
+        def run():
+            end = time.monotonic() + 30
+            while not self.group() and time.monotonic() < end:
+                time.sleep(0.005)
+            pgid = self.group()
+            while time.monotonic() < end:
+                if self.take_lock():
+                    result["early"] = bounded_run._group_alive(pgid)
+                    result["taken"] = True
+                    return
+                time.sleep(0.0005)
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread, result
+
+    def test_the_lock_outlasts_the_killed_group(self):
+        for how in ("cancelled", "timeout"):
+            with self.subTest(how):
+                if os.path.exists(self.pgfile):
+                    os.unlink(self.pgfile)
+                thread, result = self.observe()
+                kw = ({"cancelled": lambda: self.group() > 0, "refresh_timeout": 30}
+                      if how == "cancelled" else
+                      {"cancelled": lambda: False, "refresh_timeout": 2})
+                with self.stubborn():
+                    start = time.monotonic()
+                    out = fc.cached_scan(self.root, 10, wait=0, grace=0.3, **kw)
+                    took = time.monotonic() - start
+                thread.join(30)
+                self.assertEqual(out[-1], "SCAN:expired|-|%s" % (
+                    "cancelled" if how == "cancelled" else "refresh_timeout"))
+                self.assertGreater(self.group(), 0, "the fixture child never ran")
+                self.assertLess(took, 30)
+                self.assertEqual(result, {"early": False, "taken": True})
+                self.assertIsNone(fc.read_snapshot(self.root))
+
+    def keep(self, **kw):
+        """A cancelled scan whose group cannot be confirmed gone. Returns the
+        event that ends that, and the answer."""
+        gone = threading.Event()
+        real = bounded_run._group_alive
+        p = mock.patch.object(bounded_run, "_group_alive",
+                              lambda pgid: real(pgid) or not gone.is_set())
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(self._no_lock_is_kept)
+        self.addCleanup(gone.set)
+        started = []
+        with mock.patch.object(fc, "_refresh_cmd", lambda root: (
+                started.append(1), ["sleep", "60"])[1]):
+            start = time.monotonic()
+            out = fc.cached_scan(self.root, 10, wait=0, grace=0.1,
+                                 cancelled=lambda: bool(started) and time.monotonic() - start > 0.2,
+                                 **kw)
+            self.assertLess(time.monotonic() - start, 0.2 + 0.1 + fc._GROUP_GONE_WAIT_S + 1)
+        return gone, out
+
+    def test_a_kept_lock_is_released_without_another_scan(self):
+        gone, out = self.keep()
+        self.assertEqual(out[-1], "SCAN:expired|-|cancelled")
+        self.assertFalse(self.take_lock_elsewhere(0.6))
+        with mock.patch.object(fc, "cached_scan", side_effect=AssertionError("no further scan")):
+            gone.set()
+            self.assertTrue(self.take_lock_elsewhere(5))
+        self._no_lock_is_kept()
+
+    def test_a_scan_beside_a_kept_lock_waits_like_any_other(self):
+        gone, _ = self.keep()
+        self.assertEqual(fc.cached_scan(self.root, 10, wait=0)[-1],
+                         "SCAN:expired|-|snapshot_expired")
+        gone.set()
+        self._no_lock_is_kept()
+        self.assertIn(fc.cached_scan(self.root, 10, wait=0)[-1].split("|")[0],
+                      ("SCAN:ok", "SCAN:degraded"))
+
+    def test_the_releasing_thread_ends_and_starts_again(self):
+        gone, _ = self.keep()
+        first = fc._releaser
+        self.assertTrue(first.daemon)
+        gone.set()
+        self._no_lock_is_kept()
+        first.join(5)
+        self.assertFalse(first.is_alive())
+        gone, _ = self.keep()
+        self.assertIsNot(fc._releaser, first)
+        self.assertFalse(self.take_lock())
+        gone.set()
+        self._no_lock_is_kept()
+        self.assertTrue(self.take_lock())
+
+    def test_a_thread_that_cannot_start(self):
+        with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("no threads")):
+            gone, out = self.keep()
+        self.assertEqual(out[-1], "SCAN:expired|-|lock_cleanup_failed")
+        gone.set()
+        self.assertFalse(self.take_lock_elsewhere(0.6))   # the documented limit
+        # The next call in this process is the second chance.
+        self.assertIn(fc.cached_scan(self.root, 10, wait=0)[-1].split("|")[0],
+                      ("SCAN:ok", "SCAN:degraded"))
+        self.assertTrue(self.take_lock())
+
+    def test_a_kept_lock_does_not_delay_process_exit(self):
+        body = """
+            import sys, time
+            sys.path.insert(0, sys.argv[1])
+            import bounded_run, file_claims as fc
+            bounded_run._group_alive = lambda pgid: True
+            fc._refresh_cmd = lambda root: ["sleep", "60"]
+            start = time.monotonic()
+            out = fc.cached_scan(sys.argv[2], 10, wait=0, refresh_timeout=0.1, grace=0.1)
+            print(out[-1], len(fc._kept), flush=True)
+        """
+        start = time.monotonic()
+        res = subprocess.run(_child_script(body) + [os.path.dirname(fc.__file__), self.root],
+                             capture_output=True, text=True, timeout=30)
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertEqual((res.returncode, res.stdout.strip()),
+                         (0, "SCAN:expired|-|refresh_timeout 1"), res.stderr)
+        self.assertTrue(self.take_lock())
+
+    def test_a_cancel_before_the_start_starts_nothing(self):
+        with mock.patch.object(bounded_run, "run_bounded",
+                               side_effect=AssertionError("must not start")):
+            out = fc.cached_scan(self.root, 10, wait=0, cancelled=lambda: True)
+            self.assertEqual(out[-1], "SCAN:expired|-|cancelled")
+            with self.assertRaises(fc.ClaimStoreRefused):
+                fc.resolve_root(self.root, cancelled=lambda: True)
+        self.assertTrue(self.take_lock())
+
+    def test_may_start_is_asked_right_before_the_process(self):
+        asked = []
+
+        def no():
+            # Everything that comes before the process is done: the lock is held.
+            asked.append(self.take_lock())
+            return False
+        with mock.patch.object(bounded_run.subprocess, "Popen",
+                               side_effect=AssertionError("must not start")):
+            out = fc.cached_scan(self.root, 10, wait=0, may_start=no)
+            self.assertEqual((out[-1], asked), ("SCAN:expired|-|not_started", [False]))
+            with self.assertRaises(fc.ClaimStoreRefused) as caught:
+                fc.resolve_root(self.root, may_start=lambda: False)
+            self.assertEqual(str(caught.exception), "not_started")
+        self.assertTrue(self.take_lock())
+
+    def test_may_start_does_not_touch_a_running_process(self):
+        answers = iter([True])   # a second question would raise
+        out = fc.cached_scan(self.root, 10, wait=0, may_start=lambda: next(answers))
+        self.assertIn(out[-1].split("|")[0], ("SCAN:ok", "SCAN:degraded"))
+        answers = iter([True])
+        self.assertEqual(fc.resolve_root(self.root, may_start=lambda: next(answers)),
+                         fc.resolve_root(self.root))
+
+    def test_the_new_arguments_do_not_change_a_normal_scan(self):
+        out = fc.cached_scan(self.root, 10, wait=0, cancelled=lambda: False, grace=1.0,
+                             may_start=lambda: True)
+        self.assertIn(out[-1].split("|")[0], ("SCAN:ok", "SCAN:degraded"))
+        self.assertEqual(fc.read_snapshot(self.root)[1], out)
+
+    def test_the_defaults_run_as_before(self):
+        calls = []
+        real = bounded_run.run_bounded
+
+        def record(*args, **kw):
+            calls.append((args[1:], kw))
+            return real(*args, **kw)
+        with mock.patch.object(bounded_run, "run_bounded", record), \
+                mock.patch.object(bounded_run, "wait_group_gone",
+                                  side_effect=AssertionError("defaults never ask")):
+            fc.cached_scan(self.root, 10)
+            self.assertEqual(calls, [((fc.DEFAULT_REFRESH_TIMEOUT_S,), {})])
+            self.assertEqual(fc.resolve_root(self.root), os.path.realpath(self.root))
+            self.assertEqual(len(calls), 1)  # subprocess.run, as always
+
+
+class CancellableLookupTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo(self)
+        self.root = self.repo.root
+
+    def test_the_same_answer(self):
+        want = fc.resolve_root(self.root)
+        self.assertEqual(fc.resolve_root(self.root, timeout=10, cancelled=lambda: False,
+                                         grace=1.0), want)
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(fc.ClaimStoreRefused):
+                fc.resolve_root(empty, timeout=10)
+
+    def test_a_replacement_character_in_a_directory_name(self):
+        """U+FFFD is a legal character. Only bytes that are not UTF-8 are refused."""
+        base = tempfile.TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        good = os.path.join(os.path.realpath(base.name), "a\ufffdb")
+        bad = os.path.join(os.path.realpath(base.name), os.fsdecode(b"a\xffb"))
+        for path in (good, bad):
+            shutil.copytree(self.root, path, symlinks=True)
+        self.assertEqual(fc.resolve_root(good), good)
+        self.assertEqual(fc.resolve_root(good, timeout=10), good)
+        with self.assertRaises(fc.ClaimStoreRefused):
+            fc.resolve_root(bad, timeout=10)
+        with self.assertRaises(UnicodeDecodeError):   # as before these arguments existed
+            fc.resolve_root(bad)
+
+    def test_a_hanging_lookup_ends_in_time_with_its_whole_group(self):
+        stubs = self.repo.p("stubs")
+        pidfile = self.repo.p("pid")
+        os.mkdir(stubs)
+        with open(os.path.join(stubs, "git"), "w") as fh:
+            fh.write("#!/bin/sh\ntrap '' TERM\necho $$ > %s\nsleep 60\n" % pidfile)
+        os.chmod(os.path.join(stubs, "git"), 0o755)
+        for how in ("timeout", "cancelled"):
+            with self.subTest(how):
+                if os.path.exists(pidfile):
+                    os.unlink(pidfile)
+                kw = ({"timeout": 1.0} if how == "timeout" else
+                      {"timeout": 30, "cancelled": lambda: os.path.exists(pidfile)})
+                with mock.patch.dict(os.environ, {"PATH": stubs + ":" + os.environ["PATH"]}):
+                    start = time.monotonic()
+                    with self.assertRaises(fc.ClaimStoreRefused) as caught:
+                        fc.resolve_root(self.root, grace=0.3, **kw)
+                self.assertEqual(str(caught.exception), "no_main_root")
+                self.assertLess(time.monotonic() - start, 10)
+                with open(pidfile) as fh:
+                    pid = int(fh.read())
+                end = time.monotonic() + 5
+                while time.monotonic() < end:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.01)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+
+
 # --- restamp ------------------------------------------------------------------------------
 
 
@@ -1450,7 +1761,9 @@ EXTERNAL_SEAMS = (
     (projection, "normalize_bookkeeping", ["data"]),
     (Store, "snapshot", ["self", "session_id", "path"]),
     (bounded_run, "run_bounded", ["cmd", "timeout", "env", "stop_grace", "cwd",
-                                  "cancelled", "on_start"]),
+                                  "cancelled", "on_start", "grace", "may_start",
+                                  "decode_errors"]),
+    (bounded_run, "wait_group_gone", ["pgid", "timeout"]),
 )
 
 

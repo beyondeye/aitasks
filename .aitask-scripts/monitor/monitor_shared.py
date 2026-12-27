@@ -81,7 +81,8 @@ import maintenance_pass  # noqa: E402
 
 
 def build_monitor_client(local, *, kind: str, own_pane, session: str,
-                         project_root, pins, enabled=None, log=None) -> MonitorClient:
+                         project_root, pins, enabled=None, log=None,
+                         overlaps=False) -> MonitorClient:
     """Wrap an app's own ``TmuxMonitor`` in a :class:`MonitorClient` (t2037_3).
 
     ``local`` is built exactly as the app always built it: it is the in-process
@@ -92,10 +93,14 @@ def build_monitor_client(local, *, kind: str, own_pane, session: str,
     server (the apps pass it for an explicit ``--interval`` / ``--lines``, which
     the shared server, applying each project's ``project_config.yaml``, cannot
     honour). The single construction seam: tests patch this, not the client.
+
+    ``overlaps`` — this app shows file overlaps (``overlap_for``). Only then does
+    the client ask a server for them, or scan while no server covers it.
     """
     return MonitorClient(
         local, kind=kind, own_pane=own_pane, session=session or "",
         project_root=project_root, pins=pins, enabled=enabled, log=log,
+        overlaps=overlaps,
     )
 
 from typing import TYPE_CHECKING, NamedTuple, Sequence

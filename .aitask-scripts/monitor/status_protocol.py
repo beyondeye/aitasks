@@ -87,7 +87,7 @@ RECORDING = "recording"
 
 CLIENT_TYPES = (
     "hello", "subscribe", "set_content", "set_pins", "refresh",
-    "set_compare_mode", "cycle_compare_mode", "capture",
+    "set_compare_mode", "cycle_compare_mode", "capture", "overlap_detail",
 )
 SERVER_TYPES = ("welcome", "snapshot", "delta", "result", "error")
 RECORDING_TYPES = ("recording", "welcome", "snapshot", "delta")
@@ -461,6 +461,28 @@ OPTIONS_SCHEMA = {
     "age": (REQ, _v_num),
     "values": (REQ, _v_map(_v_str(), _v_str(MAX_TEXT_CHARS))),
 }
+#: ``overlaps``: per project root, what the newest file-claims scan says about
+#: its tasks (lib/claims_overlap.py owns the rules). ``level`` is an open string.
+#: A task that is not listed is unknown.
+OVERLAP_TASK_SCHEMA = {
+    "level": (REQ, _v_str(32, nonempty=True)),
+    "peer": (OPT, _v_str(64)),
+    "more": (OPT, _v_int()),
+}
+OVERLAP_PROJECT_SCHEMA = {
+    "generated": (REQ, _v_num),
+    "tasks": (REQ, _v_map(_v_str(64, nonempty=True), _v_object(OVERLAP_TASK_SCHEMA))),
+}
+_v_overlaps = _v_map(_v_str(MAX_PATH_CHARS, nonempty=True), _v_object(OVERLAP_PROJECT_SCHEMA))
+#: One peer and pair state in an ``overlap_detail`` result. ``paths`` may be
+#: shorter than ``total``, which counts every shared path.
+OVERLAP_PEER_SCHEMA = {
+    "task": (REQ, _v_str(64, nonempty=True)),
+    "state": (REQ, _v_str(32, nonempty=True)),
+    "phase": (REQ, _v_str(64)),
+    "paths": (REQ, _v_list(_v_str(MAX_PATH_CHARS))),
+    "total": (REQ, _v_int()),
+}
 
 #: Nested objects, by the name the spec's tables use.
 OBJECT_SCHEMAS = {
@@ -477,6 +499,9 @@ OBJECT_SCHEMAS = {
     "discovery.pane": DISCOVERY_PANE_SCHEMA,
     "discovery.shadow_evidence": SHADOW_EVIDENCE_SCHEMA,
     "options": OPTIONS_SCHEMA,
+    "overlaps.project": OVERLAP_PROJECT_SCHEMA,
+    "overlaps.task": OVERLAP_TASK_SCHEMA,
+    "overlap_detail.peer": OVERLAP_PEER_SCHEMA,
 }
 
 
@@ -511,6 +536,7 @@ MESSAGE_SCHEMAS = {
         "content": (OPT, _v_selection),
         "include_shadows": (OPT, _v_bool),
         "pins": (OPT, _v_pins),
+        "overlaps": (OPT, _v_bool),
     },
     "set_content": {"id": _ID, "content": (REQ, _v_selection)},
     "set_pins": {"id": _ID, "pins": (REQ, _v_pins)},
@@ -529,6 +555,11 @@ MESSAGE_SCHEMAS = {
         "id": _ID,
         "pane": (REQ, _v_pane_id),
         "lines": (REQ, _v_int(1, MAX_CAPTURE_LINES)),
+    },
+    "overlap_detail": {
+        "id": _ID,
+        "root": (REQ, _v_str(MAX_PATH_CHARS, nonempty=True)),
+        "task": (REQ, _v_str(64, nonempty=True)),
     },
     # --- server → client ---------------------------------------------------
     "welcome": {
@@ -550,6 +581,7 @@ MESSAGE_SCHEMAS = {
         "discovery": (REQ, _v_object(DISCOVERY_SCHEMA)),
         "control_state": (REQ, _v_str(64)),
         "options": (OPT, _v_object(OPTIONS_SCHEMA)),
+        "overlaps": (OPT, _v_overlaps),
     },
     "delta": {
         "ts": (REQ, _v_ts),
@@ -564,6 +596,7 @@ MESSAGE_SCHEMAS = {
         "discovery": (OPT, _v_object(DISCOVERY_SCHEMA)),
         "control_state": (OPT, _v_str(64)),
         "options": (OPT, _v_object(OPTIONS_SCHEMA)),
+        "overlaps": (OPT, _v_overlaps),
     },
     "result": {
         "ts": (REQ, _v_ts),
@@ -606,6 +639,15 @@ RESULT_SCHEMAS = {
     "capture": {
         "pane": (REQ, _v_pane_id),
         "content": (REQ, _v_str(MAX_CONTENT_CHARS)),
+    },
+    "overlap_detail": {
+        "root": (REQ, _v_str(MAX_PATH_CHARS)),
+        "task": (REQ, _v_str(64)),
+        "generated": (REQ, _v_num),
+        "verdict": (REQ, _v_str(64)),
+        "reason": (REQ, _v_str(MAX_TEXT_CHARS)),
+        "phase": (REQ, _v_str(64)),
+        "peers": (REQ, _v_list(_v_object(OVERLAP_PEER_SCHEMA))),
     },
 }
 
@@ -952,13 +994,18 @@ class StreamFrame:
     control_state: str = "stopped"
     #: Optional (t2522): an :func:`options_member` sample, or ``None`` for none.
     options: dict | None = None
+    #: Optional: the ``overlaps`` map, or ``None`` when no overlap job runs. A
+    #: producer that runs one always sets it, empty if need be: a delta cannot
+    #: remove a member, so only a present ``{}`` clears what a client holds.
+    overlaps: dict | None = None
 
 
 #: The top-level members a delta may replace wholesale (besides pane maps).
 #: ``options`` is OPTIONAL: absent from a snapshot when the producer has no
 #: current sample, and never removed by a delta (a snapshot carries the truth).
+#: ``overlaps`` is OPTIONAL too; see :class:`StreamFrame` for how it is cleared.
 TOP_LEVEL_MEMBERS = ("completed", "sessions", "parked", "discovery",
-                     "control_state", "options")
+                     "control_state", "options", "overlaps")
 
 #: The age the worst-case snapshot-size check encodes (t2522): wider than any
 #: age a real reply can carry, since an expired sample is dropped from replies
@@ -1085,6 +1132,8 @@ def _frame_members(frame: StreamFrame) -> dict:
     }
     if frame.options is not None:
         out["options"] = _v_object(OPTIONS_SCHEMA)(frame.options, "frame.options")
+    if frame.overlaps is not None:
+        out["overlaps"] = _v_overlaps(frame.overlaps, "frame.overlaps")
     return out
 
 
@@ -1172,6 +1221,7 @@ def frame_from_members(members: dict) -> StreamFrame:
         discovery=copy.deepcopy(members.get("discovery", empty_discovery())),
         control_state=members.get("control_state", "stopped"),
         options=copy.deepcopy(members.get("options")),
+        overlaps=copy.deepcopy(members.get("overlaps")),
     )
 
 
@@ -1223,6 +1273,11 @@ class StreamEncoder:
     def frame(self) -> StreamFrame:
         return frame_from_members(self._members)
 
+    def members(self) -> dict:
+        """The adopted state itself, not a copy: READ ONLY. For a look that is
+        too frequent for :meth:`frame`."""
+        return self._members
+
     def copy(self) -> "StreamEncoder":
         """An encoder at the same generation and state, for building the next
         generation tentatively and adopting it only once it is known to encode.
@@ -1256,8 +1311,9 @@ class StreamEncoder:
         if shadows_removed:
             delta["shadows_removed"] = shadows_removed
         for name in TOP_LEVEL_MEMBERS:
-            # .get: ``options`` is optional. Its disappearance is never sent
-            # (a delta cannot remove a member); snapshots carry the truth.
+            # .get: ``options`` and ``overlaps`` are optional. A disappearance
+            # is never sent (a delta cannot remove a member); snapshots carry
+            # the truth.
             if new.get(name) is not None and new.get(name) != old.get(name):
                 delta[name] = new[name]
         self._members = new
@@ -1342,6 +1398,7 @@ class StreamState:
                 "discovery": msg["discovery"],
                 "control_state": msg["control_state"],
                 "options": msg.get("options"),
+                "overlaps": msg.get("overlaps"),
             }
             self.gen = msg["gen"]
             self.ts = msg["ts"]
@@ -1460,3 +1517,9 @@ class StreamState:
         """The last ``options`` sample received, or ``None`` (t2522). Its
         freshness is the receiver's to judge from ``ttl`` / ``age`` at receipt."""
         return self._held().get("options")
+
+    @property
+    def overlaps(self) -> dict | None:
+        """The ``overlaps`` map, or ``None`` when the stream carries none. Each
+        project's freshness is the receiver's to judge from ``generated``."""
+        return self._held().get("overlaps")

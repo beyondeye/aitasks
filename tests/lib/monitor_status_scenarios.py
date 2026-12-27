@@ -102,6 +102,25 @@ def _placeholder(pane, *, parked=False, frozen=False, last_change=None, sitrep="
     return sp.pane_record(snap, last_change=last_change)
 
 
+def _overlaps(tick: int) -> dict:
+    """The ``overlaps`` map of a tick. A project's entry changes only with a new
+    scan, so ticks 3 and 5 repeat the one before them."""
+    def shared(level, *ids):
+        return {a: {"level": level, "peer": b, "more": 0} for a, b in (ids, ids[::-1])}
+
+    home, go = ROOTS["aitasks"], ROOTS["aitasks_go"]
+    if tick == 1:
+        return {}
+    if tick <= 3:
+        return {home: {"generated": TS0 + 2.0, "tasks": {
+            **shared("low", "101", "103"), "102": {"level": "clear"}}}}
+    if tick <= 5:
+        return {home: {"generated": TS0 + 8.0, "tasks": shared("low", "101", "103")},
+                go: {"generated": TS0 + 8.5, "tasks": {}}}
+    return {home: {"generated": TS0 + 14.0, "tasks": shared("high", "101", "103")},
+            go: {"generated": TS0 + 14.5, "tasks": {"16_2": {"level": "clear"}}}}
+
+
 def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
     """The ``basic`` scenario: TICKS frames, 3 s apart.
 
@@ -114,7 +133,9 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
     stand-in whose sitrep badge state changes twice; an agent removed and another appearing; a control-state blip;
     the discovery changes all of that implies; and a shared-options sample
     every tick (t2522) — the filter changing at tick 3, the key-hint read
-    failing (its key omitted) at tick 5."""
+    failing (its key omitted) at tick 5; and the file overlaps of both projects:
+    nothing scanned yet at tick 1, one shared file at tick 2, a second project
+    whose scan proved nothing at tick 4, and four shared files at tick 6."""
     frames = []
     for tick in range(1, TICKS + 1):
         ts = TS0 + (tick - 1) * TICK
@@ -256,6 +277,7 @@ def basic_frames() -> list[tuple[float, sp.StreamFrame]]:
             options=sp.options_member(ts - 0.01, 2 * TICK + 0.5, 0.004, (
                 {"@aitask_minimonitor_filter": "active\n" if tick >= 3 else "all\n"}
                 | ({} if tick == 5 else {"@aitask_minimonitor_key_hints": "full\n"}))),
+            overlaps=_overlaps(tick),
         )))
     return frames
 

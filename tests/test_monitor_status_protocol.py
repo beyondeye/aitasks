@@ -72,17 +72,22 @@ def sample_messages() -> dict:
     discovery = sp.discovery_member(["s1"], [("s1", "agent-pick-1")],
                                     {("s1", "agent-pick-1"): [("%1", 4001, False), ("%9", 4009, False)]})
     sessions = sp.sessions_member({"s1": "/p/one"})
+    overlaps = {"/p/one": {"generated": TS, "tasks": {
+        "1": {"level": "low", "peer": "16_2", "more": 0}, "2": {"level": "clear"}}}}
     return {
         "hello": (sp.CLIENT, {"type": "hello", "proto": 1, "version": "0.40.1",
                               "client": {"kind": "monitor", "pane": "%5", "pid": 77}}),
         "subscribe": (sp.CLIENT, {"type": "subscribe", "id": 1, "content": ["%3", "%1"],
-                                  "include_shadows": False, "pins": [["s1", "w"]]}),
+                                  "include_shadows": False, "pins": [["s1", "w"]],
+                                  "overlaps": True}),
         "set_content": (sp.CLIENT, {"type": "set_content", "id": "a", "content": "none"}),
         "set_pins": (sp.CLIENT, {"type": "set_pins", "pins": "all"}),
         "refresh": (sp.CLIENT, {"type": "refresh", "id": 2, "panes": ["%1"], "shadows": ["%1"]}),
         "set_compare_mode": (sp.CLIENT, {"type": "set_compare_mode", "pane": "%1", "mode": None}),
         "cycle_compare_mode": (sp.CLIENT, {"type": "cycle_compare_mode", "id": 3, "pane": "%1"}),
         "capture": (sp.CLIENT, {"type": "capture", "pane": "%1", "lines": 50}),
+        "overlap_detail": (sp.CLIENT, {"type": "overlap_detail", "id": 4, "root": "/p/one",
+                                       "task": "16_2"}),
         "welcome": (sp.SERVER, {"type": "welcome", "ts": TS, "proto": 1, "version": "0.40.1",
                                 "server": {"impl": "python", "pid": 9},
                                 "replay": {"recorded_version": "x", "source": "y"}}),
@@ -90,13 +95,13 @@ def sample_messages() -> dict:
                                  "panes": {"%1": rec}, "shadows": {"%1": shadow},
                                  "completed": ["%1"], "sessions": sessions,
                                  "parked": [["s1", "agent-pick-2"]], "discovery": discovery,
-                                 "control_state": "connected"}),
+                                 "control_state": "connected", "overlaps": overlaps}),
         "delta": (sp.SERVER, {"type": "delta", "ts": TS + 3, "gen": 5,
                               "panes": {"%1": {"idle_seconds": 3.0}, "%2": make_record("%2")},
                               "removed": ["%4"], "shadows": {"%1": {"content": "x"}},
                               "shadows_removed": ["%7"], "completed": [], "sessions": sessions,
                               "parked": [], "discovery": discovery,
-                              "control_state": "reconnecting"}),
+                              "control_state": "reconnecting", "overlaps": {}}),
         "result": (sp.SERVER, {"type": "result", "ts": TS, "id": 3, "request": "cycle_compare_mode",
                                "mode": "raw", "following_default": False}),
         "error": (sp.SERVER, {"type": "error", "ts": TS, "id": 1, "code": "version_mismatch",
@@ -128,6 +133,11 @@ class RoundTripTests(unittest.TestCase):
             "set_compare_mode": {"mode": "stripped", "following_default": True},
             "cycle_compare_mode": {"mode": "raw", "following_default": False},
             "capture": {"pane": "%2", "content": "a\x1b[0mb\n"},
+            "overlap_detail": {"root": "/p/one", "task": "1", "generated": TS,
+                               "verdict": "overlap", "reason": "approved_overlap:16_2",
+                               "phase": "IMPLEMENT", "peers": [
+                                   {"task": "16_2", "state": "approved", "phase": "REVIEW",
+                                    "paths": ["a.py", "docs/"], "total": 2}]},
         }
         self.assertEqual(set(cases), set(sp.RESULT_SCHEMAS))
         for request, extra in cases.items():
@@ -916,6 +926,97 @@ class OptionsMemberTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(sp.ProtocolError):
                 sp.validate({"type": "delta", "ts": 1.0, "gen": 1, "options": bad},
                             direction=sp.SERVER)
+
+
+class OverlapsMemberTests(unittest.TestCase):
+    """``overlaps``: what replaces what. A delta cannot remove a member, so every
+    cleared state has to be a value of its own."""
+
+    A, B = "/p/a", "/p/b"
+
+    def entry(self, generated=10.0, **tasks):
+        return {"generated": generated,
+                "tasks": {t: {"level": "clear"} if peer is None else
+                          {"level": "low", "peer": peer, "more": 0}
+                          for t, peer in tasks.items()}}
+
+    def setUp(self):
+        self.enc, self.state, self.ts = sp.StreamEncoder(), sp.StreamState(), 1.0
+        self.enc.update(sp.StreamFrame(overlaps={}), ts=self.ts)
+        self.state.apply(self.wire(self.enc.snapshot()))
+
+    def wire(self, msg):
+        return sp.decode(sp.encode(msg, direction=sp.SERVER), direction=sp.SERVER)
+
+    def push(self, overlaps):
+        """One generation through the wire; returns the delta."""
+        self.ts += 1
+        delta = self.wire(self.enc.update(sp.StreamFrame(overlaps=overlaps), ts=self.ts))
+        self.state.apply(delta)
+        return delta
+
+    def test_an_unchanged_map_is_not_sent_and_the_held_one_stays(self):
+        held = {self.A: self.entry(t1="2")}
+        self.assertIn("overlaps", self.push(held))
+        self.assertNotIn("overlaps", self.push(dict(held)))
+        self.assertEqual(self.state.overlaps, held)
+
+    def test_clear_and_overlap_each_turn_unknown(self):
+        first = {self.A: self.entry(clear=None, over="9"), self.B: self.entry(other=None)}
+        cases = {
+            "a scan that proves nothing": {self.A: self.entry(11.0), self.B: first[self.B]},
+            "a removed project": {self.B: first[self.B]},
+            "tasks that left the scan": {self.A: self.entry(11.0, new=None), self.B: first[self.B]},
+            "no result for any project": {},
+        }
+        for name, after in cases.items():
+            with self.subTest(name):
+                self.push(first)
+                self.assertEqual(set(self.state.overlaps[self.A]["tasks"]), {"clear", "over"})
+                self.assertIn("overlaps", self.push(after))
+                tasks = self.state.overlaps.get(self.A, {"tasks": {}})["tasks"]
+                self.assertEqual(set(tasks) & {"clear", "over"}, set())
+                self.assertEqual(self.state.overlaps, after)
+
+    def test_a_snapshot_without_the_member_drops_older_results(self):
+        self.push({self.A: self.entry(t1=None)})
+        other = sp.StreamEncoder(gen=50)
+        other.update(sp.StreamFrame(), ts=9.0)
+        self.state.apply(self.wire(other.snapshot()))
+        self.assertIsNone(self.state.overlaps)
+
+    def test_an_unknown_level_is_carried(self):
+        entry = self.entry(t1=None)
+        entry["tasks"]["t1"]["level"] = "extreme"
+        self.push({self.A: entry})
+        self.assertEqual(self.state.overlaps[self.A]["tasks"]["t1"]["level"], "extreme")
+
+    def test_filtering_keeps_the_member(self):
+        delta = self.push({self.A: self.entry(t1=None)})
+        self.assertEqual(sp.filter_message(delta, content="none", include_shadows=False)["overlaps"],
+                         delta["overlaps"])
+
+    def test_the_frame_is_detached(self):
+        self.push({self.A: self.entry(t1=None)})
+        self.enc.frame().overlaps[self.A]["tasks"].clear()
+        self.assertEqual(set(self.enc.frame().overlaps[self.A]["tasks"]), {"t1"})
+
+    def test_invalid_maps_are_a_protocol_error(self):
+        for bad in ([], {"": self.entry()}, {self.A: {"tasks": {}}},
+                    {self.A: {"generated": "x", "tasks": {}}},
+                    {self.A: {"generated": 1.0, "tasks": {"1": {}}}},
+                    {self.A: {"generated": 1.0, "tasks": {"1": {"level": "low", "more": -1}}}}):
+            with self.subTest(bad=bad), self.assertRaises(sp.ProtocolError):
+                sp.validate({"type": "delta", "ts": 1.0, "gen": 1, "overlaps": bad},
+                            direction=sp.SERVER)
+
+    def test_the_detail_limits_match_the_computation(self):
+        lib = str(REPO_ROOT / ".aitask-scripts" / "lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        import claims_overlap as co
+        self.assertEqual(co.DETAIL_PATH_CHARS, sp.MAX_PATH_CHARS)
+        self.assertEqual(co.DETAIL_REASON_CHARS, sp.MAX_TEXT_CHARS)
 
 
 if __name__ == "__main__":

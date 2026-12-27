@@ -87,6 +87,7 @@ Message types by direction:
 - `set_compare_mode`
 - `cycle_compare_mode`
 - `capture`
+- `overlap_detail`
 
 <!-- schema:list types-server -->
 - `welcome`
@@ -260,14 +261,23 @@ and nothing else: who starts the job.
   | `none` | A replay (historical data through a read-only client), or the first connection attempt is still pending. | Starts nothing. |
   | `local` | Everything else: `AITASKS_MONITOR_SERVER=0`, server unavailable, connection lost, job not listed, identity differs. | Starts the job itself. |
 
-No message schedules, starts or reports a job, and the answer may be
+No message schedules or starts a job, and the answer may be
 momentarily wrong on either side (a reconnect, a server that is just exiting).
 That is safe because the job itself decides whether it runs: it takes a claim
 beside the stores it writes and keeps its schedule there, so a second start
 finds the work running or recently done and exits. Handoff in either direction
 therefore needs no coordination.
 
-The one job today is `maintenance`: the marks and sessions purges, the frozen
+There are two jobs, `maintenance` and `overlap`.
+
+`overlap` finds the running tasks that declared the same files, and is the one
+job whose results travel in the stream ([File overlaps](#file-overlaps)). Its
+`identity` is the fixed string `claims-1`, the version of the overlap rules: it
+changes with the levels or the rules, never with a store path, because every
+result names the project it belongs to. Its claim is the scan lock of each
+checkout (`file_claims.md`, "The snapshot").
+
+`maintenance` is the marks and sessions purges, the frozen
 reconcile, and the sitrep harvest, crash check and refresh, as one ordered pass
 in its own process. Its contract — the command, the claims, the deadlines — is
 the module docstring of `.aitask-scripts/lib/maintenance_pass.py`. Its
@@ -291,6 +301,7 @@ A client also uses the `maintenance` identity to decide whether the server's
 | `content` | selection | no | Whose `content` this client receives: `"all"` (default), `"none"`, or an array of pane ids. See [Content selection](#content-selection). |
 | `include_shadows` | bool | no | Whether shadow records are sent (default `true`). |
 | `pins` | pins | no | This client's capture pins (default none): `"all"` or an array of `[session, window]` pairs. See [Client-side settings](#client-side-settings). |
+| `overlaps` | bool | no | Whether this client shows file overlaps (default `false`). It only creates the demand that lets the server scan. The results go to every subscriber. A repeated `subscribe` without the member keeps the earlier value. |
 
 There is no session filter: the multi-session `M` toggle is client view state
 and the client filters by session itself.
@@ -311,6 +322,7 @@ The reply is a `snapshot` with every required member present:
 | `discovery` | object | yes | The producer's discovery facts for this generation. |
 | `control_state` | string | yes | The producer's tmux control-channel state (open string). |
 | `options` | options sample | no | The producer's dated sample of the shared tmux server options, re-aged to the reply's send time. Omitted when the producer has none or it has expired. |
+| `overlaps` | map project root → overlap entry | no | The newest [file overlaps](#file-overlaps). Absent when the producer computes none: the receiver then holds none. |
 
 After it, the server sends **one `delta` per producer commit** — a tick, or the
 effects of a `refresh`:
@@ -330,6 +342,7 @@ effects of a `refresh`:
 | `discovery` | object | no | Replaces the discovery facts. |
 | `control_state` | string | no | Replaces the control state. |
 | `options` | options sample | no | Replaces the options sample: present after every successful full tick, absent from a partial `refresh`'s delta. |
+| `overlaps` | map project root → overlap entry | no | Replaces the whole map. Absent means unchanged. |
 
 - A delta is sent **even when nothing changed** — it is also the heartbeat that
   keeps `gen` contiguous.
@@ -549,6 +562,62 @@ are not covered: a shadow moved by hand into one is not in `bindings`.
   - **Absent in a snapshot** means the receiver holds no sample. A delta never
     removes it, including one committed without its sample because the sample
     would not fit the line limit ("Ticks").
+- **`overlaps`** — the [file overlaps](#file-overlaps) of each project: which
+  running tasks declared files that another running task declared too.
+
+<!-- schema:object overlaps.project -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `generated` | seconds | yes | Wall clock of the scan the entry comes from. Once that is 30 s ago by the receiver's own clock, or lies in its future, every task of the entry is unknown. |
+| `tasks` | map task id → task overlap | yes | Every task whose state is known. A task that is not listed is unknown. |
+
+<!-- schema:object overlaps.task -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `level` | string | yes | `clear`, `low`, `medium` or `high`. Open string: a receiver treats a value it does not know as unknown. |
+| `peer` | task id | no | The task that shares the most files. Absent for `clear`. |
+| `more` | integer | no | How many other tasks share a file. Absent for `clear`. |
+
+## File overlaps
+
+The `overlap` [shared job](#shared-jobs) compares the files that running tasks
+declared (`file_claims.md`). It is advisory: `clear` never means "safe to edit".
+`lib/claims_overlap.py` is the only code that turns a scan into levels, and its
+module docstring states the rules.
+
+- **Demand.** The server scans only while a subscriber that sent
+  `overlaps: true` is connected. When the last one leaves, no further process is
+  started, not even for a scan that was just being prepared. A scan process that
+  already runs may finish, and its result expires by its own date.
+- **Which projects.** The projects of the live agent windows of the adopted
+  generation that name a task. Parked and frozen agents do not count. Projects
+  that share a checkout share a scan.
+- **Rhythm.** A checkout is scanned again when its result is 15 s old. At most two
+  scans run at once, on their own threads. A tick copies whatever is finished,
+  never waits for a scan, and no scan holds the producer lock.
+- **Long task ids.** The wire carries ids of up to 64 characters. A task whose own
+  id or whose `peer` is longer is left out of `tasks`, and such a peer is left out
+  of an `overlap_detail` answer. The other tasks are not affected.
+- **Slow ticks.** With a tick interval above 5 s, a finished scan is sent within
+  about a second as a generation of its own. It is the last adopted generation
+  with `overlaps` replaced, so its delta holds nothing else. It is not a full
+  tick and does not postpone the next one.
+
+**What replaces what.** A delta cannot remove a member, so every cleared state is
+a value of its own:
+
+| On the wire | Meaning |
+|---|---|
+| Delta without `overlaps` | Unchanged. The held entries stay and expire by their own dates. |
+| `overlaps` present | Replaces the whole map. A project or task not in it is unknown from now on. |
+| A project with empty `tasks` | Its newest scan proved nothing, for example because it was degraded. |
+| `overlaps: {}` | No result for any project. |
+| Snapshot without `overlaps` | No results. Older ones are dropped. |
+
+A server that runs the job therefore always sends the member, empty if need be.
+If a generation does not fit the line limit, `options` is dropped first and then
+the map becomes `{}`, never absent, so that no old `clear` stays on a screen. The
+next generation that fits carries the full map again.
 
 ## Requests
 
@@ -605,6 +674,19 @@ in the pane record of the next delta.
 `capture` is a raw-ANSI **one-off read**: it does not touch the idle clock and
 commits nothing.
 
+<!-- schema:message overlap_detail -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | id | no | Echoed by the result. |
+| `root` | string | yes | The project root, as in `sessions`. |
+| `task` | task id | yes | The task. |
+
+`overlap_detail` returns everything the newest scan says about one task. It is
+answered from memory and starts no scan. `root` only selects a result the server
+already holds; it is never opened as a path. A root without a result gets
+`error{code:"not_found"}`, and a server that computes no overlaps answers
+`unavailable`.
+
 ### Results and errors
 
 <!-- schema:message result -->
@@ -641,6 +723,26 @@ No further members.
 |---|---|---|---|
 | `pane` | pane id | yes | The pane read. |
 | `content` | string | yes | Its last `lines` lines, raw ANSI. |
+
+<!-- schema:result overlap_detail -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `root` | string | yes | The request's `root`. A client drops an answer to another question. |
+| `task` | task id | yes | The request's `task`. |
+| `generated` | seconds | yes | Wall clock of the scan. It expires like an entry of `overlaps`. |
+| `verdict` | string | yes | `overlap`, `clear` or `unknown`. |
+| `reason` | string | yes | The scan's reason. `not_listed` when the scan does not list the task, `scan_<state>:…` when it proved nothing. |
+| `phase` | string | yes | The task's workflow phase; empty when unknown. |
+| `peers` | array of overlap peers | yes | One entry per peer and pair state, `approved` first. |
+
+<!-- schema:object overlap_detail.peer -->
+| Member | Type | Required | Meaning |
+|---|---|---|---|
+| `task` | task id | yes | The other task. |
+| `state` | string | yes | `approved` pairs count toward the level. `proposed` ones appear only here. |
+| `phase` | string | yes | The other task's workflow phase; empty when unknown. |
+| `paths` | array of strings | yes | The shared paths, at most 200. A directory ends in `/`. A path over 4096 characters is left out. |
+| `total` | integer | yes | How many paths are shared, all counted. |
 
 <!-- schema:message error -->
 | Member | Type | Required | Meaning |
@@ -857,6 +959,7 @@ Coverage of `basic.jsonl`:
 | Control-state change | `reconnecting` at gen 3 |
 | Discovery changes, a helper pane | `%12` and the companion `%14` in `agent-pick-101`'s window |
 | `options` sample every generation | the filter value changes at gen 3; the key-hint key is omitted (a failed read) at gen 5 |
+| File overlaps | none at gen 1; `101` and `103` share one file from gen 2 and four at gen 6; `102` is clear at gen 2 and unlisted from gen 4; the second project's first scan proves nothing (gen 4) |
 
 Pane content is prose-shaped, SGR-coloured text that names the state it stands
 for. **It reproduces no dialog's line geometry.** A fixture that did would be
@@ -1123,8 +1226,11 @@ A watchdog checks every 0.5 s. The server exits:
   `ait monitor --restart-server` and the `ait upgrade` hook stop a server with
   SIGTERM.
 
-On exit it closes every connection and the control client, then removes the
-socket only if it still has the inode the server bound.
+On exit it first cancels the `overlap` job, so that a scan still running is being
+stopped during the rest of the shutdown. It then closes every connection and the
+control client, waits at most 2 s for that job, and removes the socket only if it
+still has the inode the server bound. A scan or a checkout lookup that ignores
+SIGTERM is killed after 1 s, so it cannot use up the 5 s that a restart allows.
 
 ## Restart
 
@@ -1224,7 +1330,7 @@ serves the socket. An implementation, the Go `ait-monitord` included, must:
 | SIGTERM → the graceful exit above; process exit releases the lock | yes | required |
 | The token before `serve` is its owner path | the script path (resolved) | the installed binary (`$AITASKS_HOME/engine/v<V>/ait-monitord`, or `engine/dev/`) |
 | An update that replaces it runs the owner-scoped retire | `install.sh` | the engine install (`ait setup`, `ait upgrade`, `ait engine build`), with `--owner-path <binary>` |
-| A [shared job](#shared-jobs) it lists in `welcome.server.jobs` is one it actually starts, with the identity the job's own `identity` verb prints | `maintenance`, through `MaintenanceDriver` | required for each job it lists: put `{"name": "maintenance", "identity": <output of maintenance_pass.py identity>}` in `welcome`, and on its own timer write the observation file from its discovery and exec `maintenance_pass.py run --tmux-key <key> --observed <file> [--no-panes] [--root <R>]… --runner server`. A server that lists no job leaves the work to its clients |
+| A [shared job](#shared-jobs) it lists in `welcome.server.jobs` is one it actually starts, with the identity the job's own `identity` verb prints | `maintenance`, through `MaintenanceDriver`, and `overlap`, through `OverlapService` | required for each job it lists: put `{"name": "maintenance", "identity": <output of maintenance_pass.py identity>}` in `welcome`, and on its own timer write the observation file from its discovery and exec `maintenance_pass.py run --tmux-key <key> --observed <file> [--no-panes] [--root <R>]… --runner server`. A server that lists no job leaves the work to its clients. The same goes for `overlap`, whose identity is `claims-1`: list it only together with the `overlaps` member and `overlap_detail` |
 
 No protocol message is involved in the restart. The shared-job row is the only
 part of this contract a client reads from the wire.
@@ -1352,6 +1458,29 @@ other than the reader. The reader has to stay free to read the reply.
   sites. The fast-preview pair `capture_pane_classified_async` /
   `refresh_shadow_snapshot` sends `refresh` with `panes` / `shadows` and returns
   the refreshed record.
+- **File overlaps** (a client built with `overlaps=True`; no other client asks for
+  them or starts a scan). The three reads work the same in every mode:
+  - `project_root_of(session)` is the project a session belongs to, or `None`.
+  - `overlap_for(root, task_id)` is an `Overlap(level, peer, more)`, or `None` for
+    unknown. It reads memory only and checks the 30 s limit on every call, so a
+    result expires even when the server hangs.
+  - `await overlap_detail(root, task_id)` is `(status, detail)`. The status is `ok`,
+    `recording` (a replay holds no details) or `unavailable`. A `root` or `task_id`
+    that the request could not carry is `unavailable` without a server too.
+
+  `job_runner("overlap", "claims-1")` decides where the results come from:
+
+  | Answer | The client |
+  |---|---|
+  | `server` | Reads the stream. It scans, looks up and parses nothing, and does not load `file_claims`. |
+  | `local` | Runs the same `OverlapService` as the server, for the projects that `overlap_for` was asked about in the last 90 s. A result is due again after a random 15 to 25 s, so that many clients do not start together. |
+  | `none` | Starts nothing. A replay shows what was recorded, judged by the recording's own time. |
+
+  A client that loses its server keeps showing the server's results until they
+  expire or its own scan of that project replaces them. It waits a random 5 to
+  10 s before its own first scan, because a restart is over by then. When a
+  capable server takes over, the client drops its own results and whatever a scan
+  of its own still delivers, and starts no further process.
 - **Generations.** `capture_generation` is the client's own token. It is bumped
   by every capture call, every applied message and every mode switch. A capture
   payload whose token is no longer current commits `None`, which is the
@@ -1563,7 +1692,7 @@ The mobile wire protocol is unchanged.
 | `StreamEncoder` | Server side: `update(frame, ts=…)` → the next delta; `snapshot(…)` → the current state; `copy()` → an independent encoder at the same state, for a tentative generation. Encodes full content. |
 | `filter_message(msg, content=…, include_shadows=…)` | One subscriber's projection of a shared snapshot or delta. |
 | `snapshot_message(frame, gen=…, ts=…, …)` | A snapshot of a frame for one subscriber. |
-| `StreamState` | Client side: `apply(msg)` with the generation and patch rules; `snapshots()`, `shadow_snapshots()`, `completed`, `parked`, `sessions`, `discovery`, `control_state`. |
+| `StreamState` | Client side: `apply(msg)` with the generation and patch rules; `snapshots()`, `shadow_snapshots()`, `completed`, `parked`, `sessions`, `discovery`, `control_state`, `options`, `overlaps`. |
 
 `tail_lines(content, lines)` is the `capture` tail rule (split on `\n` only),
 shared by the replayer and the server.

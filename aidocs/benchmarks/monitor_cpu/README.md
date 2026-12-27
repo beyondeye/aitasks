@@ -10,6 +10,8 @@ running it once per tmux server) and [`results_t2444.md`](results_t2444.md)
 spent on). [`results_t2445.md`](results_t2445.md) compares a frozen-window
 tick reduction with general designs, as upper bounds per neighbour group
 (`rounds_t2445.json`, `summarize.py --groups` / `--profile`).
+[`results_overlaps.md`](results_overlaps.md) measures the status server's
+file-overlap job at 1, 30 and 90 subscribers (`overlap_load.py`).
 
 Nothing here edits a file under `.aitask-scripts/`. Counters and "what if this
 work were skipped" switches are applied from outside by a launcher wrapper.
@@ -62,6 +64,7 @@ work were skipped" switches are applied from outside by a launcher wrapper.
 | `pass_trace.py` | Live-host trace of each maintenance pass of this checkout (or `--checkout`), optionally one tmux key (`--tmux-key`): its lifetime CPU and the part inside the window, whether that figure is final or a lower bound, wall time, each step in order, and drift calls by refresh root and worker. Also counts passes in which no maintenance step was seen. Read-only. |
 | `live_series.py` | Live host, unprivileged: `record` (own CPU and run-queue wait of every minimonitor per thread role every 5 s, subscription state every 15 s, grouping every 60 s), `groups`, `sizes` (which groups are large enough to sample), `assign` (sampled and control monitors for one capture), `stop`. Data in `~/.cache/aitasks/t2484/`. |
 | `live_capture.py` | Live host, root: measures every observed burst of on-CPU time of up to 8 minimonitors and reads their stacks inside the bursts. See "Live attribution" below. |
+| `overlap_load.py` | Load of the status server's file-overlap job: a real `StatusServer` with 1, 30 and 90 subscribers, overlaps off and on, and 90 clients without a server. Uses the isolation of `bench.py` and the working tree instead of `HEAD`. |
 | `live_stacks.py` | `report` (tables from a capture, the assignment and the recorder data), `compare` (a benchmark capture against the wrapper's counters), `--selftest`. |
 
 ## Run
@@ -76,6 +79,13 @@ $PY aidocs/benchmarks/monitor_cpu/bench.py snapshot --base "$B"
 $PY aidocs/benchmarks/monitor_cpu/run_matrix.py --base "$B" \
     --extra aidocs/benchmarks/monitor_cpu/extra_rounds_t2437.json   # about 100 min
 $PY aidocs/benchmarks/monitor_cpu/summarize.py --out "$B/out"
+```
+
+The overlap job (about 16 min; exit status 1 unless every arm is valid and every
+limit is met):
+
+```bash
+$PY aidocs/benchmarks/monitor_cpu/overlap_load.py run --base /some/empty/dir
 ```
 
 One arm by hand:

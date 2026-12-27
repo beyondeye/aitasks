@@ -32,6 +32,7 @@ import contextlib
 import enum
 import itertools
 import os
+import random
 import re
 import shutil
 import sys
@@ -69,6 +70,7 @@ except ImportError:  # imported top-level (script run / MONITOR_DIR on sys.path)
     )
 
 
+import claims_overlap  # noqa: E402
 import maintenance_pass  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -91,6 +93,15 @@ DEFAULT_LOCAL_DRAIN_TIMEOUT = 5.0
 #: Cap on how long a received ``options`` sample may vouch, whatever its
 #: ``ttl`` says (t2522): a bad ttl must not silence the app's own reads.
 OPTIONS_MAX_TRUST = 180.0
+#: Overlap results while no capable server covers this client. Up to 90 clients
+#: may be on their own at once, so the refresh age and, after a lost server, the
+#: start are random: a normal restart is over before the first of them starts.
+OVERLAP_POLL = 1.0
+OVERLAP_REFRESH_AGE = (15.0, 25.0)
+OVERLAP_LOST_DELAY = (5.0, 10.0)
+#: How long a project counts as shown after :meth:`MonitorClient.overlap_for`
+#: was last asked about it: longer than the slowest refresh, 60 s.
+OVERLAP_ASKED_FOR = 90.0
 #: Reconnect delays in seconds; the last entry repeats.
 DEFAULT_BACKOFF = (0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0)
 
@@ -132,6 +143,7 @@ READ_SURFACE_NAMES = frozenset({
     "last_enumerated_sessions", "last_discovered_agents", "last_discovered_panes",
     "set_parked_agents", "start_control_client", "close_control_client",
     "shared_server_option",
+    "overlap_for", "overlap_detail", "project_root_of",
 })
 
 
@@ -306,7 +318,7 @@ class MonitorClient:
         backoff=DEFAULT_BACKOFF,
         control_drain_timeout: float = DEFAULT_CONTROL_DRAIN_TIMEOUT,
         local_drain_timeout: float = DEFAULT_LOCAL_DRAIN_TIMEOUT,
-        clock=time.monotonic,
+        clock=time.monotonic, overlaps: bool = False, wall_clock=time.time,
     ):
         if local is None and replay is None:
             raise ValueError("MonitorClient needs a local TmuxMonitor unless it replays")
@@ -342,6 +354,23 @@ class MonitorClient:
         #: (receipt + ttl - age): pings and deltas without ``options`` never
         #: renew it. Reset on a new link and on entering fallback.
         self._options_fresh_until: float | None = None
+
+        #: Whether this client shows file overlaps. Off: it creates no demand,
+        #: scans nothing and :meth:`overlap_for` answers None.
+        self._overlaps = overlaps
+        #: A result is dated by the wall clock of the process that scanned.
+        self._wall = wall_clock
+        #: What is shown while no capable server covers this client, as wire
+        #: entries by project root: the last server's results, each replaced by
+        #: this client's own first scan of that project.
+        self._overlap_held: dict = {}
+        #: Project root -> when :meth:`overlap_for` was last asked about it.
+        self._overlap_asked: dict = {}
+        self._overlap_service: claims_overlap.OverlapService | None = None
+        #: The loop that drives the local service; exists only while
+        #: :meth:`job_runner` answers ``local`` for the overlap job.
+        self._overlap_task: asyncio.Task | None = None
+        self._overlap_delay = 0.0
 
         self._state: sp.StreamState | None = None
         self._link: _Link | None = None
@@ -514,6 +543,9 @@ class MonitorClient:
         if self._closed:
             return
         self._closed = True
+        if self._overlap_service is not None:
+            # First, so that a running scan is being killed during the rest.
+            self._overlap_service.cancel()
         close_badges = getattr(self._local, "close_frozen_sitrep", None)
         if close_badges is not None:
             with contextlib.suppress(Exception):
@@ -525,7 +557,7 @@ class MonitorClient:
         # `_link`, and closing it unblocks the handshake read.
         for pending in list(self._connecting):
             pending.close_now()
-        tasks = [self._start_task, self._reconnect_task, *self._bg]
+        tasks = [self._start_task, self._reconnect_task, self._overlap_task, *self._bg]
         if link is not None:
             tasks += [link.reader_task, link.ping_task, link.resync_task]
             link.fail_all(ConnectionLost("client closed"))
@@ -537,6 +569,8 @@ class MonitorClient:
                 await task
         if link is not None:
             await link.close()
+        if self._overlap_service is not None:
+            await self._overlap_service.close()
         if self._mode in _SUBSCRIBED:
             self._release_cache()
         if self._replay_server is not None:
@@ -588,9 +622,12 @@ class MonitorClient:
                 "client": client}
 
     def _subscribe_msg(self) -> dict:
-        return {"type": "subscribe", "content": self._content,
-                "include_shadows": self._include_shadows,
-                "pins": pins_to_wire(self._pins)}
+        msg = {"type": "subscribe", "content": self._content,
+               "include_shadows": self._include_shadows,
+               "pins": pins_to_wire(self._pins)}
+        if self._overlaps:
+            msg["overlaps"] = True
+        return msg
 
     async def _connect(self, socket_path, mode: ClientMode) -> bool:
         """Handshake inline, then start the reader and subscribe through it."""
@@ -798,6 +835,7 @@ class MonitorClient:
         """The established loss handling. Idempotent per link."""
         if link is not self._link or self._closed:
             return
+        self._hold_overlaps()   # before the link and the state go
         self._link = None
         self.last_error = reason
         self._log(f"monitor status server connection lost: {reason}")
@@ -829,6 +867,7 @@ class MonitorClient:
         if mode is self._mode:
             return
         self._mode = mode
+        self._overlap_owner_changed()
         self._notify_mode()
 
     def _switch_subscribed(self, mode: ClientMode) -> None:
@@ -987,6 +1026,134 @@ class MonitorClient:
         if name not in values:
             return (False, "")
         return (True, values[name])
+
+    # -- file overlaps ---------------------------------------------------------
+    #
+    # Who computes them is decided by job_runner() alone: a capable server for all
+    # its clients, or this client. Both feed the same wire entries, and
+    # claims_overlap.from_wire is the one reader, so a card cannot tell them apart.
+
+    def _overlap_runner(self) -> str:
+        return self.job_runner(claims_overlap.JOB, claims_overlap.RULES)
+
+    def _hold_overlaps(self) -> None:
+        """The server is being lost: keep showing its results until they expire,
+        and give a restart time to finish before scanning here."""
+        if self._overlaps and self._serving() and self._overlap_runner() == "server":
+            self._overlap_held = dict(self._state.overlaps or {})
+            self._overlap_delay = random.uniform(*OVERLAP_LOST_DELAY)
+
+    def _overlap_owner_changed(self) -> None:
+        """Start or stop the local service to match :meth:`_overlap_runner`."""
+        if not self._overlaps or self._closed:
+            return
+        if self._overlap_runner() == "local":
+            if self._overlap_task is None:
+                self._overlap_task = asyncio.create_task(
+                    self._overlap_loop(self._overlap_delay))
+            self._overlap_delay = 0.0
+            return
+        if self._overlap_task is not None:
+            self._overlap_task.cancel()
+            self._overlap_task = None
+        if self._overlap_service is not None:
+            self._overlap_service.reset()   # drops a result that is still coming
+        self._overlap_held = {}
+
+    async def _overlap_loop(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        if self._overlap_service is None:
+            loop = asyncio.get_running_loop()
+
+            def log(message: str) -> None:   # may run on a worker thread
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(self._log, message)
+
+            self._overlap_service = claims_overlap.OverlapService(
+                refresh_age=lambda: random.uniform(*OVERLAP_REFRESH_AGE), log=log,
+                clock=self._wall)
+        service = self._overlap_service
+        local: set = set()   # the projects of the service's last results
+        while True:
+            try:
+                now = self._clock()
+                self._overlap_asked = {root: at for root, at in self._overlap_asked.items()
+                                       if now - at < OVERLAP_ASKED_FOR}
+                service.set_roots(self._overlap_asked)
+                service.tick()
+                results = service.results()
+                for root in local - results.keys():
+                    self._overlap_held.pop(root, None)
+                self._overlap_held.update(results)
+                local = set(results)
+            except Exception as exc:  # noqa: BLE001 - advisory: never end the loop
+                self._log(f"overlap scan failed: {exc!r}")
+            await asyncio.sleep(OVERLAP_POLL)
+
+    def overlap_for(self, root, task_id: str) -> "claims_overlap.Overlap | None":
+        """How the files of ``task_id`` in project ``root`` overlap with those of
+        other running tasks, or None for unknown. Reads memory only.
+
+        The caller names the project whose task it shows (:meth:`project_root_of`),
+        because the same task id exists in several projects. A result is unknown
+        30 s after its scan, by this process's own clock, so it expires even if
+        the server hangs. A replay judges it by the recording's time instead."""
+        if not self._overlaps or root is None:
+            return None
+        root = str(root)
+        self._overlap_asked[root] = self._clock()
+        now = self._wall()
+        if self._replay is not None:
+            if not self._serving():
+                return None
+            held, now = self._state.overlaps, self._state.ts
+        elif self._overlap_runner() == "server":
+            held = self._state.overlaps if self._serving() else None
+        else:
+            held = self._overlap_held
+        return claims_overlap.from_wire((held or {}).get(root), task_id, now)
+
+    async def overlap_detail(self, root, task_id: str) -> tuple[str, dict | None]:
+        """``(status, detail)``: everything the current scan says about one task,
+        as :func:`claims_overlap.detail` returns it.
+
+        ``("ok", detail)``; ``("recording", None)`` in a replay, which holds no
+        details and is asked for none; ``("unavailable", None)`` for everything
+        else, a result that is no longer current included."""
+        if self._replay is not None:
+            return "recording", None
+        if not self._overlaps or root is None:
+            return "unavailable", None
+        root = str(root)
+        request = {"type": "overlap_detail", "root": root, "task": task_id}
+        try:
+            # Whoever answers: an id or a path that the wire cannot carry has no
+            # result on a card either.
+            sp.validate(request, direction=sp.CLIENT)
+        except sp.ProtocolError:
+            return "unavailable", None
+        found = None
+        runner = self._overlap_runner()
+        if runner == "server":
+            reply = await self._quiet_request(request)
+            if (reply is not None and reply["type"] == "result"
+                    and (reply.get("root"), reply.get("task")) == (root, task_id)):
+                found = {k: reply[k] for k in
+                         ("generated", "verdict", "reason", "phase", "peers")}
+        elif runner == "local" and self._overlap_service is not None:
+            found = self._overlap_service.detail(root, task_id)
+        if found is None or not claims_overlap.is_current(found["generated"], self._wall()):
+            return "unavailable", None
+        return "ok", found
+
+    def project_root_of(self, session: str) -> str | None:
+        """The project root of a tmux session, as :meth:`overlap_for` wants it, or
+        None. Never this client's own project instead."""
+        if self._serving():
+            entry = self._state.sessions.get(session)
+            return (entry["project_root"] or None) if entry is not None else None
+        root = self.get_session_to_project_mapping().get(session)
+        return str(root) if root else None
 
     def _notify_mode(self) -> None:
         for callback in list(self._mode_listeners):

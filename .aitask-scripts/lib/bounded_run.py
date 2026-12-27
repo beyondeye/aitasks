@@ -61,6 +61,7 @@ NOT_EXECUTABLE = 126
 NOT_FOUND = 127
 
 _POLL_SECONDS = 0.1
+_GONE_POLL_SECONDS = 0.01  # wait_group_gone: a killed member is gone in milliseconds
 
 # The non-interactive policy (noninteractive_env). Set-but-empty GIT_ASKPASS is
 # load-bearing: git's prompt code tries GIT_ASKPASS, then core.askPass, then
@@ -133,6 +134,23 @@ def _group_alive(pgid: int) -> bool:
         return False
     except PermissionError:
         return True
+    return True
+
+
+def wait_group_gone(pgid: int, timeout: float) -> bool:
+    """Whether process group ``pgid`` has ended, waiting up to ``timeout`` s for it.
+
+    run_bounded reaps the leader it started and returns; a killed member that is
+    still exiting can outlive that return. A caller whose next step must not
+    overlap the command (releasing a lock it held for it) asks here first.
+    ``timeout=0`` is a single look.
+    """
+    deadline = time.monotonic() + timeout
+    while _group_alive(pgid):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(_GONE_POLL_SECONDS, remaining))
     return True
 
 
@@ -257,6 +275,10 @@ class Cancelled(Exception):
     """run_bounded's ``cancelled()`` asked it to stop; the group is already dead."""
 
 
+class NotStarted(Exception):
+    """run_bounded's ``may_start()`` said no; no process was started."""
+
+
 def _wait(proc: subprocess.Popen, timeout: float, cancelled) -> None:
     """proc.wait(timeout), also returning early through ``Cancelled`` if asked."""
     if cancelled is None:
@@ -272,13 +294,14 @@ def _wait(proc: subprocess.Popen, timeout: float, cancelled) -> None:
         time.sleep(min(_POLL_SECONDS, remaining))
 
 
-def _read(fh) -> str:
+def _read(fh, errors="replace") -> str:
     fh.seek(0)
-    return fh.read().decode("utf-8", errors="replace")
+    return fh.read().decode("utf-8", errors=errors)
 
 
 def run_bounded(cmd, timeout, *, env=None, stop_grace=0.0, cwd=None,
-                cancelled=None, on_start=None) -> BoundedResult:
+                cancelled=None, on_start=None, grace=None,
+                may_start=None, decode_errors="replace") -> BoundedResult:
     """Run ``cmd`` (capturing text output), killing its process group after ``timeout`` s.
 
     Raises ``subprocess.TimeoutExpired`` once the group is dead (subprocess.run's
@@ -298,13 +321,28 @@ def run_bounded(cmd, timeout, *, env=None, stop_grace=0.0, cwd=None,
     before any waiting -- so a caller can durably record the process group it
     owns (``proc.pid`` leads it). An exception raised there kills the group and
     propagates.
+
+    ``grace`` replaces this runner's kill grace (effective_grace) for one call,
+    for a caller that has to end within a budget of its own.
+
+    ``may_start()`` is asked once, after everything that prepares the process and
+    right before it starts; when it says no, :class:`NotStarted` is raised. Unlike
+    ``cancelled`` it never touches a process that runs.
+
+    ``decode_errors`` is how output bytes that are not UTF-8 are decoded. The
+    default turns them into U+FFFD, which a caller cannot tell from a U+FFFD that
+    was really there; ``"surrogateescape"`` keeps them recognisable.
     """
-    grace = effective_grace()
+    if grace is None:
+        grace = effective_grace()
     child_env = dict(os.environ if env is None else env)
     child_env[GRACE_ENV] = f"{child_grace(grace):g}"
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        isolation = _child_isolation()
+        if may_start is not None and not may_start():
+            raise NotStarted
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                env=child_env, cwd=cwd, **_child_isolation())
+                                env=child_env, cwd=cwd, **isolation)
         stopped = False
         try:
             if on_start is not None:
@@ -327,9 +365,10 @@ def run_bounded(cmd, timeout, *, env=None, stop_grace=0.0, cwd=None,
         except BaseException as exc:
             _shielded_kill(proc, grace)
             if isinstance(exc, subprocess.TimeoutExpired):
-                exc.output, exc.stderr = _read(out), _read(err)
+                exc.output, exc.stderr = _read(out, decode_errors), _read(err, decode_errors)
             raise
-        return BoundedResult(cmd, proc.returncode, _read(out), _read(err), stopped)
+        return BoundedResult(cmd, proc.returncode, _read(out, decode_errors),
+                             _read(err, decode_errors), stopped)
 
 
 # ---------------------------------------------------------------------------
