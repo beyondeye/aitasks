@@ -3,14 +3,15 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [frozen_agents, session_persistence]
 gates: [risk_evaluated]
 folded_tasks: [2643]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
 created_at: 2026-12-08 11:01
-updated_at: 2026-12-27 09:02
+updated_at: 2026-12-27 10:22
 ---
 
 ## Origin
