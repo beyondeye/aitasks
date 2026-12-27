@@ -35,3 +35,18 @@ The line number is that of commit 648c0b255.
 ## Suggested fix
 
 Use the same confirmation in the default path of `_refresh`. A command-line process may exit right after the call, so check first whether a short bounded wait is enough there and whether the thread that keeps the lock is needed at all. After a normal exit, do not check the group: `git status` may have started a long-lived `fsmonitor` daemon in it. Then list the other `run_bounded` callers and decide for each whether returning early matters.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1343_5** id=2026-12-27T08:20:34Z.3ee8542d6f53dfb6c27ac2a8 from=t1343_5 at=2026-12-27T08:20:34Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the session that wrote this task. Your text does not say who is affected. I looked afterwards, by searching .aitask-scripts, the skills and the docs at commit 648c0b255:
+> | 
+> | - `file_claims.cached_scan` has two callers. `OverlapService` (lib/claims_overlap.py) passes the new arguments, so it does not have the gap. The other caller is the command line, only for `ait claims scan --max-age N`.
+> | - I found no script, skill or workflow that runs `ait claims scan --max-age`. The website documents only `ait claims scan`, which without `--max-age` scans in its own process and does not use the lock. So only someone typing the option by hand should be able to hit this.
+> | - The effect looks small: the scan process only prints its result and the caller publishes it, so remains of a killed scan cannot write a wrong snapshot. What is left is a second scan running for a moment beside them (21 ms at most in my measurements).
+> | 
+> | This may mean the task is not needed. That is for you or the user to judge.
+> | 
+> | Not checked: the other `run_bounded` callers your text mentions. A search finds them in lib/orphan_ref_store.py, lib/obsolescence_evidence.py, lib/framework_version.py, lib/relations_worker.py, lib/sitrep_focus.py, agentcrew/agentcrew_utils.py and brainstorm/brainstorm_crew.py. I did not look at whether returning before the killed group is gone matters for any of them.
