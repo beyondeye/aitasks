@@ -1,47 +1,196 @@
 ---
 Task: t2554_5_remaining_edit_adapters.md
 Parent Task: aitasks/t2554_live_agent_edit_attribution_and_comment_policy.md
-Sibling Tasks: aitasks/t2554/t2554_1_comment_guidance.md, aitasks/t2554/t2554_2_edit_hook_feasibility.md, aitasks/t2554/t2554_3_first_observed_edit.md, aitasks/t2554/t2554_4_concurrent_use_evaluation.md, aitasks/t2554/t2554_6_coordination_and_retrospective.md
-Archived Sibling Plans: aiplans/archived/p2554/p2554_*_*.md
+Sibling Tasks: aitasks/t2554/t2554_6_coordination_and_retrospective.md
+Archived Sibling Plans: aiplans/archived/p2554/p2554_1_comment_guidance.md, aiplans/archived/p2554/p2554_2_edit_hook_feasibility.md, aiplans/archived/p2554/p2554_3_first_observed_edit.md, aiplans/archived/p2554/p2554_4_concurrent_use_evaluation.md
 Base branch: main
 Output branch: main
+plan_verified:
+  - claudecode/opus5_6 @ 2026-12-27 12:48
 ---
 
-# Extend the validated pilot to the remaining supported agents
+# t2554_5: record Codex edits for `ait who-edits`
 
-The initial adapter is chosen by evidence. Together the pilot and this child cover Claude Code, Codex and OpenCode. On entry read the actual t2554_4 review decision in its plan. Proceed only with an explicit decision to expand. Otherwise keep this work postponed. A tool can remain unsupported with evidence. Do not equate missing measurements with lack of capability.
+## Context
 
-Parent task `aitasks/t2554_live_agent_edit_attribution_and_comment_policy.md` and approved design `aiplans/p2554_live_agent_edit_attribution_and_comment_policy.md`. Dependencies are t2554_4. Read completed sibling plans under `aiplans/archived/p2554/` first.
+`ait who-edits` shows which agent session changed a file. Today it only sees Claude Code edits. The evaluation in t2554_4 ended with the decision to expand. This task adds Codex, and records why OpenCode stays unsupported.
 
-## Scope and files
+**Decisions by the user (2026-12-25)**
+- Codex only. OpenCode is documented as unsupported, with evidence and an offline test.
+- At most 12 live turns, failed runs included. The Claude Code turn in the mixed run counts too.
 
-- Extend the t2554_3 adapter locations under `.aitask-scripts/` or native plugin directories for the two remaining agents. Reuse the existing writer and checkout policy.
-- Extend `.aitask-scripts/aitask_setup.sh` and the relevant owned config fragments without changing default capture behavior.
-- `tests/data/edit_hooks/` and adapter-specific replay, setup and live tests beside the pilot's tests.
-- Update `website/content/docs/commands/who-edits.md` and `aidocs/framework/edit_hook_feasibility.md` with the verified support table and latency.
+**What checking the old plan changed**
+- Codex is now 0.179.0 (the probe used 0.178.0). A live check on 0.179.0 is needed.
+- Codex runs a project hook only after the user has reviewed and accepted it. Setup cannot do that for them.
+- Codex session ids start with a timestamp. Two sessions started within about a minute share the 8 characters that `who-edits` prints.
+- In a normal launch all OpenCode sessions share one service process. Its environment names the pane that started it, not the pane that made the edit.
 
-## Existing interfaces
+**What we give up**
+- OpenCode edits, and Codex edits made through the shell.
+- Codex patches that fail or are refused: Codex sends no event. In both partial patches of the earlier probe nothing was written either.
+- Task names for Codex sessions that run through its shared daemon, and probably for npm installs, where a Node process owns the pane. Those edits are listed without a task.
+- No question about Codex in the full `ait setup`. It is a flag only.
 
-Consult archived plans for children 2, 3 and 4 before choosing files. Compare existing Claude hook merge and Codex setup behavior in `.aitask-scripts/lib/claude_hooks_merge.py` and `.aitask-scripts/aitask_setup.sh`. Verify OpenCode's installed API. No assumed common patch syntax.
+## Files to change
+
+- `.aitask-scripts/lib/edit_observations.py`
+- `.aitask-scripts/lib/claude_edit_hook.py`
+- `.aitask-scripts/lib/codex_edit_hook.py` (new)
+- `.aitask-scripts/aitask_edit_hook.sh`
+- `.aitask-scripts/aitask_setup.sh`
+- `tests/test_edit_observations.py`
+- `tests/test_who_edits.sh`
+- `tests/test_edit_capture_setup.sh`
+- `tests/test_codex_edit_capture_setup.sh` (new)
+- `tests/test_edit_hook_probe.sh`
+- `tests/lib/edit_hook_live.py`
+- `tests/lib/edit_field_trial.py`
+- `tests/data/edit_hooks/codex_apply_patch.json` (new)
+- `tests/data/edit_hooks/README.md`
+- `website/content/docs/commands/who-edits.md`
+- `website/content/docs/commands/setup-install.md`
+- `aidocs/framework/file_claims.md`
+- `aidocs/framework/edit_attribution_evaluation.md`
+- `aidocs/framework/edit_hook_feasibility.md`
 
 ## Implementation
 
-1. [ ] Recheck the versions and highest-use operations of the two agents outside the pilot. Select only combinations with verifiable successful change, session-to-task association and actual destination. Document limitations and a reproducible unsupported case when an operation cannot qualify.
-2. [ ] Implement each supported adapter independently against the pilot writer. Prefer a self-contained completion. Claude Edit/Write paths, Codex patch results and OpenCode completed/error events require their own evidence checks. Never make an indication of intent count as a success.
-3. [ ] Classify each reliable endpoint. Keep shared results visible even when other endpoints are dedicated or ambiguous. Use the supported native format only. Do not introduce a general parser, durable call tracking or occupancy management to increase coverage.
-4. [ ] Use opt-in installation, status, upgrade and exact removal through existing setup. Preserve unrelated configuration and plugins. Test invalid config, simultaneous installations, disabled capture, missing components and failure isolation.
-5. [ ] Update the command guide and support table with versions, supported operations, unknown cases, installation instructions and measured cost. Pass newly measured gaps to the final evaluation.
+### Pre-phase (risk mitigations)
 
-## Destination checks
+1. [codex_event_check] Before any product code: in a scratch project of the live harness, add a hook to the project's `.codex/config.toml` that saves its event, and run one Codex 0.179.0 turn that edits one file. Confirm that a project hook runs beside the harness's own hooks, that the hook process sits below the pane's Codex process, and note the event fields and the success text. If the hook does not run or no path can be read, stop and come back with a revised plan. If only the wording differs, use the observed text in step 1.
 
-Resolve the actual destination independently of the actor. Test the shared root and a t2510 shared integration checkout, then a framework dedicated worktree and a t2510 child's own worktree. From a dedicated cwd target a shared absolute path. Where supported include a mixed call with the same relative path in both trees, the reverse direction, ambiguous endpoints, moves and partial failures. Skip patch parsing only with proven dedicated containment. Otherwise permit minimal destination extraction and retain independently confirmed shared successes. Dedicated changes stay Git-derived merge hints. Unrecognized roles and uncertain targets stay unknown. No occupancy tracking.
+### 1. Capture (`edit_observations.py`, `aitask_edit_hook.sh`)
+
+- The wrapper takes an optional agent argument: none means Claude Code, `codex` means Codex. Anything else is one line on stderr and exit 0. Installed Claude Code entries stay valid unchanged.
+- `TOOLS` becomes a map: `claudecode` → `Edit`, `Write`; `codex` → `apply_patch`. `record_problem()` and `merge()` use the record's own agent.
+- New reader for a Codex event. It accepts only `PostToolUse` with tool `apply_patch`, and skips the event when `tool_target_is_remote` is true or the response is not Codex's success text.
+- The patch must start with `*** Begin Patch` and end with `*** End Patch`. Only the lines `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` are read, never the content lines. A move records both paths. Relative paths start at the event's `cwd`.
+- Each path is resolved with the existing `resolve_destination()`, whatever directory the agent is in. Paths in the main or an integration checkout are recorded. Paths in a task's own worktree, outside the repository or of unknown role are skipped without hiding the others. One path that cannot be stored costs one stderr line, not the whole patch.
+- The identity is read once per event. There is one store write per checkout. Role lookups are cached per directory, so a large patch stays inside the hook's 5 seconds.
+- `acting_agent()` takes the expected agent and still stops at the nearest one. A Codex process that is the shared daemon (`app-server` as its first argument, or an executable under `app-server-daemon/`) gives the new lock state `shared_service`: no task, with its own reason text.
+- The "installed exactly as shipped" check asks the helper of the agent that sent the event.
+
+### 2. Lookup
+
+- Rows say `Claude Code` or `Codex`. Naming, evidence levels and order stay the same for both.
+- For Codex the row shows the last 8 characters of the session id, as `session …1a2b3c4d`, because the first 8 can repeat.
+- Usage text and reasons no longer speak of Claude Code only.
+
+### 3. Install, status, remove (`codex_edit_hook.py`, `aitask_setup.sh`)
+
+- New flags `--with-codex-edit-capture`, `--no-codex-edit-capture` and `--codex-edit-capture-status`. Each runs alone. The three existing flags and their output do not change.
+- `setup_edit_capture` gets an agent parameter for the file, helper and messages. It keeps the `ait_cas_rewrite` write from `lib/registry_cas.sh`.
+- The helper has the same commands, exit codes and status words as `claude_edit_hook.py`, and reuses its `entries()`, which gets the expected entry as a parameter.
+- Entry, added as text at the end of `.codex/config.toml`:
+
+  ```toml
+  [[hooks.PostToolUse]]
+  matcher = "apply_patch"
+
+  [[hooks.PostToolUse.hooks]]
+  type = "command"
+  command = '"$(git rev-parse --show-toplevel)/.aitask-scripts/aitask_edit_hook.sh" codex'
+  timeout = 5
+  ```
+
+- Removal finds the entry by its table headers, so it also works after a full setup has rewritten the file. Comments outside the entry stay.
+- **Safety rule for both:** the new text must parse to the old settings plus or minus exactly this entry. Otherwise setup refuses and leaves the file as it was.
+- It also refuses when the entry was edited, when `.codex/hooks.json` names the script, when the TOML is invalid, or when there is no `.codex/config.toml` ("run `ait setup` for Codex first").
+- Status is `disabled` when the project sets `[features] hooks = false`.
+- After an install, setup says that Codex asks for a review of the hook at its next start, that nothing is recorded until it is accepted, and that `installed` does not mean accepted. Setup never reads or writes the user's own Codex folder.
+- A successful `--with-edit-capture` mentions the Codex flag when `.codex/config.toml` exists.
+
+### 4. OpenCode stays unsupported
+
+- An offline test builds the shared-service layout: a pane process that holds a task lock, an OpenCode service started below it, and an edit event from another session. Neither the lock holder nor the service may be named.
+- The guide gives the reason in one sentence. `file_claims.md` holds the evidence, including that only a `--standalone` start could be matched.
+
+### 5. Tests
+
+- **Unit (`test_edit_observations.py`):** add, update, delete, move, several files; relative path; content lines that look like headers; damaged patch; failed response; remote target; one bad path among good ones. Destinations: main, integration, own worktree, the same relative path in both trees, and both directions between trees. Daemon and nested agents. Codex and Claude Code records on one path stay separate.
+- **Late callback (`test_edit_observations.py`):** runs the shipped Codex `capture()` and `lookup()`. One process holds t42, edits, then switches to t43, and only then does the callback arrive.
+  - With a changed hook entry (`async`, or another timeout) the edit is stored as `delivery_unverified`. The lookup shows the edit with "no task" and names neither t43 nor t42, both offline and with `--fetch` against a local bare remote that holds the lock history.
+  - Control: the same sequence with the exact entry does name t43. This shows that the test can catch the wrong name, and why the exact entry is trusted only if the live barrier holds.
+- **Setup (`test_codex_edit_capture_setup.sh`):** install and remove restore the exact bytes; existing hooks, comments and the question server survive; install, full config merge, status, remove; every refusal leaves the file unchanged; Claude Code and Codex capture installed together and removed one by one; a file that changes during setup.
+- **End to end (`test_who_edits.sh`):** a Codex event through the real wrapper; a missing component or a full store never fails the edit; `AIT_EDIT_CAPTURE=0`.
+- Existing Claude Code assertions stay as they are. If one has to change, that is a regression to explain.
+
+### 6. Live check (at most 12 turns, small models, isolated scratch project)
+
+The existing harness is adapted. It gets no new way to match edits to sessions, no stored state and no extra turns. All runs, the cost run included, use one ledger file and `--budget 12`.
+
+| Run | Turns |
+|---|---|
+| Pre-phase `codex_event_check` | 1 |
+| `who_edits` with two Codex sessions on one file and a task switch, twice | 4 |
+| `who_edits_mixed`: Codex switches tasks, Claude Code edits the same file | 2 |
+| `who_edits_patches`: several files, move, delete; then one patch across the shared checkout and a worktree | 2 |
+| `cost_codex`: one pair, hook on and off | 2 |
+| Reserve | 1 |
+
+**Names (`who_edits`)**
+- `observed_rows()` reads both agents' rows, and the expected session labels use the same rule as the command: first 8 characters for Claude Code, last 8 for Codex.
+- A run passes only when `as_expected` is true. Missing rows, missing names and sessions that could not be told apart now fail the run. Before, they were only reported.
+- Codex uses different call ids in its hook and its transcript. For Codex the id comparisons (missed, repeated, late) are skipped and reported as not comparable.
+
+**Does Codex wait for its hook? (same runs, no extra turn)**
+- The first session is held after its first edit by the existing `hold_after` barrier, while the harness moves it to another task. Right before the release, the file of its next edit must still be unchanged, and the hold must not have expired.
+- The first observation must name the original task, and the edit after the release the new one.
+- This barrier is the only evidence that Codex waits. The late-callback test in step 5 covers the other half: what the command does when waiting is not assured.
+- The existing `replay:codex` cases stay as they are, as evidence about the probe's candidate rules. Some of those rules name the later task on purpose, and the replay never runs the shipped capture or lookup, so it proves nothing about them.
+- **If waiting cannot be shown, no Codex edit gets a task name.** Every Codex edit is then stored as `delivery_unverified`, and the guide says so.
+
+**Cost (`cost_codex` in `tests/lib/edit_field_trial.py`)**
+- A scenario of its own. The registered `cost` stays as it is: it needs six turns, switches the Claude Code hook and counts Claude's `Edit` calls.
+- One pair with 10 patches per session, one file each. It switches the real hook with `--with-codex-edit-capture` and `--no-codex-edit-capture`, and checks the status each time.
+- A small reader takes start, end, path and success of each `apply_patch` call from the Codex transcript. The existing `usable_edits()` and `cost_figures()` then require a stored record inside each call with the hook on, and none with it off.
+- One pair is reported as one pair, without a claim about spread. If fewer than 8 edits per side are usable, the live cost is "not measured" and the offline timing stands alone.
+- The reader and the pair rules get offline tests with a synthetic transcript, in `tests/test_edit_hook_probe.sh` beside the existing ones.
+
+A wrong task name in any run stops the work: fix the cause before going on. If the budget runs out, the remaining cases are reported as untested. One sanitized event (no content, no real paths) is kept as a fixture.
+
+### 7. Documentation
+
+- `who-edits.md`: a support table (agent, version checked, operations, how to install, measured cost, not covered), the Codex review step, and the wording that now names two agents.
+- `setup-install.md`: the Codex flags.
+- `file_claims.md`: record fields, the new lock state, the session label, the OpenCode evidence.
+- `edit_attribution_evaluation.md`: the live results, with what was measured, excluded and untested.
+- `edit_hook_feasibility.md`: a dated section "Update: shipped support" with a table for each agent and way of starting it: supported, unsupported or untested, the version checked, the best level and the measured latency. It links to the evaluation for details. The probe's own measurements and versions stay unchanged, and its support table links to the new section.
+- Send the remaining gaps to t2554_6 with `./ait note`.
+
+### Post-phase (risk mitigations)
+
+1. [codex_review_prompt_check] In the scratch project, start Codex the way the framework starts it, with the shipped hook installed but not accepted, and without a prompt (no turn). Record what the screen shows, whether it waits for an answer, and that the hook has not run. Do not accept the hook. Make the setup message and the guide say exactly what was seen.
 
 ## Verification
 
-- For each remaining agent run sanitized positive and negative fixtures and a real smoke check when available. Exercise nesting, daemon routing, delayed completion, task switches, failures, moves and partial outcomes where applicable. Record untested cases.
-- Reinstall and remove each adapter with preexisting hooks or plugins. Verify supported tools continue ordinary edits on a capture failure and leave their results unchanged.
-- Compare pilot and additional agent output on the same path. Verify consistent task/session identity, no cross-session replacement and no regression to the first adapter.
+```bash
+bash tests/run_all_python_tests.sh tests/test_edit_observations.py
+bash tests/test_who_edits.sh
+bash tests/test_edit_capture_setup.sh
+bash tests/test_codex_edit_capture_setup.sh
+bash tests/test_edit_hook_probe.sh
+bash tests/test_setup_questions_server.sh
+bash tests/test_setup_agent_config_seeds.sh
+shellcheck .aitask-scripts/aitask_setup.sh .aitask-scripts/aitask_edit_hook.sh
+(cd website && python3 check_links.py --build)
+```
 
-## Completion
+- The live runs of step 6: every naming run matches the expected rows exactly, the barrier check holds, and the personal Codex and Claude Code configuration is unchanged before and after.
+- Offline timing of the hook for a patch with 1, 10 and 50 files.
 
-At review distinguish measured outcomes, exclusions and untested cases. Record decisions and deviations in the final notes. Follow task-workflow Step 9 for gates, merge if applicable, cleanup and archival. Leave other children and the parent active.
+Then review, commit and archive as in Step 9 of the task workflow. The parent task and the other children stay active.
+
+## Risk
+
+### Code-health risk: medium
+- The capture and lookup code is shared, so a mistake could change what Claude Code users see · severity: medium · → mitigation: none (existing Claude Code tests stay unchanged, and the mixed live run)
+- Setup edits `.codex/config.toml`, a shared file that a full setup also rewrites · severity: low · → mitigation: none (the safety rule in step 3)
+
+### Goal-achievement risk: medium
+- The exact event and success text of Codex 0.179.0 are not confirmed yet. If they differ, nothing would be recorded · severity: low (residual: a later Codex version may change them) · → mitigation: inline pre-phase codex_event_check
+- Codex holds the hook back until the user accepts it, and its review question may stop an agent that the framework starts · severity: medium (residual: the user must still accept it once) · → mitigation: inline post-phase codex_review_prompt_check
+
+### Planned mitigations
+- timing: pre-phase | name: codex_event_check | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement, unconfirmed Codex 0.179.0 event and success text | desc: One live Codex turn that confirms the project hook runs and shows its event before code depends on it
+- timing: post-phase | name: codex_review_prompt_check | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement, the hook review may hold up a started agent | desc: Start Codex without a turn and with an unaccepted hook, then document what the user sees
