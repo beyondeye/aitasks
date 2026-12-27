@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798355419078-082e53d0
+priority_reasons: [edge_case]
+priority_explanation: "A permission is lost only if it is allowed during the few milliseconds in which setup rewrites the settings file. No real case is known, and Claude Code should just ask again. Best fixed together with t2622."
+priority_verified_at: 2026-12-27 09:10
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-27 08:53
-updated_at: 2026-12-27 08:53
+updated_at: 2026-12-27 09:10
 ---
 
 ## Origin
