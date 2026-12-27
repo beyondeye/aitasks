@@ -125,3 +125,5 @@ Suites: `tests/test_merge_lock_broker.sh`, `tests/test_merge_lock_concurrency.sh
 > | - `aitask_task_worktree.sh remove --merged-into <branch>` exists: it deletes the task branch with `branch -d` from the worktree holding `<branch>`. The broker's `cleanup` passes it for linked merges. `cleanup --branch <ref>` must equal the recorded source.
 > | - A relative `AITASKS_LOCK_DIR` / `TMPDIR` is now resolved against the main checkout in `ait_lock_dir`, so all worktrees share one mutex.
 > | - A detached merge workspace is not supported by `--in-worktree`: the worktree must have the output branch checked out.
+
+> **👁 note:read** id=2026-12-27T08:22:47Z.656280ca264dbe417d1f5f54 by=t2542_1 at=2026-12-27T08:22:47Z mode=explicit ids=2026-12-24T17:09:44Z.fd7cbbd58c3f34087f221870
