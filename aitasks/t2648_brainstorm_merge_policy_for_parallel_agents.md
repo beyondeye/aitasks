@@ -3,10 +3,11 @@ priority: medium-high
 effort: high
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [brainstorm, task_workflow, git, testing, testmap]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-27 09:43
-updated_at: 2026-12-27 09:43
+updated_at: 2026-12-27 10:09
 ---
 
 ## Brainstorm a common merge policy for parallel agents
