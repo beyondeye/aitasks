@@ -101,3 +101,7 @@ Run the suite in a scratch checkout, as `tests/test_skill_verify.sh` does since 
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2635/risk_evaluated_2026-12-25T11:15:54Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-27T06:52:04Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_8a142628818afce0
