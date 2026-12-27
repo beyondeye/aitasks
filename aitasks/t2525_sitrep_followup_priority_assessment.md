@@ -112,9 +112,10 @@ two above, it wins; everything else decided on 2026-12-14 still holds.
   are in git. Do not add equivalent infrastructure under another name.
 - **Every assessment is fresh.** A priority is a task's importance under present
   conditions, so a reassessment weighs those conditions only. The current level and
-  its explanation are shown as what would change, never used as evidence. A
-  preference that should influence later assessments is kept explicitly, as a
-  standing preference (t2525_3).
+  its explanation are shown as what would change, never used as evidence. The
+  priorities the user confirmed on *other* tasks are evidence: examples to compare
+  with, weighed by how relevant and how recent they are. A preference that should
+  hold as a rule is kept explicitly, as a standing preference (t2525_3).
 - **A pending assessment is not history.** It is an unanswered question, and it lives
   only as a sitrep todo item (t2525_2). The stand-alone skill keeps its
   recommendation in the conversation and saves nothing until the user answers.

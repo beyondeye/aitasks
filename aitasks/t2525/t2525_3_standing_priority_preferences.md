@@ -15,8 +15,9 @@ updated_at: 2026-12-14 10:35
 
 Let a priority decision the user explained once shape later assessments,
 without turning a temporary concern into a permanent assumption. This is the only
-way a past answer influences a later assessment: every assessment otherwise looks
-at present conditions only (parent, "Simplified model").
+way to state a **rule** for later assessments. The priorities the user confirmed on
+other tasks already influence them too, but as examples to compare with; the rest
+is present conditions only (parent, "Simplified model").
 
 ## What to build
 

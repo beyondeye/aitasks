@@ -35,8 +35,9 @@ the assessment procedure of t2525_5, which gives:
   kinds and a short explanation, stored in the pending item (below) and nowhere
   else;
 - the evidence it used, named in the reasoning: tasks in flight, recently completed
-  work, directions, and any standing preference that applied (child 3 adds the
-  latter). The task's current level and explanation are not evidence;
+  work, directions, the priorities the user confirmed on other tasks, and any
+  standing preference that applied (child 3 adds the latter). The task's own current
+  level and explanation are not evidence;
 - for each assessment, three sortable facts: does it disagree with the nominal
   priority (and by how many levels), how uncertain is it, and how much does the
   answer depend on the user's own preferences rather than on facts.
