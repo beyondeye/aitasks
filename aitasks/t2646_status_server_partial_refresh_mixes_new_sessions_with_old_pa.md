@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798359549725-6d320b2f
+priority_reasons: [edge_case]
+priority_explanation: "Needs a failed refresh of the monitor server and then a request for a single pane before the next good refresh, which corrects the display. Two servers running for 14 and 2 days had logged no failed refresh."
+priority_verified_at: 2026-12-27 10:19
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-27 09:00
-updated_at: 2026-12-27 09:00
+updated_at: 2026-12-27 10:19
 ---
 
 ## Origin
