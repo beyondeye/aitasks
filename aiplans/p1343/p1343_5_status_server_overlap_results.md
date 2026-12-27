@@ -283,3 +283,62 @@ If a limit is missed, stop and show the numbers before t1343_3 starts.
 
 ### Planned mitigations
 - timing: post-phase | name: measure_scan_load | type: performance | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: overlap work growing with subscribers or slowing status updates | desc: load measurement at 1, 30 and 90 subscribers with overlaps off and on
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-25 12:44)
+- **Requested by user:** eight findings to verify and, where valid, to fix. All eight were valid. Each code finding has a test that failed on the reviewed version for the reported reason.
+- **Changes made:**
+  1. *Launch checks.* `cached_scan` and `resolve_root` take `may_start`, asked once right before the process starts, separately from `cancelled`. It answers no after a pause, a reset or a cancel, also when a new period has already begun. The job then counts as skipped: still due, no retry delay.
+  2. *Registration identity.* A job keeps the `_Root` or `_Checkout` object it was started for. A result for another object under the same key is dropped, after the running mark is freed. The epoch check stays.
+  3. *Threads that cannot start.* `ThreadPoolExecutor` is gone. Each lookup or scan runs on a thread of its own, at most two at a time, so work whose thread did not start does not exist anywhere. Retiring and recreating the pool was the suggested example; it leaves a moment in which the other worker can still pick up the untracked item.
+  4. *Local results.* The client's loop remembers which projects the service last had a result for, and removes those it no longer has.
+  5. *Load harness.* Every map is judged when it arrives, every parsed scan is compared with the fixture, and the fallback arm tolerates only `snapshot_expired`. The refresh limit is judged on a 95 % interval by a rule fixed before the run. New `tests/test_overlap_load.py`.
+  6. *Task IDs.* The parser accepts what `file_claims` accepts. An ID over the protocol's 64 characters leaves out only the task that has it or would name it.
+  7. *Detail requests.* A request that the wire cannot carry answers `unavailable`.
+  8. *U+FFFD.* `resolve_root` without the new arguments behaves as before this task. The bounded lookup decodes with `surrogateescape` (`run_bounded(decode_errors=)`), so only bytes that are not UTF-8 are refused.
+- **Files affected:** `claims_overlap.py`, `file_claims.py`, `bounded_run.py`, `status_client.py`, `overlap_load.py`, `results_overlaps.md`, `monitor_cpu/README.md`, `monitor_status_protocol.md`, `file_claims.md`, `test_claims_overlap.py`, `test_file_claims.py`, `test_monitor_overlaps.py`, `test_overlap_load.py` (new).
+- **Concern resolutions:** no finding was about documentation text. The pages that describe the changed behaviour were updated and reviewed again.
+
+### Change Request 2 (2026-12-25 12:55)
+- **Requested by user:** three findings on the fixes above, to verify and, where valid, to fix. All three were valid, each with a test that failed first.
+- **Changes made:**
+  1. *Launch check.* `may_start` moved into `run_bounded`, after its files and the process isolation are prepared and right before `Popen`. It raises `NotStarted`, which becomes `not_started` as before. The test withdraws demand during both preparation steps, for a lookup and a scan, by a pause and by a reset.
+  2. *Detail requests.* The request is validated against the protocol before the provider is chosen, so an ID or a path that the wire cannot carry is `unavailable` in local mode too. A replay still answers `recording`.
+  3. *Load harness.* A map with any project besides the fixture's is invalid. The same function checks the subscribers and the services of the fallback arm.
+- **Files affected:** `bounded_run.py`, `file_claims.py`, `status_client.py`, `overlap_load.py`, `monitor_status_protocol.md`, `file_claims.md`, `test_bounded_run.py`, `test_claims_overlap.py`, `test_file_claims.py`, `test_monitor_overlaps.py`, `test_overlap_load.py`.
+- **Measurement:** the acceptance run in progress was stopped after 11 minutes, because points 1 and 3 change what it measures and accepts. Its partial data was deleted without being looked at.
+- **Concern resolutions:** no finding was about documentation text. The pages that describe the changed behaviour were updated and reviewed again.
+
+## Final Implementation Notes
+
+- **Actual work done:** As planned. `lib/claims_overlap.py` holds the rules and `OverlapService` (scheduling). The status server runs it as the shared job `overlap` and sends results in the `overlaps` member; `overlap_detail` answers from memory. `MonitorClient(overlaps=True)` reads the stream, or runs its own service while `job_runner("overlap", "claims-1")` answers `local`. No app passes `overlaps=True` yet, so nothing scans and nothing is visible.
+- **Load measurement (post-phase, measure_scan_load):** `overlap_load.py`, results in `results_overlaps.md`.
+  - Scans, parses and lookups are the same at 1, 30 and 90 subscribers (56 to 57, 56 to 57 and 1 per 900 s run), one scan every 16 s, 62 bytes/s per subscriber, about 0.6 % of a core for the scans.
+  - **The refresh-time limit (95th percentile at most 10 ms higher) is unresolved at 30 and 90 subscribers.** Acceptance measurement, 4 x 900 s per arm, judged by a rule fixed before it (the whole 95 % interval must be at most 10 ms): 1 subscriber -13.4 ms (-20.4 to -7.1, met), 30 subscribers +0.7 ms (-7.0 to +11.3, unresolved), 90 subscribers +3.6 ms (-2.9 to +14.0, unresolved). The medians differ by -2.0, +0.3 and +0.7 ms.
+  - **Decision:** the user accepted this unresolved result at the review, so t1343_3 may start. The limit was not shown to be met, and `results_overlaps.md` keeps saying unresolved.
+  - Earlier measurements, kept in `results_overlaps.md`: the first one (1 x 180 s) missed the limit with +11.9 ms at 30 subscribers (-7.1 at 1, -7.3 at 90). The second one (4 x 180 s) gave +1.7, -9.0 and +5.9 ms, with intervals wider than the limit.
+- **Deviations from plan:**
+  - The load harness waits 30 s before it measures (the first refreshes of any server are several times slower) and repeats each server arm four times for 15 minutes; the plan said one 3-minute run each.
+  - Each lookup or scan has a thread of its own instead of a place in a `ThreadPoolExecutor` (Change Request 1, point 3).
+  - `tests/test_monitor_client_surface.py` was listed but needed no change: it reads `READ_SURFACE_NAMES`.
+- **Files added during implementation:** `tests/test_overlap_load.py`
+- **Issues encountered:**
+  - A real `SCAN:ok` in a scratch project needs a local `aitask-locks` branch and a current `updated_at`; without them every scan is `degraded` and a test or benchmark measures empty results.
+  - Removing each guard in private copies of the code (71 variants in the end) showed three tests that were missing or could not fail; all were fixed, and every variant is now detected.
+  - tmux leaves the socket file behind after `kill-server`; the harness now removes its own.
+- **Key decisions:**
+  - `pause()` (lost demand) keeps results and lets a running scan finish. `reset()` (a server takes over) drops everything, also what a running scan still delivers.
+  - The generation between slow ticks is built from the last adopted frame, never from live producer state.
+  - A cleared state is always sent as a value (`{}` or empty `tasks`), because a delta cannot remove a member.
+- **Documentation review:** `monitor_status_protocol.md`, `file_claims.md`, `monitor_cpu/README.md`: level=findings:1, prose=findings:1, reader=not-run(untagged), claims=ok. `results_overlaps.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. Findings, all left as they are: the pages declare no `depth` (no `aidocs/` page has frontmatter), and in the three existing pages only this task's text was checked for prose. Reviewed again after both change requests. Corrected during the reviews: which readers get `snapshot_expired` while a killed scan's lock is kept, a cause stated for the timing noise that had not been measured, and the duration of a scan in `results_overlaps.md`.
+- **Upstream defects identified:**
+  - `.aitask-scripts/monitor/status_server.py:1543 — a partial refresh calls _commit() with the producer's live session map; after a tick whose capture failed (the map is stored at line 1199, before the capture) it can publish the new sessions with the old panes`
+  - `.aitask-scripts/lib/file_claims.py:1577 — a scan without the new arguments (ait claims scan --max-age) releases the scan lock when run_bounded returns, which can be before a killed scan's process group is gone; other run_bounded callers have the same gap`
+- **Notes for sibling tasks (t1343_3):**
+  - Turn it on with `build_monitor_client(..., overlaps=True)` in the minimonitor only.
+  - Per card: `root = client.project_root_of(session)`, then `client.overlap_for(root, task_id)`. It returns `Overlap(level, peer, more)` or `None` for unknown (`?`). It reads memory only, so call it on every render; the call is also what tells a local fallback which projects to scan.
+  - `await client.overlap_detail(root, task_id)` returns `(status, detail)` with status `ok`, `recording` or `unavailable`. `paths` holds at most 200 entries; show `total`.
+  - A running server keeps its old code until `ait monitor --restart-server`. Until then the clients scan for themselves.
+  - `basic.jsonl` holds overlaps for a screen test: unknown at gen 1, `low` from gen 2, `high` at gen 6.
+  - The refresh-time limit is unresolved and the user accepted that (see above). Nothing blocks t1343_3.
