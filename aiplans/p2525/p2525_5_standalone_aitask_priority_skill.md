@@ -400,3 +400,142 @@ recommendations, but the skill still depends on an agent's judgement.
 ### Planned mitigations
 - timing: post-phase | name: second_caller_probe | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: the shared procedures may not fit sitrep and trails | desc: Render the two procedures the way sitrep will load them and check they work with another producer and comparison context
 - timing: post-phase | name: live_priority_trials | type: test | priority: high | effort: medium | inline_risk: low | added_complexity: low | addresses: recommendation and question are prose, and evidence is thin in places | desc: Run the skill with fresh agents in a scratch copy, judge the answers against the task files, fix the wording and repeat on the exact committed text
+
+## Final Implementation Notes
+
+- **Actual work done:** the skill `/aitask-priority` with its two shared procedures
+  (`assess.md`, `ask-and-save.md`), the tested helper `aitask_priority.sh` →
+  `lib/priority_assess.py` (`resolve`, `facts`, `context`, `order`, `save`), the store
+  producer `priority`, two shared fragments for the description rules, stubs for Codex and
+  OpenCode, the helper's allowlist entries, a website page, and the corrected sentences in
+  the parent, t2525_2 and t2525_3.
+- **Deviations from plan:** all small, none in scope.
+  - The helper prints more lines than the plan lists, because the trials showed that agents
+    needed the information: `LEVELS:` and `REASON_KIND:` (allowed values), `LISTED:` (how many
+    of each kind were shown, for the scope line), `EVIDENCE:created_lines|unusable`.
+  - `resolve --run` reads the completion banners straight from `.aitask-sitrep/sources/*.txt`.
+    It finds the same runs as going through the contexts, in 0.03 s, and still works when
+    `todo.md` is damaged.
+  - A seventh trial was added: the follow-ups after a compacted conversation.
+- **Files added during implementation:** `website/content/docs/tuis/minimonitor/how-to.md`
+  (the description now has a second way to be written).
+- **Issues encountered:**
+  - A Jinja include added an empty line to the shadow's rendered text. Whitespace control on
+    the include makes the rendered text byte-identical again (18 of 18 renders).
+  - The first trials showed text that was unclear: what `show` and `refresh` do, what `begin`
+    answers, what the marks `sure` and `facts` lead to, what may be saved without a user, and
+    where mistakes in a task's own text go. Each was fixed by stating a fact, never by a rule
+    about the conclusion.
+- **Key decisions:** the agent's judgement is free; the files are exact only about what the
+  evidence means, what the user must see, and what may be saved. `save` commits a whole task
+  file, so it refuses while somebody else's edit to it is uncommitted. An answer never carries
+  over to a rewritten task.
+- **Live trials** (fresh agents in scratch copies, the user played by the implementing agent;
+  first round, then wording fixes, then all runs again on the frozen text):
+
+  | Run | Result on the final text |
+  |---|---|
+  | (a) no ids, after a workflow | Kept only the two created tasks. A confirmed one and a manual check were left out with the reason; tasks named by a trail, a note and "next sibling" were ignored. A question back about the effort was answered before asking again |
+  | (b) named tasks | Asked about the user's plans, which decided the level. A partial answer to a shared question saved only the accepted task |
+  | (c) changes in between | A priority changed meanwhile → asked again. An uncommitted edit → not saved, retried at the end. The task rewritten by then → assessed afresh, and the old answer was not applied |
+  | (d) without a user, no sitrep store | Full recommendations, no priority saved, and it said so |
+  | (e) confirmed priorities | A related recent one carried weight and was named with its date. The task's own old confirmation was shown but not used |
+  | (f) a rejected recommendation | The reason was applied to the waiting task it fits, checked and turned down for one it does not fit, and left two others alone. `order` ran three times |
+  | (g) compacted conversation | Found the follow-ups in the finished run's recorded wrap-up |
+
+  Each save was one commit that holds only that task file. All seven runs were repeated with new
+  agents after Change Request 1, and again after Change Request 3. The last round used exactly the
+  committed text, sha256: `SKILL.md` a9a05c15…, `assess.md` 97b6a1a4…, `ask-and-save.md` f988a75b…,
+  `priority_assess.py` 37a24587….
+  The trial agents also had this project's always-loaded instructions and memory notes, so they
+  were fresh, but not completely neutral.
+- **Second-caller check:** a template that refers to both procedures renders, both files arrive
+  unchanged, no shadow file is pulled in, and a description saves with producer `sitrep`. A
+  second reading with another comparison context in mind found nothing that assumes the default.
+- **Known limits seen in the trials:** a shared question about five tasks is long for a small
+  dialog. No reason kind fits a test that only wastes time. Pending tasks that touch the same
+  code are not listed when nobody confirmed their priority; the text says so, and the agents
+  searched for them on their own.
+  An agent can call a task `sure` after only reading code, and a shared question then makes a
+  wrong reason easy to accept. The scope line counts the tasks that were listed; most of them the
+  agent knows by title and level only.
+- **Documentation review:** reader tests did not run, because no page is at the beginner level.
+  - `skills/aitask-priority.md` (new), `workflows/follow-up-tasks.md`,
+    `tuis/minimonitor/how-to.md`: level=ok, prose=ok, claims=ok.
+  - `skills/_index.md`, `development/task-format.md`: level=ok, prose=findings:1, claims=ok.
+    Older wording uses dashes as connectors; left as it is, outside this change.
+  - `aidocs/framework/plain_words_store.md`: level=findings:1 (contributor pages set no reader
+    level), prose=findings:1 (only the changed passages were read), claims=ok.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_setup.sh:4033 — merge_claude_settings rewrites .claude/settings.local.json in place without checking whether it changed since it was read, so a permission saved at that moment is lost`
+- **Notes for sibling tasks:**
+  - t2525_2, t2525_4 and t2525_9 call `assess.md` and `ask-and-save.md` with three inputs: a task
+    list, a comparison context (any text) and a producer. Neither file names a caller. The section
+    about `aitask_priority.sh context` applies only when the text comes from that command.
+  - Both files are free of Jinja markers and refer to each other by a short name, so a template
+    can point at them or include them.
+  - `save` needs the `SHOWN` token from `facts`. A caller that keeps a pending recommendation has
+    to keep that token with it: it notices a changed priority and a rewritten description.
+  - Reasoning text in these files follows the rule under "How the reasoning part is written". The
+    two texts by the user stand once, in `assess.md`; a test checks that.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-25 11:52)
+- **Requested by user:** three concerns about the comparison context, to be verified first. All
+  three were reproduced with failing tests before the fix.
+- **Changes made:**
+  1. *Dates cut to whole days.* All three lists now sort by the full timestamp. `CONFIRMED:` prints
+     the confirmation date and time instead of an age in days.
+  2. *Dropped tasks called finished.* An archived task with an `archived_reason` shows that reason
+     (`obsolete`, `superseded`). `finished` means completed work only, the same rule the list of
+     recent work already used. The tasks stay in the list, because the confirmed priority itself is
+     still true.
+  3. *Limits exceeded.* Only the confirmed list may grow beyond its limit. The lists of tasks in
+     progress and finished work stop at 20 and 15: first one match for each assessed task, then
+     direct relations, then the others in turns. `CUT:` now also covers finished work, per
+     relation, so listed and left out always add up to the totals in `SCOPE:`.
+- **Files affected:** `.aitask-scripts/lib/priority_assess.py`,
+  `.claude/skills/aitask-priority/assess.md` (two table rows), `tests/test_priority_assess.py`
+  (4 new tests; a check that listed and left out add up to the totals).
+- **Checked again:** the new tests fail on the old code. 19 deliberately broken versions of the
+  helper are all caught. All seven live trials ran again on the corrected files with good results,
+  and the questions now name the confirmation date. The full Python suite passes on this
+  state.
+- **Concern resolutions:** 1 fixed (`Relations.select`, `cmd_context`). 2 fixed
+  (`Task.disposition`). 3 fixed (`Relations.select`, `flexible`). No page text changed: every
+  sentence that rests on the two changed files was read again and still holds.
+
+### Change Request 2 (2026-12-25 12:37)
+- **Requested by user:** two concerns, about the error line of the testmap restamp commands and about
+  test fixtures for seeds and adoptions.
+- **Changes made:** none here. Both are about the plan of `aitasks_go#153` (testmap engine), not about
+  this task: no file of this task uses any of the names in them. That plan's current text already
+  contains both points.
+- **Files affected:** none.
+
+### Change Request 3 (2026-12-25 13:04)
+- **Requested by user:** four concerns about the helper and its description, to be verified first. All
+  four were reproduced with failing tests before the fix.
+- **Changes made:**
+  1. *Ids that name this project* (`aitasks#12`). One function now reads every id, so the banner's
+     tokens, the comparison with creation records, the items of the sitrep store and all commands
+     agree. Before, the same task could be both kept and reported as not included.
+  2. *An answer called written although nothing was.* Every confirmation gets a new change stamp.
+     `save` now reports an answer as saved or written only when that stamp is new. Otherwise it says
+     `REFUSED:` with the update command's message, without its colour codes.
+  3. *Why tasks are left out.* `CUT:` is now only what did not fit into a full list. Finished tasks
+     without any relation are `NOT_LISTED:` with that reason. The reason for old work in progress no
+     longer calls tasks unrelated that share a label. The selection itself did not change.
+  4. *Fourteen days.* The window now ends exactly 14 days back. Before, it reached almost to 15.
+- **Also corrected in the skill text:** what a token of the description store is (one trial agent had
+  misread it), and what `REFUSED:` can mean.
+- **Checked again:** the new tests fail on the old code, and 26 deliberately broken versions of the
+  helper are all caught. The seven live trials ran again, now also with ids that name the project, a
+  task closed as superseded, a save refused because two files had the same id, and a user who stops
+  midway. The full Python suite passes on this state (16223 and 67 tests).
+- **Concern resolutions:** 3 fixed (`local_id`). 4 fixed (`_was_written`). 5 fixed (`_emit_left_out`,
+  two table rows). 6 fixed (`_is_recent`). No page text changed: every sentence that rests on the
+  changed files was read again and still holds.
+- **Files affected:** `.aitask-scripts/lib/priority_assess.py`, `.claude/skills/aitask-priority/assess.md`,
+  `.claude/skills/aitask-priority/ask-and-save.md`, `tests/test_priority_assess.py`.
