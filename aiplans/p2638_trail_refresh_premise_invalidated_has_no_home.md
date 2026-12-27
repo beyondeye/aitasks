@@ -153,3 +153,21 @@ gates, archival and push; there is no branch to merge.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-27 10:48)
+- **Requested by user:** say whether a disproved premise also needs an observation at deep depth. Step 2c lists stale premises among the risks recorded as observations, Step 3.3 did not mention observations, and both deep trial agents asked about it.
+- **Changes made:** Step 3.3 now says that a corrected premise needs no observation of its own at `--deep`, and that a remaining risk with evidence that affects the order still gets one, as in Step 2c. Added one contract assertion, regenerated the goldens, and repeated the trials on the new wording with a third fixture that has such a remaining risk.
+- **Files affected:** `.claude/skills/aitask-trail/SKILL.md.j2`, the three goldens, `tests/test_trail_skill_contract.sh`, `aidocs/implementation_trail_design.md`
+- **Concern resolutions:** 1: fixed in Step 3.3 of the template and in §8.3 of the design doc.
+
+## Final Implementation Notes
+
+- **Actual work done:** The refresh flow of `aitask-trail` now has one place for a disproved premise. Step 3.2 lists the stored `premise_invalidated` records, Step 3.3 names where a disproved premise is kept (the text that relied on it, else the exclusion `reason`, else `narrative.overview`) and settles each stored record, Step 4 reports them, and Step 5 writes no `drift_reasons`. The design doc (§8.2, §8.3), the contract test and the three goldens match.
+- **Deviations from plan:** One sentence was added in review: at `--deep` a corrected premise needs no observation of its own (Change Request 1). The new text in the design doc uses lists instead of one long paragraph.
+- **Files added during implementation:** None
+- **Issues encountered:** The live gatherer could not run on the scratch trial projects, so the trials used recorded drift and snapshot output. The second validation command (`aitask_trail_gather.sh drift --trail`) was therefore not exercised by the trials.
+- **Key decisions:** The enum value `premise_invalidated` stays in the schema, so stored trails that carry it remain valid. No new caveat form and no code change. The trials ran twice, four fresh agents each time, the second time on the final wording. All eight outputs validated and kept each fact in the right place, including the record that could not be checked.
+- **Documentation review:** `aidocs/implementation_trail_design.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. The finding is the missing `depth` field, left as it is because the aidocs design docs do not carry that field.
+- **Upstream defects identified:** None
