@@ -57,3 +57,7 @@ Decide where the fact should be kept, then make both steps say the same. One opt
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2638/risk_evaluated_2026-12-27T08:53:24Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-27T08:53:52Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_af2584768566f085
