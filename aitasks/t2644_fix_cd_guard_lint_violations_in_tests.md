@@ -4,6 +4,8 @@ priority_changed_at: 1798197186398-415b19d7
 priority_reasons: [correctness_risk, cleanup]
 priority_explanation: "No reported line was found to reach live files today, but the check is always red, so a new dangerous cd would go unnoticed; violations grew from none to 15 files in ten days."
 priority_verified_at: 2026-12-25 13:13
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -85,3 +87,5 @@ Give each reported `cd` the guarded form from `aidocs/framework/testing_conventi
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-27T10:25:17Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-27T10:32:07Z status=pass attempt=1 type=human
