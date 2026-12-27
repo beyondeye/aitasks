@@ -72,3 +72,14 @@ Only these expected hits may remain:
 - the historical `monitor/tmux_monitor.py:42`.
 
 No hit in `shadow_agent.md` may remain.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_5** id=2026-12-27T07:04:13Z.e57b252dd4263ea244049fb4 from=t2525_5 from_verified=yes at=2026-12-27T07:04:13Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | The task this one waits for, t2524_1, is finished and archived, so this can start.
+> | 
+> | All ten mentions are still in `aidocs/framework/shadow_agent.md`, but the lines have moved. As of commit 064c2691b they are at 302, 1762, 1763, 1769, 2034, 2055, 2062, 2083, 2094 and 2135. The file held no uncommitted edits when I looked on 2026-12-27; the check under "Before editing" is still needed.
+> | 
+> | `claude_proceed` (now line 2055) is the name of a pattern, not an attribute of the module.
