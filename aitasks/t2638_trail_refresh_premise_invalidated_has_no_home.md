@@ -42,3 +42,5 @@ Decide where the fact should be kept, then make both steps say the same. One opt
 > **✅ gate:plan_approved** run=2026-12-27T07:00:07Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-27T07:05:27Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-27T08:53:05Z status=pass attempt=1 type=human
