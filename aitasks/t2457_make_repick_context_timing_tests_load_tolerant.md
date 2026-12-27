@@ -14,8 +14,9 @@ folded_tasks: [2643]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2392
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-08 11:01
-updated_at: 2026-12-27 10:22
+updated_at: 2026-12-27 12:48
 ---
 
 ## Origin
@@ -91,3 +92,8 @@ The following existing tasks have been folded into this task. Their requirements
 > | For `store_in_repo`: a `/tmp/.git` was seen to exist and was gone moments later. The store check refuses any ancestor with a `.git`, so something briefly creating one in /tmp would explain it. That is a guess: I did not find what creates it, and longer timeouts would not fix that case.
 
 > **👁 note:read** id=2026-12-27T08:22:29Z.b9296e4250c9c6686e574625 by=t2457 at=2026-12-27T08:22:29Z mode=explicit ids=2026-12-23T06:43:11Z.57492725fbcfc31974c2a946
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-27T10:48:09Z status=pass attempt=1 type=human
