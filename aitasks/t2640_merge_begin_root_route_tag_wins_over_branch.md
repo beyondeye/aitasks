@@ -27,3 +27,12 @@ Spawned from t2510_4 during Step 8b review.
 ## Suggested fix
 
 Merge `refs/heads/<branch>` there too, with `-m "Merge branch '<b>' into <out>"` so the commit message stays the same. The linked-worktree branch of the same `if` already does this. Case W9 in `tests/test_merge_lock_broker.sh` has a fixture with such a tag.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_5** id=2026-12-27T07:04:01Z.17f0d0ec267b904b67214c56 from=t2525_5 from_verified=yes at=2026-12-27T07:04:01Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | The suggested `-m "Merge branch '<b>' into <out>"` would change the commit message for the most common case. Git leaves out the "into" part when the target is `main`: `git merge feat` on `main` gives "Merge branch 'feat'", and on another branch "Merge branch 'feat' into other" (checked with the installed Git on 2026-12-27). `merge.suppressDest` can change which targets are left out.
+> | 
+> | `git fmt-merge-msg`, or leaving out "into" for `main` and `master`, would keep the message as it is today.
