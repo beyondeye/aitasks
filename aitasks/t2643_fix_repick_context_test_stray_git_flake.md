@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798354900802-52df5959
+priority_reasons: [edge_case, cleanup]
+priority_explanation: "Occasional false failure in the full test run; the tested code is right and the real feature is not affected, but each one costs a check and a rerun."
+priority_verified_at: 2026-12-27 09:01
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2584
 followup_kind: upstream_defect
 created_at: 2026-12-25 13:04
-updated_at: 2026-12-25 13:04
+updated_at: 2026-12-27 09:01
 ---
 
 ## Origin
