@@ -158,3 +158,7 @@ description's producer name.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2525_5/risk_evaluated_2026-12-27T07:04:28Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-27T07:04:59Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_c49284ccfe127db4
