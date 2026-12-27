@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [trails, skills]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2525
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 18:40
-updated_at: 2026-12-27 09:00
+updated_at: 2026-12-27 10:53
+completed_at: 2026-12-27 10:53
+archival_id: arc_af2584768566f085
 ---
 
 ## Origin
@@ -44,3 +46,14 @@ Decide where the fact should be kept, then make both steps say the same. One opt
 > **✅ gate:review_requested** run=2026-12-27T07:05:27Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-27T08:53:05Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-27T08:53:24Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:a7c30fdc812da57a
+
+> **✅ gate:risk_evaluated** run=2026-12-27T08:53:24Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2638/risk_evaluated_2026-12-27T08:53:24Z-risk_evaluated-a1.log`
