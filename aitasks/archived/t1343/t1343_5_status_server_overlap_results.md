@@ -95,3 +95,7 @@ Decisions that bind this task:
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/1343_5/risk_evaluated_2026-12-27T07:00:36Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-27T07:01:22Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_bc0cea1766f12d50
