@@ -94,3 +94,7 @@ the matching `negctrl` at line ~526 still bites after the change.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2580/risk_evaluated_2026-12-27T08:51:27Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-27T08:51:46Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_54d17bf26cb6088d
