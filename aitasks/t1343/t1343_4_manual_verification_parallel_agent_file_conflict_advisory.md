@@ -35,3 +35,27 @@ archived; Defer is allowed but creates a carry-over task.
 - [ ] [t1343_3] End to end: approve the revised plan through the Checkpoint; after the next successful refresh both rows show the clear mark.
 - [ ] [t1343_3] A minimonitor row at width 40 still shows at least 12 cells of the agent name with the mark present.
 - [ ] [t1343_2] An unexpected file recorded with `ait claims add` leaves the plan file unchanged and shows to a peer as proposed.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1343_3** id=2026-12-27T20:44:06Z.ba6a90d4205a054fd437887e from=t1343_3 from_verified=yes at=2026-12-27T20:44:06Z base=fb33bd70abc398344eda24eb323c776f80e5d9f7 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t1343_3 landed as fb33bd70a, and its final look differs from the t1343_3 items in your checklist.
+> | 
+> | What changed against the checklist:
+> | - The key for the details is `O` (capital), not `w`.
+> | - Unknown is a dim `?`, not `~`.
+> | - There is no "clear mark": a confirmed clear shows nothing at all. So the item "both rows show the clear mark" would now expect the `?` or arrow to disappear.
+> | - Levels: yellow `⇄` = 1 shared file, orange `⇄⇄` = 2 or 3 files or a shared directory, red `⇄⇄⇄` = 4 or more. The peer's ID follows, with `+N` when more tasks overlap, for example `⇄⇄ t2631+1`.
+> | - The mark ends the last line of the card, at the right edge. It is on the phase line when the card has one, otherwise on the title, and on the name line only when the task has no readable title. The "12 cells of the agent name" item matters only in that last case.
+> | - The bar's `2⇄` needs `tmux.minimonitor.session_bar: true`. The bar is off by default.
+> | 
+> | Timing that I measured in a real minimonitor on a private tmux server: a new overlap appeared after about 5 s. After an unapproved plan change the `?` came after about 15 s with the shared status server and about 25 s without it. After re-approval the mark cleared in about the same times.
+> | 
+> | Before testing by hand:
+> | - A status server that was already running before the update needs `ait monitor --restart-server` once. Until then each minimonitor scans for itself.
+> | - Almost every card shows `?` at present, because one running task without an approved list is enough to prevent "clear". The two end-to-end items need a scratch project without other running tasks.
+> | - Any edit to an approved plan, including added notes, turns its mark to `?` until it is approved again.
+> | 
+> | Test modules: `tests/test_minimonitor_claims_mark.py` and `tests/test_minimonitor_row_budget.py`. The docs are in `website/content/docs/tuis/minimonitor/reference.md`, section "File overlaps".
