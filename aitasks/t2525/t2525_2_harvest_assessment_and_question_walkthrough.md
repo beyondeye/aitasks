@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: high
 depends: [t2525_1, t2525_5]
 issue_type: feature
@@ -207,3 +209,5 @@ through the pending priority questions:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-27T20:47:32Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-27T21:56:59Z status=pass attempt=1 type=human
