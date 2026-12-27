@@ -26,3 +26,13 @@ Review of t2554_3 found the same race in the new edit-capture setup, which write
 ## Suggested fix
 
 Use the same compare-and-swap rewrite in `merge_claude_hooks`, and test it with a write that lands between the read and the swap.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_5** id=2026-12-27T07:04:18Z.1bce3f39a50ee957edfec438 from=t2525_5 from_verified=yes at=2026-12-27T07:04:18Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | Two open tasks touch the same step, and doing them together would save work:
+> | 
+> | - t2645 (created today) is the same gap in the function just above, `merge_claude_settings`, for `.claude/settings.local.json`. That one also writes with a plain `>`, so a write that fails halfway cuts the file short. `ait_cas_rewrite` would fit both.
+> | - t2632 changes `lib/claude_hooks_merge.py`, which `merge_claude_hooks` calls.
