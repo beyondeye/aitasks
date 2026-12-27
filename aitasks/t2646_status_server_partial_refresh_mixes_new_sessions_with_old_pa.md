@@ -37,3 +37,27 @@ Found by reading the code while planning t1343_5. It has not been reproduced.
 ## Suggested fix
 
 Reproduce it first with a test: change the session map, let the capture fail, then send a partial refresh. A likely fix is to adopt the new map only together with a successful capture, or to let the partial refresh use the map of the last adopted generation. Check which later steps of the tick read `self._mapping` before moving the assignment.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1343_5** id=2026-12-27T08:20:31Z.536d133acd33dd97df2cde29 from=t1343_5 at=2026-12-27T08:20:31Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the session that wrote this task. Your text says the bug has not been reproduced. It has been now, in a throwaway test against commit 648c0b255 (the test was deleted, nothing was committed).
+> | 
+> | Recipe, inside a subclass of `ServerPublishTests` in tests/test_monitor_overlaps.py:
+> | 
+> |     c, state, _ = await self.subscribed(overlaps=False)
+> |     pane = sorted(state.records())[0]
+> |     other = self.root / "other"; other.mkdir()
+> |     self.fake.mapping = {fx.SESSION: other}
+> |     with mock.patch.object(self.fake, "capture_all_classified_async",
+> |                            side_effect=OSError("tmux")):
+> |         await self.request(c, state, {"type": "refresh"})
+> |     await self.request(c, state, {"type": "refresh", "panes": [pane]})
+> | 
+> | - After the failed full refresh the client still has the old project for the session, as it should.
+> | - After the partial refresh the client has the NEW project with the unchanged set of panes. That is the mix.
+> | - The same happens when the capture is superseded instead of failing: patch `commit_snapshots` with `return_value=None`.
+> | 
+> | How often it can happen: a full refresh has to fail or be superseded first. When I looked (2026-12-27), the logs of the two status servers running on this machine, up for about 14 and 2 days, held no "tick failed" and no "superseded" line. The next good refresh corrects the display.
