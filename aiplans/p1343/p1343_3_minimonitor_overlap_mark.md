@@ -186,7 +186,7 @@ The monitor files were clean on 2026-12-27 and no running task names them. Check
 
 ### Goal-achievement risk: medium
 - `⇄` comes from a fallback font and may draw badly three in a row. Step 1 checks this first · severity: medium · → mitigation: none
-- Most cards will show `?` until more tasks carry approved lists: 15 of 15 today. Users may learn to ignore the mark · severity: medium · → mitigation: measure_unknown_overlap_marks
+- Most cards will show `?` until more tasks carry approved lists: 15 of 15 today. Users may learn to ignore the mark · severity: medium · → mitigation: t2650
 - An empty space means "clear", so a missing mark would mislead. Absent results read as `?`, and the fitting tests forbid losing a mark · severity: medium · → mitigation: none
 
 ### Planned mitigations
