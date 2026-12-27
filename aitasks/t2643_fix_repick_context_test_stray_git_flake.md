@@ -7,13 +7,14 @@ priority_verified_at: 2026-12-27 09:01
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Folded
 labels: [test_infrastructure, testing]
 gates: [risk_evaluated]
+folded_into: 2457
 anchor: 2584
 followup_kind: upstream_defect
 created_at: 2026-12-25 13:04
-updated_at: 2026-12-27 09:01
+updated_at: 2026-12-27 09:02
 ---
 
 ## Origin
