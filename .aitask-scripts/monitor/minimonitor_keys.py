@@ -87,6 +87,7 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #     t2418        27   23   20   10
 #     t2462_3      28   24   20   10
 #     + w:gist     28   24   21   10
+#     + O:overlap  28   25   21   10
 #
 # History the labels encode:
 # * `x`/`H` (t2212) sit on line 1 so they stay visible when short mode clips
@@ -121,6 +122,10 @@ HintLine = tuple[str, tuple[HintSeg, ...]]
 #   both measured: `p:pick w:gist` is exactly the 13 cells width 15 has, so it
 #   costs nothing there, while `w:words` (or double spaces) wraps, overflows the
 #   screen and renders 33 rows.
+# * `O:overlap` sits after `w:gist`: both open a text about the followed task. It
+#   costs one row at width 15, bought back by the single spaces on the `k`/`n`/
+#   `e/E`/`o` line. With double spaces there the band wants 29 rows, overflows
+#   the screen and renders 34.
 FULL_HINT_LINES: tuple[HintLine, ...] = (
     (" ", (
         HintSeg(("toggle_key_hints",), "hide"),
@@ -146,7 +151,7 @@ FULL_HINT_LINES: tuple[HintLine, ...] = (
         HintSeg(("switch_to_monitor",), "monitor"),
         HintSeg(("open_sitrep",), "sitrep"),
     )),
-    ("  ", (
+    (" ", (
         HintSeg(("kill_own_agent",), "kill"),
         HintSeg(("pick_next_for_own",), "next"),
         HintSeg(("launch_shadow", "launch_shadow_pick"), "shadow"),
@@ -156,6 +161,7 @@ FULL_HINT_LINES: tuple[HintLine, ...] = (
         HintSeg(("pick_concerns",), "concerns"),
         HintSeg(("pick_task_by_number",), "pick"),
         HintSeg(("show_plain_words",), "gist"),
+        HintSeg(("show_overlaps",), "overlap"),
     )),
     ("  ", (
         HintSeg(("freeze_current",), "freeze"),
@@ -438,6 +444,12 @@ KEY_HELP: tuple[HelpEntry, ...] = (
               "Shows the saved plain-words description of the followed agent's "
               "task, and says when it is out of date. The shadow writes it: "
               "type >t in the shadow to create it, >tr to refresh it."),
+    # Source: how-to.md — "How to See Which Tasks Change the Same Files"
+    HelpEntry(("show_overlaps",), "File overlaps",
+              "Lists the running tasks whose file lists overlap with the "
+              "followed agent's task, and the shared files. It compares what "
+              "the approved plans say, not what has been edited: no overlap "
+              "does not mean that a file is safe to edit."),
     # Source: how-to.md — "How to Freeze the Agent You Are Done With"
     HelpEntry(("freeze_current",), "Freeze the followed agent",
               "Ends the followed agent's process and keeps its captured output, "

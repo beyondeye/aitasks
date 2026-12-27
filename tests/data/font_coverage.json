@@ -20,6 +20,10 @@
       "CaskaydiaMono Nerd Font": true,
       "JetBrainsMono Nerd Font": true
     },
+    "21C4": {
+      "CaskaydiaMono Nerd Font": false,
+      "JetBrainsMono Nerd Font": false
+    },
     "221E": {
       "CaskaydiaMono Nerd Font": true,
       "JetBrainsMono Nerd Font": true

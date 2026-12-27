@@ -32,6 +32,7 @@ The pane shows the agent it follows at the top and every other agent below it, s
 - The pinned card at the top shows the **followed agent**, the pane minimonitor follows in its own window, normally the agent there. Its header names the session, and the card shows the window name, the agent's mark and its workflow phase. It shows no live status, so it does not turn `ARCH` or `DONE` when the agent's task lands; the list below and [`ait monitor`]({{< relref "/docs/tuis/monitor" >}}) show that. The header and name are fixed when the card is first drawn, so renaming the window afterwards does not change them. A minimonitor started in a window whose name does not start with an agent prefix reads `── this window · <session> ──`, and while the name does not start with one, the keys that act on the followed agent warn instead of acting.
 - The list below it holds every other agent, from every aitasks session on this tmux server, in the same order as [monitor's pane list]({{< relref "/docs/tuis/monitor/reference" >}}#pane-order). Panes that are not agents, such as a shell or a log, follow in an `other (N)` section. TUI windows and companion panes are not listed.
 - Each agent card shows the mark, a status dot, the window name without its agent prefix and a status label. A magenta `PROMPT` card is waiting for your input. When the window name carries a task ID, a dimmed second line shows the task's title and a third line its workflow phase and gate summary. The phase is a hint about where the task is in its workflow; no key depends on it.
+- Arrows at the right edge of a card, such as `⇄ t42`, mean that its task and the named one list the same files; see [How to See Which Tasks Change the Same Files](#how-to-see-which-tasks-change-the-same-files).
 
 The [Agent list]({{< relref "/docs/tuis/minimonitor/reference" >}}#agent-list) reference describes each card line, the phase glyphs and how the lines shorten in a narrow pane; [agent cards]({{< relref "/docs/tuis/monitor/reference" >}}#agent-cards) explains the status labels, the dot colours and the time beside each label. The session bar, with the agent counters, is hidden unless you set `tmux.minimonitor.session_bar: true`; its counters are the ones described under [Multi-session view]({{< relref "/docs/tuis/monitor/reference" >}}#multi-session-view).
 
@@ -93,6 +94,20 @@ Press **w** to read what the followed agent's task is about, in a few short para
 3. If the title says `out of date`, the task or its plan has changed since. The line under the title says what changed. To have it written again, type `>tr` in the shadow.
 
 The board and `ait trails` show the same description in their task details. What minimonitor says when there is nothing to show is in the [reference]({{< relref "/docs/tuis/minimonitor/reference" >}}#plain-words-description).
+
+### How to See Which Tasks Change the Same Files
+
+When several agents work in one checkout, two of them can edit the same file. Each card shows at its right edge whether its task's plan lists a file that another running task's plan lists too:
+
+- `⇄ t42`: one file is shared with task 42. `⇄⇄` means 2 or 3 files or a shared directory, `⇄⇄⇄` 4 or more, and `+1` that one more task shares some.
+- `?`: this is not known.
+- nothing: the approved lists have no file in common.
+
+1. To see the files, press **O** in the minimonitor beside that agent. The dialog lists each overlapping task, its phase and the shared files.
+2. Decide what to do. Minimonitor never stops an agent, so this is up to you: let one of the two finish and commit first, tell both agents about the shared file, or leave it when the edits are far apart.
+3. For a `?`, the dialog gives the reason. Often a running task has no approved file list yet, because its agent is still planning. While one such task is running, no card can show the empty state, so expect `?` on most cards at first. It also returns when notes are added to an approved plan.
+
+The mark compares what the plans list, not what the agents have edited, and an agent can edit a file its plan does not list. No mark therefore does not mean that a file is safe to edit. [`ait claims`]({{< relref "/docs/commands/claims" >}}) explains where the lists come from, and [File overlaps]({{< relref "/docs/tuis/minimonitor/reference" >}}#file-overlaps) has the rules.
 
 ### How to Pick Shadow Concerns
 

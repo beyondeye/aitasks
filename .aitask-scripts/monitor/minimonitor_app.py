@@ -79,6 +79,7 @@ from monitor.shadow_status import freshness_epsilon  # noqa: E402
 from monitor import review_loop_log  # noqa: E402  (durable disarm/hold record, t1606)
 from monitor.tmux_control import TmuxControlState  # noqa: E402
 import agent_marks  # noqa: E402
+from monitor import claims_dialog  # noqa: E402  (the `O` view)
 from monitor.plain_words_dialog import (  # noqa: E402
     PlainWordsDialog,
     lookup_plain_words,
@@ -104,6 +105,8 @@ from monitor.monitor_shared import (  # noqa: E402
     awaiting_evidence,
     format_section_header, format_session_divider, format_shadow_glyph,
     format_loop_mark, shadow_concerns_mark,
+    ClaimMark, NO_CLAIM_MARK, PANE_STATUS_SHORT_CELLS, claim_counter, claim_mark,
+    format_claim_form, reads_shared_state,
     format_state_dot, task_completion, COMPLETION_DONE, COMPLETION_ARCHIVED,
     closes_current_pane,
     pane_still_holds_task, UNREADABLE_TASK_STATUS,
@@ -307,6 +310,25 @@ def parse_own_window_listing(
 #             (live rows only — the phase reads the capture; the phase glyph's
 #             2 cells are counted BEFORE the shed ladder decides what fits)
 #
+# The file-overlap mark (`monitor_shared.claim_mark`) ends at the right edge of a
+# card's LAST line, at least `_CLAIM_GAP` cells after the text, and never adds a
+# row. `fit_claim` decides what gives way:
+#
+#     gates   ␠␠<glyph>␠<phase>␠·␠<gates>␠␠<mark>   the gate tail is abbreviated,
+#             then the mark drops `+N`, the task id and all arrows but one, then
+#             the phase gives way as in the shed ladder
+#     title   ␠␠<title>␠␠<mark>         no gates line: the title is cut first, but
+#             keeps `_MIN_NAME_CELLS`; then the mark narrows
+#     live    …␠␠<status>␠<⇄ or ?>      no title either: the smallest mark, 2
+#             cells. Where a name would then drop below `_MIN_NAME_CELLS` the
+#             status loses its elapsed time (rule 3 below), so the widest prefix
+#             leaves 36 − 11 − 2 − 6 − 2 = 15. With no room for a name its gap
+#             goes too, then the status is cut: the line never exceeds its budget
+#
+# No mark means "confirmed: no declared overlap", so a mark is the last thing to
+# go: at one cell of budget it is still drawn. Its edge is that of the ACTUAL
+# pane when that is narrower than the configured width (`_claim_width`).
+#
 # The docked own-agent card is outside the list, so it has no scrollbar: its
 # phase row (`_own_phase_budget`) is target_width − 2 (`.mini-own-card`
 # `padding: 0 1`) − 2 (indent) = 36 at the default width. It is budgeted for the
@@ -360,6 +382,8 @@ _NAME_GAP = 2          # "  " between the name and whatever follows it on row 1
 _OTHER_CMD_CELLS = 10  # an OTHER row's command: enough for `claude`, `nvim`, `python3`
 _TITLE_MAX_CELLS = 30  # task title row; a wide pane does not need a longer title
 _MIN_NAME_CELLS = 12   # `pick-NNNN_NN`: the commonest launch name, 4-digit id + child
+_CLAIM_GAP = 2         # at least this between a line's text and its overlap mark
+_SESSION_BAR_PADDING = 2   # #mini-session-bar `padding: 0 1`
 
 
 def _row_budget(target_width: int) -> int:
@@ -428,6 +452,51 @@ def _clip(text: str, budget: int) -> str:
     if budget == 1:
         return "…"
     return set_cell_size(text, budget - 1).rstrip() + "…"
+
+
+def _join_segments(segments) -> str:
+    """A detail line's plain text from its segments, empty ones left out."""
+    return " · ".join(part for part in segments if part)
+
+
+def fit_claim(candidates, shrink, mark: ClaimMark, budget: int,
+              floor: "int | None" = None) -> "tuple[tuple, str]":
+    """Fit one line's text and its overlap mark into ``budget`` cells.
+
+    Returns ``(segments, form)``: the text's segments and the form of ``mark``
+    to draw. Together, with :data:`_CLAIM_GAP` between them, they never exceed
+    ``budget``. ``mark`` must have at least one form.
+
+    ``candidates`` are the texts that say the same in fewer cells, longest first;
+    ``shrink(room)`` cuts the last of them to ``room`` cells. In order: the next
+    candidate, a narrower form of the mark, then ``shrink``. With ``floor`` the
+    text is cut before the mark narrows, as long as it keeps ``floor`` cells.
+    A form is used whole or not at all, and the last one survives the text.
+    """
+    def room_beside(form: str) -> int:
+        return budget - _CLAIM_GAP - cell_len(form)
+
+    for text in candidates:
+        if cell_len(_join_segments(text)) <= room_beside(mark.forms[0]):
+            return text, mark.forms[0]
+    text = candidates[-1]
+    for form in mark.forms:
+        room = room_beside(form)
+        if cell_len(_join_segments(text)) <= room:
+            return text, form
+        if floor is not None and room >= floor:
+            return shrink(room), form
+    form = mark.forms[-1]
+    if room_beside(form) > 0:
+        return shrink(room_beside(form)), form
+    return (), form if cell_len(form) <= budget else ""
+
+
+def _claim_tail(mark: ClaimMark, form: str, used: int, budget: int) -> str:
+    """The end of a marked line as markup: padding up to the right edge, then
+    ``form``. ``used`` is the width of the text before it."""
+    pad = max(0, budget - used - cell_len(form))
+    return " " * pad + format_claim_form(mark, form)
 
 
 # -- Own-panel header budget --------------------------------------------------
@@ -628,7 +697,8 @@ def format_gate_phase_row(phase: str, gates: str, budget: int,
         part for part in _gate_phase_parts(phase, gates, budget, glyph) if part)
 
 
-def format_gate_phase_markup(sig, gates: str, budget: int) -> str:
+def format_gate_phase_markup(sig, gates: str, budget: int,
+                             mark: ClaimMark = NO_CLAIM_MARK) -> str:
     """:func:`format_gate_phase_row` for ``sig``, as styled markup (t2128).
 
     Every width decision is made on the plain text first — glyph included —
@@ -637,24 +707,41 @@ def format_gate_phase_markup(sig, gates: str, budget: int) -> str:
     styling can never change what fits. Both segments are made literal: the
     text is framework-built today, but this row ends in a closing tag, and
     ``markup_literal`` costs nothing (t2017).
+
+    ``mark`` is the overlap mark to end the row with. It never creates the row:
+    with neither a phase nor gates the result is ``""``, and the caller puts the
+    mark on the line above.
     """
     glyph, style = phase_mark(sig)
-    head, tail = _gate_phase_parts(
-        workflow_phase.render_phase_narrow(sig), gates, budget, glyph)
+    phase = workflow_phase.render_phase_narrow(sig)
+    form = ""
+    if mark.forms and (phase or gates):
+        full = f"{glyph} {phase}" if phase and glyph else phase
+        short = gate_ledger.abbreviate_gate_summary(gates) if gates else ""
+        parts, form = fit_claim(
+            [(full, gates), (full, short)],
+            lambda room: _gate_phase_parts(phase, gates, room, glyph),
+            mark, budget)
+        head, tail = parts or ("", "")
+    else:
+        head, tail = _gate_phase_parts(phase, gates, budget, glyph)
     out = f"[{style}]{markup_literal(head)}[/]" if head else ""
     if tail:
         sep = " · " if head else ""
         out += f"[dim]{sep}{markup_literal(tail)}[/]"
+    if form:
+        out += _claim_tail(
+            mark, form, cell_len(_join_segments((head, tail))), budget)
     return out
 
 
-def format_phase_markup(sig, budget: int) -> str:
+def format_phase_markup(sig, budget: int,
+                        mark: ClaimMark = NO_CLAIM_MARK) -> str:
     """The docked card's phase row for ``sig``: glyph + phase in its own style,
     sized to ``budget`` cells by :func:`_phase_head` — ``""`` when there is
-    nothing honest to say or no room to say it (t2128)."""
-    glyph, style = phase_mark(sig)
-    head = _phase_head(workflow_phase.render_phase_narrow(sig), budget, glyph)
-    return f"[{style}]{markup_literal(head)}[/]" if head else ""
+    nothing honest to say or no room to say it (t2128). ``mark`` as in
+    :func:`format_gate_phase_markup`, whose row without gates this is."""
+    return format_gate_phase_markup(sig, "", budget, mark)
 
 
 # -- Widgets ------------------------------------------------------------------
@@ -748,6 +835,16 @@ def list_layout_pending(card_tops: list[int]) -> bool:
     has nothing to scroll anyway.
     """
     return len(card_tops) > 1 and not any(card_tops)
+
+
+class _Followed(NamedTuple):
+    """The followed agent at one moment. ``root`` is the RAW project root, as the
+    overlap results are keyed; None when the session is not mapped."""
+
+    pane_id: str
+    session: str
+    root: "str | None"
+    task_id: "str | None"
 
 
 class MiniPaneCard(Static, can_focus=True):
@@ -1388,6 +1485,21 @@ class MiniMonitorApp(
     #: same `__new__`-built-test reason.
     _own_sitrep_state: "str | None" = None
 
+    # File overlaps. CLASS floors for the same `__new__`-built-test reason.
+    #
+    # `_claim_marks` is this tick's one answer for the cards, the docked card
+    # and the session bar: pane id -> `claims_overlap.Overlap`, or None for
+    # unknown. A pane that carries no mark is absent. It is replaced, never
+    # mutated.
+    _claim_marks: dict = {}
+    # What the docked card's name and title were read from when it was built:
+    # (canonical project root, task id). The card keeps both through a rename or
+    # a project change, so an overlap belongs beside them only while the agent
+    # still matches.
+    _own_shown: "tuple[str | None, str | None]" = (None, None)
+    # The mark last painted on the docked card, with the width it was fitted to.
+    _own_claim_state: "tuple | None" = None
+
     # Status/phase filter (t2217) — `shift+left` / `shift+right` cycle it.
     # Shared by every minimonitor on the tmux server (t2418) through
     # `MINIMONITOR_FILTER_OPTION`, so it outlives this instance and a new
@@ -1664,6 +1776,7 @@ class MiniMonitorApp(
         Binding("o", "open_scratchpad", "Notes", show=False),
         Binding("c", "pick_concerns", "Concerns", show=False),
         Binding("w", "show_plain_words", "Task in plain words", show=False),
+        Binding("O", "show_overlaps", "File overlaps", show=False),
         Binding("j", "tui_switcher", "TUI switcher", show=False),
         Binding("q", "quit", "Quit", show=False),
         Binding("s", "switch_to", "Switch", show=False),
@@ -2294,6 +2407,7 @@ class MiniMonitorApp(
             local, kind="minimonitor", own_pane=self._own_pane_id,
             session=self._session, project_root=self._project_root,
             pins=self._capture_pins(), enabled=self._monitor_server, log=self.log,
+            overlaps=True,
         )
         monitor = self._monitor
         # One per app, whatever happens to the monitor: it remembers which panes
@@ -2476,12 +2590,18 @@ class MiniMonitorApp(
             snaps = await self._monitor.capture_all_async()
             if snaps is None:
                 return
+            # The mapping read above may be older than these snapshots. Before
+            # anything reads it, `_project_snapshots` included.
+            self._recheck_session_roots(monitor)
             self._snapshots = self._project_snapshots(snaps)
             # Completed-pane set for THIS tick (t1322) — after the session
             # mapping refresh (which may clear the task cache), before the bar
             # and the pane list read it.
             self._pane_completion = self._compute_completion()
             self._completed_pane_ids = frozenset(self._pane_completion)
+            # File overlaps for THIS tick, under the same contract: one pass, read
+            # by the bar, the docked card and the list.
+            self._claim_marks = self._compute_claim_marks()
 
             # Auto-close check (with 5-second grace period after mount)
             if self._own_window_id and (time.monotonic() - self._mount_time) > 5.0:
@@ -3212,6 +3332,10 @@ class MiniMonitorApp(
                          if a.is_idle and not getattr(a, "awaiting_input", False)
                          and a.pane.pane_id not in self._completed_pane_ids)
 
+        # Straight after the agent count: the bar clips, and its later terms can
+        # fill the row on a busy machine.
+        claims, claims_style = claim_counter(self._claim_marks.values())
+        claims_str = f" [{claims_style}]{claims}[/]" if claims else ""
         # PROMPT verdicts and candidate panes are separate terms (t2281).
         awaiting_str = format_awaiting_terms(live, pad=" ")
         done_str = f" [{STATE_STYLE_DONE}]{done_count}d[/]" if done_count > 0 else ""
@@ -3268,11 +3392,18 @@ class MiniMonitorApp(
                 s.pane.session_name for s in agents if s.pane.session_name
             }
             n = len(sessions) if sessions else 1
-            text = f"multi: {n}s · {total}a{awaiting_str}{done_str}{idle_str}{parked_str}{frozen_str}{desync}{state_badge}"
+            text = f"multi: {n}s · {total}a{claims_str}{awaiting_str}{done_str}{idle_str}{parked_str}{frozen_str}{desync}{state_badge}"
         else:
             # The session name is tmux-side user input, followed by two spaces —
             # never by a tag — so `markup_literal` is exact (t2017).
-            text = f"{markup_literal(self._session)}  {total} agent{'s' if total != 1 else ''}{awaiting_str}{done_str}{idle_str}{parked_str}{frozen_str}{desync}{state_badge}"
+            session = self._session
+            count = f"  {total} agent{'s' if total != 1 else ''}"
+            if claims_str:
+                # The bar is one row that clips: a long name must not push the
+                # overlap counter off it.
+                session = _clip(session, self._claim_width() - _SESSION_BAR_PADDING
+                                - cell_len(f"{count} {claims}"))
+            text = f"{markup_literal(session)}{count}{claims_str}{awaiting_str}{done_str}{idle_str}{parked_str}{frozen_str}{desync}{state_badge}"
         # `Static.update` re-parses and re-lays-out the screen even for the same
         # string, so an unchanged bar is not re-rendered (t2183).
         if text != getattr(self, "_session_bar_text", None):
@@ -3303,6 +3434,75 @@ class MiniMonitorApp(
             if state:
                 completion[pane_id] = state
         return completion
+
+    def _shown_identity(self, snap: PaneSnapshot) -> "tuple[str | None, str | None]":
+        """``(canonical project root, task id)`` that the docked card's title for
+        ``snap`` is read from. ``_root_for_snap`` and not the strict root: that
+        is where the title comes from while the session is not mapped yet."""
+        root = self._root_for_snap(snap)
+        return (agent_marks.mark_key(root, "")[0] if root is not None else None,
+                self._task_cache.get_task_id_for_pane(snap.pane))
+
+    def _compute_claim_marks(self) -> dict:
+        """``{pane_id: Overlap | None}`` for THIS refresh tick, ``None`` for
+        unknown. A pane that shows no mark is absent.
+
+        Reads the client's memory only. An overlap is taken only for the project
+        AND the task that the card shows: ``get_task_id_for_pane`` keeps a pane's
+        first task for its lifetime, and the docked card keeps its first project
+        too, so after a rename or a project change the agent's own overlap would
+        stand beside another task's title.
+        """
+        overlap_for = getattr(self._monitor, "overlap_for", None)
+        if overlap_for is None:
+            return {}
+        own = self._find_own_window_snapshot()
+        built_id = self._own_panel_pane_id if self._own_panel_built else None
+        own_id = own.pane.pane_id if own is not None else built_id
+        marks: dict = {}
+        for pane_id, snap in self._snapshots.items():
+            pane = snap.pane
+            is_agent = pane.category == PaneCategory.AGENT
+            if snap.frozen:
+                continue
+            session_root = self._session_root_map.get(pane.session_name)
+            same_project = session_root is not None
+            if pane_id == own_id:
+                # The docked card. A parked followed agent is still captured, so
+                # it keeps its mark.
+                shown_root, task_id = (self._own_shown if pane_id == built_id
+                                       else self._shown_identity(snap))
+                same_project = (same_project and shown_root
+                                == self._root_for_session(pane.session_name))
+            elif not is_agent or snap.parked:
+                continue
+            else:
+                task_id = self._task_cache.get_task_id_for_pane(pane)
+            if not task_id and self._current_task_id(snap) is None:
+                continue
+            known = (is_agent and task_id and same_project
+                     and pane_still_holds_task(pane, task_id))
+            marks[pane_id] = overlap_for(session_root, task_id) if known else None
+        if own_id is not None and own_id == built_id and own_id not in self._snapshots:
+            # The docked card stays up through a tick that did not see its pane.
+            if self._own_shown[1]:
+                marks[own_id] = None
+        return marks
+
+    def _claim_for(self, pane_id: "str | None") -> ClaimMark:
+        """The overlap mark of one pane in this tick's map."""
+        if pane_id not in self._claim_marks:
+            return NO_CLAIM_MARK
+        return claim_mark(self._claim_marks[pane_id])
+
+    def _claim_width(self) -> int:
+        """The pane width a marked line is fitted to: the configured width, or
+        the actual one when the pane is narrower."""
+        try:
+            actual = self.size.width
+        except Exception:  # noqa: BLE001 - an app a test built with `__new__`
+            actual = 0
+        return min(self._target_width, actual) if actual > 0 else self._target_width
 
     def _agent_card_text(self, snap: PaneSnapshot) -> str:
         """Build the compact card text (status line + optional task title) for
@@ -3360,8 +3560,6 @@ class MiniMonitorApp(
         # for a tick. See MonitorApp._format_agent_card_text.
         completion = self._pane_completion.get(snap.pane.pane_id, "")
         dot = format_state_dot(snap, completion)
-        status = format_pane_status(snap, completion)
-
 
         glyph = "?"
         shadow = ""
@@ -3389,11 +3587,6 @@ class MiniMonitorApp(
         mark = format_mark_glyph(self._mark_kind(snap))
         shadow_part = f" {shadow}" if shadow else ""
         prefix = f"{mark} {dot}{shadow_part} {glyph} "
-        # The name gets what the row leaves after the prefix it actually has and
-        # the status at its BOUND — see the budget block at the top of this
-        # module for the arithmetic and for what gives way, in order.
-        name = self._row_name(snap, prefix, PANE_STATUS_MAX_CELLS)
-        line1 = f"{prefix}{name}  {status}"
 
         # Optional task title line. Inside a build the task info AND phase were
         # already resolved for the filter (t2217): reuse both, so a displayed
@@ -3407,8 +3600,17 @@ class MiniMonitorApp(
             if task_id:
                 info = self._task_cache.get_task_info(
                     task_id, snap.pane.session_name)
+        # The overlap mark ends the card's LAST line, whichever that is, so it
+        # never adds a row.
+        claim = self._claim_for(snap.pane.pane_id)
+        if claim.forms and not info:
+            return self._claimed_name_row(snap, prefix, completion, claim)
+        # The name gets what the row leaves after the prefix it actually has and
+        # the status at its BOUND — see the budget block at the top of this
+        # module for the arithmetic and for what gives way, in order.
+        name = self._row_name(snap, prefix, PANE_STATUS_MAX_CELLS)
+        line1 = f"{prefix}{name}  {format_pane_status(snap, completion)}"
         if info:
-            line1 += self._title_row(info)
             # Gate summary + advisory phase share ONE row (t1479): they
             # describe one thing between them, and two rows of a four-row
             # card is too much of this pane to spend on it. Either half may
@@ -3420,8 +3622,11 @@ class MiniMonitorApp(
             merged = format_gate_phase_markup(
                 phase,
                 self._gate_cache.summary_for(info) or "",
-                _detail_budget(self._target_width),
+                _detail_budget(self._claim_width() if claim.forms
+                               else self._target_width),
+                claim,
             )
+            line1 += self._title_row(info, NO_CLAIM_MARK if merged else claim)
             if merged:
                 # `[/dim]` closes the span `_title_row` (always emitted just
                 # above) deliberately leaves open: inside it the phase's
@@ -3431,9 +3636,52 @@ class MiniMonitorApp(
                 line1 += f"\n  [/dim]{merged}"
         return line1
 
-    def _title_row(self, info) -> str:
+    def _claimed_name_row(self, snap: PaneSnapshot, prefix: str,
+                          completion: str, claim: ClaimMark) -> str:
+        """Row 1 of a card that has no other row, with its overlap mark.
+
+        Only the mark's narrowest form fits here. It is paid for by the name's
+        tail, and by the status's elapsed time where the name would otherwise
+        lose cells below the floor (see the budget block). The line never exceeds
+        its budget: it would wrap, and the card would grow by a row.
+        """
+        width = self._claim_width()
+        budget = _row_budget(width)
+        form = claim.forms[-1]
+        reserve = 1 + cell_len(form)
+        shown = self._display_name(snap)
+        wanted = min(_MIN_NAME_CELLS, cell_len(shown))
+        elapsed = _name_room(
+            prefix, PANE_STATUS_MAX_CELLS + reserve, width) >= wanted
+        reserve += PANE_STATUS_MAX_CELLS if elapsed else PANE_STATUS_SHORT_CELLS
+        name = _clip(shown, _name_room(prefix, reserve, width))
+        status = format_pane_status(snap, completion, elapsed=elapsed)
+        if name:
+            left = f"{prefix}{markup_literal(name)}{' ' * _NAME_GAP}{status}"
+        else:
+            # Only framework-built markup is left, so it can be parsed and cut.
+            room = max(0, budget - 1 - cell_len(form))
+            left = Content.from_markup(prefix + status).truncate(
+                room, ellipsis=True).markup if room else ""
+        used = cell_len(Text.from_markup(left).plain)
+        return left + _claim_tail(claim, form, used, budget)
+
+    def _title_row(self, info, claim: ClaimMark = NO_CLAIM_MARK) -> str:
         """The indented task-title row under an agent's name row — live and
-        frozen rows alike (t2042)."""
+        frozen rows alike (t2042). ``claim`` ends the row when the card has no
+        gate/phase row to carry it."""
+        if claim.forms:
+            budget = _detail_budget(self._claim_width())
+            title = _clip(info.title, min(_TITLE_MAX_CELLS, budget))
+            parts, form = fit_claim(
+                [(title,)], lambda room: (_clip(title, room),), claim, budget,
+                floor=_MIN_NAME_CELLS)
+            # One cell of the gap goes before the tag, so a title that ends in a
+            # backslash cannot turn it into text. `[/dim]`: the mark has its own
+            # style.
+            title = f"{parts[0]} " if parts and parts[0] else ""
+            return (f"\n  [dim]{markup_literal(title)}[/dim]"
+                    + _claim_tail(claim, form, cell_len(title), budget))
         title = _clip(info.title, min(
             _TITLE_MAX_CELLS, _detail_budget(self._target_width)))
         # No closing tag, deliberately (t2017): a (clipped) title can end in a
@@ -3593,13 +3841,36 @@ class MiniMonitorApp(
                     variables[f"t{i}"] = wline
         return Content.from_markup("\n".join(rows), **variables)
 
+    def _claimed_identity(self, card: Content, claim: ClaimMark) -> Content:
+        """``card``, the docked card without a phase line, with its overlap mark
+        at the right edge of the last line.
+
+        The line is user text, so it is cut and joined as ``Content``, never
+        parsed. A title gives way before the mark does, a window name after it:
+        the name's tail is the task id.
+        """
+        budget = max(0, self._claim_width() - _ROW_PADDING)
+        rows = card.split("\n", allow_blank=True)
+        last = rows[-1]
+        is_title = last.plain.startswith(" " * _DETAIL_INDENT)
+        _parts, form = fit_claim(
+            [(last.plain,)], lambda room: (_clip(last.plain, room),), claim,
+            budget, floor=_MIN_NAME_CELLS + _DETAIL_INDENT if is_title else None)
+        room = max(0, budget - _CLAIM_GAP - cell_len(form))
+        if last.cell_length > room:
+            last = last.truncate(room, ellipsis=True)
+        rows[-1] = last + Content.from_markup(
+            _claim_tail(claim, form, last.cell_length, budget))
+        return Content("\n").join(rows)
+
     def _own_card_text(self, mark_kind: str | None, phase: str = "",
                        frozen_at: str | None = None,
-                       sitrep_state: str | None = None) -> Content:
-        """Docked-panel card text: the frozen identity line, the mark glyph, and
-        the advisory workflow phase.
+                       sitrep_state: str | None = None,
+                       claim: ClaimMark = NO_CLAIM_MARK) -> Content:
+        """Docked-panel card text: the frozen identity line, the mark glyph, the
+        advisory workflow phase and the file-overlap mark.
 
-        The mark and the phase are the ONLY things this panel refreshes (t1383,
+        Those three are the ONLY things this panel refreshes (t1383,
         t1420). That is a **narrowed** static-panel contract (t944 / t1133 /
         t1322), not an abandoned one: what stays excluded is live *agent status*
         — the state dot, the compare-mode and shadow glyphs, the COMPLETED
@@ -3624,6 +3895,12 @@ class MiniMonitorApp(
         of carrying a ``phase: `` label the rows next to it dropped. That
         includes the phase glyph and colour (t2128), so ``phase`` is the
         styled markup ``format_phase_markup`` builds, not plain text.
+
+        **The overlap mark is no agent status either.** It says whether the
+        followed task's declared files overlap with another running task's, and
+        the list rows, which exclude the followed agent, could not show it.
+        ``phase`` already ends with it (``_own_phase_text``). ``claim`` is used
+        only when there is no phase line, and a frozen agent has no mark.
 
         ``marked is None`` ⇒ there is nothing markable here (the window was
         never an agent, or was renamed off the ``agent-`` prefix after the panel
@@ -3677,6 +3954,9 @@ class MiniMonitorApp(
             # colour (`format_phase_markup`, t2128), with its text already made
             # literal — so it is parsed here as-is, never wrapped in `[dim]`.
             line += Content.from_markup(f"\n  {phase}")
+        elif claim.forms:
+            line = self._claimed_identity(
+                line if isinstance(line, Content) else Content(line), claim)
         return line
 
     def _own_frozen_line(self, frozen_at: str,
@@ -3717,7 +3997,8 @@ class MiniMonitorApp(
         return candidates[-1].truncate(budget, ellipsis=True)
 
     def _refresh_own_live_state(self) -> None:
-        """Repaint the docked panel's mark glyph and advisory phase on change.
+        """Repaint the docked panel's mark glyph, advisory phase and overlap mark
+        on change.
 
         One set lookup per tick when nothing changed, and a single
         ``Static.update`` when something did. Four sources converge on this one
@@ -3749,6 +4030,12 @@ class MiniMonitorApp(
         # A frozen agent has no phase: the process is gone, so any value here
         # would be whatever it was at freeze time, presented as current.
         phase = "" if frozen_at is not None else self._own_phase_text(snap)
+        # By the pane the card was built for: the mark stays (as `?`) when that
+        # window is no longer an agent's. Compared as the mark's data plus the
+        # width it is fitted to, never as the finished card: `Content` equality
+        # ignores colour, and a resize alone moves the right edge.
+        claim = self._claim_for(self._own_panel_pane_id)
+        claim_state = (claim, self._claim_width()) if claim.forms else None
         # Four-state compare: KIND_NONE (unmarked agent), KIND_PRIORITY,
         # KIND_PARKED and None (nothing markable) are all distinct, so every
         # transition between them repaints. The phase is compared as its
@@ -3757,14 +4044,16 @@ class MiniMonitorApp(
         if (mark_kind == self._own_mark_state
                 and phase == self._own_phase_state
                 and frozen_at == self._own_frozen_state
-                and sitrep_state == self._own_sitrep_state):
+                and sitrep_state == self._own_sitrep_state
+                and claim_state == self._own_claim_state):
             return
         self._own_mark_state = mark_kind
         self._own_phase_state = phase
         self._own_frozen_state = frozen_at
         self._own_sitrep_state = sitrep_state
+        self._own_claim_state = claim_state
         self._own_card.update(
-            self._own_card_text(mark_kind, phase, frozen_at, sitrep_state))
+            self._own_card_text(mark_kind, phase, frozen_at, sitrep_state, claim))
 
     def _own_frozen_at(self, snap) -> "str | None":
         """The followed agent's `frozen_at` stamp, or None when it is not frozen.
@@ -3816,8 +4105,11 @@ class MiniMonitorApp(
         info = self._task_cache.get_task_info(task_id, snap.pane.session_name)
         if info is None:
             return ""
+        # The line ends with the overlap mark when the agent has one.
+        claim = self._claim_for(snap.pane.pane_id)
+        width = self._claim_width() if claim.forms else self._target_width
         return format_phase_markup(self._phase_for_snap(snap, info),
-                                   _own_phase_budget(self._target_width))
+                                   _own_phase_budget(width), claim)
 
     async def _maybe_build_own_agent_panel(self) -> None:
         """Populate the docked panel for the agent this minimonitor follows —
@@ -3864,6 +4156,9 @@ class MiniMonitorApp(
         session = self._own_header_session(own_snap)
         # Freeze the identity here; only the mark glyph tracks reality after.
         self._own_identity_text = self._own_agent_identity_text(own_snap)
+        # The same moment's project and task: an overlap is shown only while the
+        # agent still matches them.
+        self._own_shown = self._shown_identity(own_snap)
         self._own_mark_state = self._mark_kind(own_snap) if is_agent else None
         self._own_frozen_state = self._own_frozen_at(own_snap)
         self._own_sitrep_state = (
@@ -3872,9 +4167,13 @@ class MiniMonitorApp(
         self._own_phase_state = (
             "" if self._own_frozen_state is not None
             else self._own_phase_text(own_snap))
+        claim = self._claim_for(own_snap.pane.pane_id)
+        self._own_claim_state = (
+            (claim, self._claim_width()) if claim.forms else None)
         card = Static(
             self._own_card_text(self._own_mark_state, self._own_phase_state,
-                                self._own_frozen_state, self._own_sitrep_state),
+                                self._own_frozen_state, self._own_sitrep_state,
+                                claim),
             classes="mini-own-card"
         )
         panel = self.query_one("#mini-own-agent", VerticalScroll)
@@ -5766,6 +6065,107 @@ class MiniMonitorApp(
             return
         self.push_screen(
             PlainWordsDialog(task_id, display, close_keys=(close_key,)))
+
+    def action_show_overlaps(self) -> None:
+        """Show what the current scan says about the followed agent's task and
+        its overlaps with other running tasks."""
+        if self._monitor is None:
+            return
+        # Exclusive, as for the plain-words dialog.
+        self.run_worker(
+            self._show_overlaps(self._monitor, self.screen),
+            exclusive=True, group="mini-overlaps", exit_on_error=False,
+        )
+
+    async def _read_followed(self, monitor) -> "_Followed | None":
+        """The followed agent's pane, project and task as they are NOW, or None
+        without a followed agent.
+
+        The mapping comes first and is the only await, so the three belong
+        together. It is the ASYNC reader on purpose: the client's
+        ``project_root_of`` can run tmux on the event loop when it scans
+        in-process. No fallback to this app's own project, for the reason that
+        ``action_show_plain_words`` gives.
+
+        WHICH pane is followed is the app's knowledge. What that pane is comes
+        from the client's own state in a subscribed mode: it applies updates at
+        once, so between two refreshes it can already know of a rename, a move or
+        the end of a pane that ``_snapshots`` still shows. In-process there is no
+        newer state, and a fresh read would run tmux.
+
+        ``confirmed_only=False``: a refresh in flight withdraws the confirmation,
+        which would read as a changed agent. Nothing is sent to the pane.
+        """
+        roots = await monitor.get_session_to_project_mapping_async()
+        snap = self._find_own_agent_snapshot(confirmed_only=False)
+        if snap is None:
+            return None
+        pane = snap.pane
+        # No mapping at all: no project is known, which the callers say.
+        if roots and reads_shared_state(monitor):
+            pane = monitor.get_pane(pane.pane_id)
+            if pane is None or pane.category != PaneCategory.AGENT:
+                return None
+        root = roots.get(pane.session_name)
+        return _Followed(
+            pane.pane_id, pane.session_name, str(root) if root else None,
+            monitor_core.task_id_from_window_name(pane.window_name or ""))
+
+    def _docked_card_shows(self, followed: "_Followed") -> bool:
+        """Whether the docked card's name and title are ``followed``'s."""
+        return (followed.pane_id == self._own_panel_pane_id
+                and self._own_shown == (
+                    agent_marks.mark_key(followed.root, "")[0], followed.task_id))
+
+    async def _show_overlaps(self, monitor, origin) -> None:
+        """Ask for the followed task's overlaps, then show them or say why not.
+
+        One request, answered from the current scan: this never starts one. The
+        agent is read again when the answer arrives, because its task or project
+        can change while the request waits.
+        """
+        followed = await self._read_followed(monitor)
+        problem = ""
+        if followed is None:
+            problem = "No followed agent"
+        elif followed.task_id is None and self._own_shown[1] is None:
+            problem = "The followed agent has no task"
+        elif followed.root is None or not self._own_panel_built:
+            problem = ("Cannot tell which project this agent belongs to — "
+                       "try again in a moment")
+        if problem:
+            self.notify(problem, severity="warning", markup=False)
+            return
+        shown_root, shown_task = self._own_shown
+        title = f"t{shown_task} file overlaps" if shown_task else "File overlaps"
+        if not self._docked_card_shows(followed):
+            body = claims_dialog.moved_body(
+                shown_task, shown_root, followed.task_id, followed.root)
+        else:
+            status, detail = await monitor.overlap_detail(
+                followed.root, followed.task_id)
+            now = await self._read_followed(monitor)
+            if now != followed or not self._docked_card_shows(followed):
+                body = claims_dialog.changed_body()
+            else:
+                body = claims_dialog.claims_body(
+                    status, detail, self._tasks_open_here(followed.root),
+                    time.time())
+        if self.screen is not origin:
+            return  # another dialog opened meanwhile: never cover it
+        self.push_screen(claims_dialog.ClaimsDialog(
+            title, body,
+            close_keys=(self._active_keymap().get("show_overlaps", ""),)))
+
+    def _tasks_open_here(self, root: str) -> frozenset:
+        """The tasks of project ``root`` that have a running agent among the
+        panes this minimonitor sees."""
+        project = agent_marks.mark_key(root, "")[0]
+        return frozenset(
+            task for snap in self._snapshots.values()
+            if snap.pane.category == PaneCategory.AGENT and not snap.frozen
+            and self._root_for_session(snap.pane.session_name) == project
+            and (task := self._current_task_id(snap)) is not None)
 
     def action_open_scratchpad(self) -> None:
         """Open the scratchpad notes editor beside the followed agent (t2073_4).

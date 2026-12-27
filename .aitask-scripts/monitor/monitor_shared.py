@@ -29,6 +29,8 @@ import agent_marks  # noqa: E402
 # record, and the shared drop outcome interpreter. READ side
 # only — every write goes through `_SESSIONS_SH` / `_FROZEN_SH`.
 import agent_sessions  # noqa: E402
+# File overlaps between running tasks: this module only draws the result.
+import claims_overlap  # noqa: E402
 # A frozen agent's sitrep state (t2337): the advisory "drop ok" badge, derived
 # off the event loop by one coalesced background pass (see AgentMarksMixin).
 import frozen_sitrep  # noqa: E402
@@ -483,6 +485,94 @@ def format_loop_mark(status: "str | None") -> str:
     return LOOP_GLYPH + char
 
 
+# File-overlap mark: whether an agent's declared files overlap with those of
+# other running tasks. `lib/claims_overlap.py` decides the level; this table is
+# the only place that says how a level looks. An empty mark means the scan
+# CONFIRMED no declared overlap, so everything else must draw something: a
+# result that is missing, expired or of a level this version does not know is
+# `?`, never nothing.
+#
+# The glyph is in neither supported font, like `★`: it comes from a fallback
+# font and may be drawn wider than its one cell. Three in a row stay readable
+# because a space follows them. Medium is a hex value: the named orange is
+# almost the colour of a focused card's background.
+CLAIM_GLYPH = "⇄"
+CLAIM_UNKNOWN_CHAR = "?"
+CLAIM_UNKNOWN_STYLE = "dim"
+
+
+class ClaimLevel(NamedTuple):
+    """How one overlap level is drawn: the number of arrows and their style."""
+
+    arrows: int
+    style: str
+
+
+#: Lowest first: :func:`claim_counter` takes the last one present.
+CLAIM_LEVELS = {
+    claims_overlap.LOW: ClaimLevel(1, "yellow"),
+    claims_overlap.MEDIUM: ClaimLevel(2, "#d75f00"),
+    claims_overlap.HIGH: ClaimLevel(3, "red"),
+}
+
+
+class ClaimMark(NamedTuple):
+    """The overlap mark of one agent: a style, and its forms from the widest to
+    the narrowest. No forms: nothing is drawn."""
+
+    style: str
+    forms: tuple[str, ...]
+
+
+NO_CLAIM_MARK = ClaimMark("", ())
+UNKNOWN_CLAIM_MARK = ClaimMark(CLAIM_UNKNOWN_STYLE, (CLAIM_UNKNOWN_CHAR,))
+
+
+def claim_mark(overlap: "claims_overlap.Overlap | None") -> ClaimMark:
+    """The mark for one :class:`claims_overlap.Overlap`; ``None`` is unknown.
+
+    A narrower form drops ``+N`` first, then the task id, then all arrows but
+    one. A task id is never cut.
+    """
+    if overlap is not None and overlap.level == claims_overlap.CLEAR:
+        return NO_CLAIM_MARK
+    level = CLAIM_LEVELS.get(overlap.level) if overlap is not None else None
+    if level is None:
+        return UNKNOWN_CLAIM_MARK
+    arrows = CLAIM_GLYPH * level.arrows
+    forms = [arrows, CLAIM_GLYPH]
+    if overlap.peer:
+        forms.insert(0, f"{arrows} t{overlap.peer}")
+        if overlap.more:
+            forms.insert(0, f"{arrows} t{overlap.peer}+{overlap.more}")
+    return ClaimMark(level.style, tuple(dict.fromkeys(forms)))
+
+
+def format_claim_form(mark: ClaimMark, form: str) -> str:
+    """One of ``mark``'s forms as markup."""
+    return f"[{mark.style}]{markup_literal(form)}[/]" if form else ""
+
+
+def reads_shared_state(monitor) -> bool:
+    """Whether ``monitor`` reads one state in memory that a server or a recording
+    keeps up to date. Such a read never runs tmux, and it can be newer than what
+    the app drew at its last refresh."""
+    return (isinstance(monitor, MonitorClient)
+            and monitor.mode in (ClientMode.SERVER, ClientMode.REPLAY))
+
+
+def claim_counter(overlaps) -> "tuple[str, str]":
+    """``(text, style)`` of the session bar's counter over the agents' overlaps:
+    how many have a confirmed one, in the colour of the highest level. ``("",
+    "")`` when none has."""
+    levels = [ov.level for ov in overlaps
+              if ov is not None and ov.level in CLAIM_LEVELS]
+    if not levels:
+        return "", ""
+    highest = [level for level in CLAIM_LEVELS if level in levels][-1]
+    return f"{len(levels)}{CLAIM_GLYPH}", CLAIM_LEVELS[highest].style
+
+
 class LegendEntry(NamedTuple):
     """One block of the agent-line legend: a heading and its sample lines."""
 
@@ -505,6 +595,11 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
     stale = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_STALE))
     unknown = format_concern_cell(ShadowConcernMark("2", CONCERN_STYLE_UNKNOWN))
     unavailable = format_concern_cell(shadow_concerns_mark(None))
+
+    def claim(level: str, more: int = 0) -> str:
+        mark = claim_mark(claims_overlap.Overlap(level, "42", more))
+        return format_claim_form(mark, mark.forms[0])
+
     return (
         LegendEntry("Agent line", (
             f"{format_mark_glyph(agent_marks.KIND_PRIORITY)} [green]●[/] "
@@ -561,6 +656,21 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
             "does not know",
             f"{format_loop_mark(None)}   cannot tell whether a loop is armed",
             "No mark: no loop is armed.",
+        )),
+        LegendEntry("File overlap, at the right edge", (
+            f"{claim(claims_overlap.LOW)}  one file is in the approved list of "
+            "this task and of t42",
+            f"{claim(claims_overlap.MEDIUM)}  2 or 3 shared files, or a shared "
+            "directory",
+            f"{claim(claims_overlap.HIGH, 2)}  4 or more shared files; 2 more "
+            "tasks share some",
+            f"{format_claim_form(UNKNOWN_CLAIM_MARK, CLAIM_UNKNOWN_CHAR)}  "
+            "unknown, for example because a running task has no approved list or "
+            "there is no current scan",
+            "No mark: the approved lists name no common file. It does not mean "
+            "that a file is safe to edit.",
+            "A narrow line drops +N first, then the task id, then all arrows "
+            "but one.",
         )),
         LegendEntry("Idle detection", (
             f"{stripped}  compares output with colour codes stripped",
@@ -1228,6 +1338,26 @@ class AgentMarksMixin:
         that regression.
         """
         self._session_root_map = mapping or {}
+
+    def _recheck_session_roots(self, monitor) -> None:
+        """Publish the mapping that belongs to the snapshots just captured.
+
+        A refresh reads the mapping first and the panes some awaits later. Under
+        a shared server the state can move in between, so a new pane would get
+        the title and the overlap of the session's previous project. Call this
+        right after the capture, with no await in between: both then come from
+        the same state.
+
+        Only in a subscribed mode, where the call reads memory. In-process, the
+        same call can run tmux on the event loop. An empty mapping is published
+        too: it says that no session's project is known any more.
+        """
+        if not reads_shared_state(monitor):
+            return
+        roots = monitor.get_session_to_project_mapping()
+        if roots != self._session_root_map:
+            self._task_cache.update_session_mapping(roots)
+            self._set_session_root_map(roots)
 
     # -- identity ----------------------------------------------------------
 
@@ -3309,23 +3439,29 @@ def format_elapsed_compact(seconds: float) -> str:
 #: re-truncates as the counter grows (t1351); a test pins it EQUAL to the widest
 #: output, so widening the badge fails loudly instead of overflowing rows.
 PANE_STATUS_MAX_CELLS = 11
+#: The same bound for a badge without its time (``elapsed=False``): ``PROMPT``.
+PANE_STATUS_SHORT_CELLS = 6
 
 
-def format_pane_status(snap: PaneSnapshot, completion: str = "") -> str:
+def format_pane_status(snap: PaneSnapshot, completion: str = "", *,
+                       elapsed: bool = True) -> str:
     """Render a pane's status badge with awaiting_input > done > archived >
     is_idle > active priority (t1322). See :func:`_state_color` for why
     ``completion`` is an explicit parameter rather than something derived from
-    ``snap``. Never wider than :data:`PANE_STATUS_MAX_CELLS`."""
+    ``snap``. Never wider than :data:`PANE_STATUS_MAX_CELLS`, or than
+    :data:`PANE_STATUS_SHORT_CELLS` with ``elapsed=False``, which leaves out the
+    time after the state."""
+    since = f" {format_elapsed_compact(snap.idle_seconds)}" if elapsed else ""
     if is_maybe_awaiting(snap):
-        return f"[{STATE_STYLE_MAYBE}]{MAYBE_LABEL} {format_elapsed_compact(snap.idle_seconds)}[/]"
+        return f"[{STATE_STYLE_MAYBE}]{MAYBE_LABEL}{since}[/]"
     if getattr(snap, "awaiting_input", False):
-        return f"[{STATE_STYLE_PROMPT}]PROMPT {format_elapsed_compact(snap.idle_seconds)}[/]"
+        return f"[{STATE_STYLE_PROMPT}]PROMPT{since}[/]"
     if completion == COMPLETION_DONE:
-        return f"[{STATE_STYLE_DONE}]DONE {format_elapsed_compact(snap.idle_seconds)}[/]"
+        return f"[{STATE_STYLE_DONE}]DONE{since}[/]"
     if completion == COMPLETION_ARCHIVED:
-        return f"[{STATE_STYLE_ARCHIVED}]ARCH {format_elapsed_compact(snap.idle_seconds)}[/]"
+        return f"[{STATE_STYLE_ARCHIVED}]ARCH{since}[/]"
     if snap.is_idle:
-        return f"[{STATE_STYLE_IDLE}]IDLE {format_elapsed_compact(snap.idle_seconds)}[/]"
+        return f"[{STATE_STYLE_IDLE}]IDLE{since}[/]"
     return f"[{STATE_STYLE_ACTIVE}]Active[/]"
 
 

@@ -30,6 +30,7 @@ The **followed agent** is the pane minimonitor follows in its own tmux window, n
 | `o` | Open a [scratchpad]({{< relref "/docs/tuis/scratchpad/reference" >}}) beside the followed agent. A task agent gets the task's saved pad, any other agent an unsaved one | Followed agent |
 | `c` | Open the [shadow concern picker](#shadow-concern-picker-in-minimonitor) for the followed agent | Followed agent |
 | `w` | Show the saved [plain-words description](#plain-words-description) of the followed agent's task. Its hint is `w:gist` | Followed agent |
+| `O` | Show the [file overlaps](#file-overlaps) of the followed agent's task: which running tasks list the same files, and which files. Its hint is `O:overlap` | Followed agent |
 | `L` | Arm or disarm the [auto-recheck loop](#auto-recheck-loop) | Followed agent |
 | `Space` | Cycle the followed agent's [mark](#agent-marks): unmarked → prioritized (`★`) → parked (`P`) → unmarked | Followed agent |
 | `f` | Freeze the followed agent: its process ends, its output is captured and kept (confirms first) | Followed agent |
@@ -66,19 +67,65 @@ When there is nothing to show, minimonitor says why instead:
 
 The messages and the refresh line name the key bound to launching a shadow, `e` unless you rebound it.
 
+### File overlaps
+
+The mark at the right edge of an agent's card says whether its task and another running task list the same files. The files come from the tasks' [claims]({{< relref "/docs/commands/claims" >}}), which record the `## Files to change` list of each plan. The mark is advisory: it stops no agent and sends nothing to one.
+
+#### The overlap mark
+
+| Mark | Meaning |
+|------|---------|
+| none | The task's approved list and the approved lists of the other running tasks have no file in common |
+| `?`, dim | Unknown. No shared file is confirmed, and one of these holds: this task or another running task has no fully approved list, a file is shared but one of the two tasks may have stopped, or there is no current scan |
+| `⇄ t42`, yellow | One shared file |
+| `⇄⇄ t42`, orange | 2 or 3 shared files, or a shared directory |
+| `⇄⇄⇄ t42`, red | 4 or more shared files |
+
+The shared files of all overlapping tasks are counted together, each file once, and a shared directory counts as one. The named task shares the most files, and on a tie it is the one with the lowest number. `+2` after it means that two more tasks share some. The level says how many files are shared, not how risky the edits are.
+
+The mark is at the right edge of the card's last line, whichever that is, and never adds a line. When it does not fit beside the text, the line gives way in this order:
+
+1. The gate summary is abbreviated, for example `3/5 pass` becomes `3/5`. On a title line the title is shortened, down to 12 columns.
+2. `+N` is dropped, then the task number, which is never shortened, then all arrows but one.
+3. The phase is shortened as described in [The phase and gate line](#the-phase-and-gate-line).
+
+A card with neither a phase line nor a title carries the mark beside its name: a list card shows one coloured `⇄` or `?` there, and leaves out the time after the status when the name needs the room. In a pane too narrow for any name, the status is shortened. After a resize, a marked line is laid out for the new width at the next refresh.
+
+A mark belongs to the task named on the card. A card keeps the task it first showed, so when the agent's window is renamed to another task, it shows `?`. The pinned card also keeps the project it was built for, and shows `?` when its session moves to another one. Parked, frozen and `other` list cards have no mark, and neither has the pinned card of a frozen agent. An agent whose window name never had a task number has none either.
+
+#### When a mark is current
+
+- A result counts for 30 seconds after its scan. When no newer one arrives, the mark turns to `?` at the next refresh after that.
+- The [shared status server]({{< relref "/docs/tuis/monitor/reference" >}}#the-shared-status-server) scans once for all minimonitors. A minimonitor without a server that does this scans by itself, with the same result. A server that was running before a framework update is such a case until you run `ait monitor --restart-server`.
+- Everything in [What a scan cannot tell you]({{< relref "/docs/commands/claims" >}}#what-a-scan-cannot-tell-you) holds for the mark too, above all that it shows what plans list and not what has been edited. Adding notes to an approved plan turns its task's mark to `?`. A file added during the work is not approved either: arrows stay, and an empty mark becomes `?`.
+
+#### The overlap details
+
+`O` opens the details of the followed agent's task. They come from the current scan; `O` never starts one. The dialog shows, as far as they apply:
+
+- the state in words. For an unknown state it gives the reason;
+- each overlapping task with its phase and the shared files. `agent open here` means that this minimonitor lists an agent on that task in the same project; without it, the task can still be running elsewhere;
+- **Possible overlaps**, shared files that do not count for the mark because they are not approved in both lists or because one of the tasks may have stopped;
+- the running tasks with no fully approved list, when they are the reason for `?`;
+- the time of the scan.
+
+At most 200 files are listed for each task. When there are more, the heading reads `Partial list: 200 of 201 shared files` and the last line says how many are left out.
+
+When the followed agent now works on another task or in another project than the pinned card shows, the dialog names both and lists no overlaps. When that changes while the details are being read, it says that the agent changed. The arrow keys scroll, and `Esc`, `q` or `O` closes the dialog. With no agent, no task or no known project, minimonitor gives the same messages as for [`w`](#plain-words-description).
+
 ### Agent list
 
 From top to bottom the pane shows an optional session bar, the followed agent's pinned card, an optional shadow staleness banner, the auto-recheck loop line while the loop is armed, an optional filter line, the list, and the key hints.
 
 #### Session bar
 
-The session bar is hidden unless `tmux.minimonitor.session_bar` is `true`. When shown, it carries the same counters as monitor's session bar, in their narrow form; see [Multi-session view]({{< relref "/docs/tuis/monitor/reference" >}}#multi-session-view). `Not inside tmux` is shown whatever the setting.
+The session bar is hidden unless `tmux.minimonitor.session_bar` is `true`. When shown, it carries the same counters as monitor's session bar, in their narrow form; see [Multi-session view]({{< relref "/docs/tuis/monitor/reference" >}}#multi-session-view). Monitor has no counter for [file overlaps](#file-overlaps). Here `2⇄` after the agent count means that two agents have an overlap, the followed agent included, in the colour of the highest level. It is left out when there are none, and a long session name is shortened to keep it visible. `Not inside tmux` is shown whatever the setting.
 
 #### The pinned card
 
 The followed agent's card is pinned above the list and is not repeated in it. The followed pane is the first pane in minimonitor's window, in tmux's pane order, that is not minimonitor itself, a shadow, a scratchpad, another companion or the sitrep TUI. Beyond those exclusions it does not check what runs in a pane, so the followed pane is normally the agent, but a shell placed before the agent's pane is followed instead, and `Tab`, `Enter` and the keys that act on the followed agent act on it. The card's header reads `── this agent · <session> ──`, or `── this window · <session> ──` when the window was not classified as an agent window when the card was built. The header and the window name on the card are not redrawn when the window is renamed later. While the window is not classified as an agent window, the card shows no mark, and the keys that act on the followed agent, such as `k`, `n`, `e` and `c`, warn instead of acting. When the session is named `aitasks`, the name of the project directory is shown instead, because many projects use that session name. A narrow pane drops the session first, then the rule glyphs.
 
-The pinned card shows the window name with its agent prefix, the mark and the workflow phase. Under the name it shows the task title, dimmed, when the window name carries a task ID and the task file can be read. The name and the title take up to two lines each, and the second line ends in `…` when the text is longer. It shows no state dot, idle-detection glyph, shadow marker or gate summary. When the phase does not fit the pane's width, its word is shortened with `…` and its glyph stays; in a pane too narrow for that, only the glyph is shown. A frozen followed agent shows `frozen MM-DD HH:MMZ` (the freeze time, in UTC) followed by its sitrep state when it has one. A narrow pane drops the time first, then the word `frozen`, then shortens the sitrep state with `…`. In a pane only a few columns wide, the sitrep state can disappear as well.
+The pinned card shows the window name with its agent prefix, the mark, the workflow phase and the [overlap mark](#the-overlap-mark). Under the name it shows the task title, dimmed, when the window name carries a task ID and the task file can be read. The name and the title take up to two lines each, and the second line ends in `…` when the text is longer. It shows no state dot, idle-detection glyph, shadow marker or gate summary. When the phase does not fit the pane's width, its word is shortened with `…` and its glyph stays; in a pane too narrow for that, only the glyph is shown. A frozen followed agent shows `frozen MM-DD HH:MMZ` (the freeze time, in UTC) followed by its sitrep state when it has one. A narrow pane drops the time first, then the word `frozen`, then shortens the sitrep state with `…`. In a pane only a few columns wide, the sitrep state can disappear as well.
 
 #### List cards
 
@@ -111,6 +158,8 @@ A live agent's card has up to three lines:
 1. `<mark> <dot> [◆[<c>][<loop>]] <≈ or => <name>  <status>`, where `<c>` is the concern character and `<loop>` the loop mark described above. The name is the window name without the agent prefix that classified it, shortened with `…` when it does not fit.
 2. The task title, dimmed, when the window name carries a task ID and the task file can be read.
 3. The workflow phase and gate summary, merged onto one line without labels.
+
+The [overlap mark](#the-overlap-mark), when there is one, ends the last of these lines.
 
 Parked, frozen and other cards:
 

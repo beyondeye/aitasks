@@ -63,6 +63,7 @@ from monitor import monitor_shared as ms  # noqa: E402
 # (and fail for the real reason) against a tree where the new symbols are absent.
 from monitor import monitor_core as mc  # noqa: E402
 from monitor.monitor_core import PaneCategory, TaskInfo, TmuxMonitor  # noqa: E402
+from claims_overlap import Overlap  # noqa: E402
 
 _TARGET_WIDTH = 40
 _PREFIXES = ["agent-"]
@@ -188,6 +189,17 @@ class StatusBoundTests(unittest.TestCase):
             maybe.awaiting_input_kind = ms.QUESTION_UNASSOCIATED_KIND
             widths.append(cell_len(_plain(ms.format_pane_status(maybe))))
         self.assertEqual(max(widths), ms.PANE_STATUS_MAX_CELLS)
+
+    def test_the_short_bound_without_the_time(self):
+        maybe = _snap(status="prompt")
+        maybe.awaiting_input_kind = ms.QUESTION_UNASSOCIATED_KIND
+        shown = [_plain(ms.format_pane_status(snap, completion, elapsed=False))
+                 for snap, completion in (
+                     (_snap(status="prompt"), ""), (maybe, ""),
+                     (_snap(status="done"), "done"), (_snap(status="done"), "archived"),
+                     (_snap(status="idle"), ""), (_snap(status="active"), ""))]
+        self.assertEqual(shown, ["PROMPT", "ASKED?", "DONE", "ARCH", "IDLE", "Active"])
+        self.assertEqual(max(map(cell_len, shown)), ms.PANE_STATUS_SHORT_CELLS)
 
 
 class PrefixTests(unittest.TestCase):
@@ -348,6 +360,37 @@ class NameFloorTests(unittest.TestCase):
                        concern=True, loop="holding")
         plain = _line1(app, _snap())
         self.assertEqual(plain, "★ ● ◆+∞! ≈ pick-1351_12  PROMPT 240m")
+
+    def _marked(self, overlap, **row):
+        """The widest row of a card that has no title: the overlap mark is on
+        row 1 too."""
+        app = _row_app(mark=agent_marks.KIND_PRIORITY, override=True,
+                       concern=True, loop="holding")
+        app._claim_marks = {"%1": overlap}
+        return _line1(app, _snap(**row))
+
+    def test_an_overlap_mark_keeps_the_floor(self):
+        """The status gives up its elapsed time for it."""
+        for overlap, shown in ((None, "?"), (Overlap("high", "2602", 2), "⇄")):
+            for status, badge in (("prompt", "PROMPT"), ("idle", "IDLE"),
+                                  ("active", "Active")):
+                with self.subTest(shown=shown, status=status):
+                    plain = self._marked(overlap, status=status,
+                                         window_name="agent-" + "x" * 60)
+                    self.assertRegex(plain, rf"…  {badge} +{re.escape(shown)}$")
+                    self.assertEqual(cell_len(plain), mm._row_budget(_TARGET_WIDTH))
+                    name = re.search(r"x+…", plain).group()
+                    self.assertGreaterEqual(cell_len(name), mm._MIN_NAME_CELLS)
+
+    def test_an_overlap_mark_keeps_the_common_name_whole(self):
+        self.assertIn(" pick-1351_12  PROMPT ", self._marked(None))
+
+    def test_a_row_with_room_keeps_the_elapsed_time(self):
+        app = _row_app(shadow=False)
+        app._claim_marks = {"%1": None}
+        plain = _line1(app, _snap(window_name="agent-pick-42"))
+        self.assertRegex(plain, r"pick-42  PROMPT 240m +\?$")
+        self.assertEqual(cell_len(plain), mm._row_budget(_TARGET_WIDTH))
 
 
 class FrozenBadgeNameFloorTests(unittest.TestCase):

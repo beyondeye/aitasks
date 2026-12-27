@@ -720,6 +720,25 @@ class CodepointPolicyTests(unittest.TestCase):
                     self.assertTrue(self.coverage[key][family], f"{key}/{family}")
                 self.assertNotIn(ord(glyph), _EMOJI_CAPABLE)
 
+    def test_the_overlap_mark_evidence_is_recorded(self):
+        """``⇄`` (``monitor_shared.CLAIM_GLYPH``) is in neither supported font,
+        like ``★``: a fallback font draws it. What must hold is that no emoji
+        font claims it, or it could turn invisible (t1638)."""
+        sys.path.insert(0, str(PROJECT_DIR / "tests" / "tools"))
+        import regen_font_coverage as regen
+
+        source = (PROJECT_DIR / ".aitask-scripts" / "monitor"
+                  / "monitor_shared.py").read_text(encoding="utf-8")
+        self.assertIn('CLAIM_GLYPH = "⇄"', source,
+                      "the overlap mark's glyph changed — re-measure it")
+        self.assertIn(0x21C4, regen.EXTRA_MEASURED_CODEPOINTS)
+        for family in SUPPORTED_FONTS:
+            self.assertFalse(
+                self.coverage["21C4"][family],
+                f"U+21C4 is now covered by {family}: update the comment at "
+                f"monitor_shared.CLAIM_GLYPH")
+        self.assertNotIn(0x21C4, _EMOJI_CAPABLE)
+
     def test_the_manifest_covers_exactly_the_supported_fonts(self):
         self.assertEqual(set(self.manifest["fonts"]), set(SUPPORTED_FONTS))
         for key, families in self.coverage.items():

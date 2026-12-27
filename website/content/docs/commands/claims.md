@@ -74,7 +74,7 @@ Approval belongs to the text you approved. When the plan changes later, for exam
 - Most results are `unknown` at first. A task without a claim reads `unknown`, and while it is being worked on, no other task can read `clear`.
 - An incomplete list can still read `clear`. Say task 42's approved list has only `src/login.py` and task 57's has only `src/session.py`. If the agent on task 42 also edits `src/session.py` and does not add it, both tasks keep reading `clear` while they edit the same file. The scan cannot detect this.
 - A claim shows what a task intends to edit, not what it has edited. [`ait who-edits`]({{< relref "/docs/commands/who-edits" >}}) shows which agent sessions have been changing a file, if you turned its recording on.
-- Nothing warns you about an overlap before an agent starts implementing. Run `ait claims scan` to look.
+- Nothing warns you about an overlap before an agent starts implementing. Run `ait claims scan` to look. For agents that are already running, [minimonitor]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-see-which-tasks-change-the-same-files) marks the ones whose tasks overlap.
 - It covers the tasks worked on in this checkout and its worktrees. Claims made on another machine are not visible.
 - It needs the task lock list. In a project without a git remote every task reads `unknown`.
 - [`/aitask-pickrem`]({{< relref "/docs/skills/aitask-pickrem" >}}) and [`/aitask-pickweb`]({{< relref "/docs/skills/aitask-pickweb" >}}) have no plan approval step, so their tasks read `unknown`.

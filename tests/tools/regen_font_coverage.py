@@ -87,10 +87,16 @@ MANIFEST_PATH = REPO_ROOT / "tests" / "data" / "font_coverage.json"
 #:                characters are ASCII). Covered by every supported font and
 #:                claimed by no emoji font. EAW Ambiguous, like the row's
 #:                existing `★ ● ◆ …`.
+#:   21C4         CHOSEN — `⇄`, the minimonitor's file-overlap mark
+#:                (`monitor_shared.CLAIM_GLYPH`). Covered by NO supported font,
+#:                so it comes from fallback like `★`, and claimed by no emoji
+#:                font. Checked by eye, three in a row, in foot, alacritty and
+#:                ghostty.
 EXTRA_MEASURED_CODEPOINTS = (
     0x2610, 0x2611, 0x2714, 0x2605, 0x2606, 0x0050, 0x23F8, 0x25A0, 0x0046,
     0x25D4, 0x25D5, 0x25C9, 0x25CC, 0x25CA,
     0x221E, 0x00B7, 0x2192, 0x2026,
+    0x21C4,
 )
 
 
