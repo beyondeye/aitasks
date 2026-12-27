@@ -59,7 +59,7 @@ BASIS_PREFIX = "pw1"
 RECORD_PREFIX = "pwr1"
 TASK_PREFIX = "pwt1"
 PLAN_KINDS = ("file", "draft", "capture", "none")
-PRODUCERS = ("shadow", "sitrep")
+PRODUCERS = ("shadow", "sitrep", "priority")
 
 EXIT_USAGE = 2
 EXIT_BUSY = 3

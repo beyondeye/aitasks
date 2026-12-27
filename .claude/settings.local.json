@@ -41,6 +41,7 @@
       "Bash(./.aitask-scripts/aitask_merge_task.sh:*)",
       "Bash(./.aitask-scripts/aitask_parallel_admission.sh:*)",
       "Bash(./.aitask-scripts/aitask_premise_stale.sh:*)",
+      "Bash(./.aitask-scripts/aitask_priority.sh:*)",
       "Bash(./.aitask-scripts/aitask_project_resolve.sh:*)",
       "Bash(./.aitask-scripts/aitask_relations.sh:*)",
       "Bash(./.aitask-scripts/aitask_repick_context.sh:*)",

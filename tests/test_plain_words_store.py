@@ -589,6 +589,13 @@ class TestDrafts(StoreTestCase):
         self.p.save(self.p.basis(), text="Goal: second.\n")
         self.assertIn("TEXT:Goal: second.", self.p.show())
 
+    def test_every_producer_is_accepted_and_recorded(self):
+        for producer in ("shadow", "sitrep", "priority"):
+            self.assertTrue(self.p.save(self.p.basis(), producer=producer)
+                            .startswith("SAVED:"), producer)
+            self.assertEqual(producer, pws.read_entry(self.p.root, "1_2").producer)
+        self.assertEqual(("shadow", "sitrep", "priority"), pws.PRODUCERS)
+
     def test_known_draft_reused(self):
         draft = self.p.write_draft()
         self.p.save(self.p.basis("1_2", "--plan-draft", draft))

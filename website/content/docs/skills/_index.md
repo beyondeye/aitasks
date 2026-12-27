@@ -48,6 +48,7 @@ Create, organize, and wrap tasks.
 | [`/aitask-create`](aitask-create/) | Create tasks interactively via code agent prompts |
 | [`/aitask-explore`](aitask-explore/) | Explore the codebase interactively, then create a task from findings |
 | [`/aitask-fold`](aitask-fold/) | Identify and merge related tasks into a single task |
+| [`/aitask-priority`](aitask-priority/) | Explain tasks in simple words, recommend a priority for each with reasons, and save the one you confirm |
 | [`/aitask-trail`](aitask-trail/) | Create, refresh, or show an implementation trail — which tasks should land next, in what waves, and why |
 | [`/aitask-backlog-roadmap`](aitask-backlog-roadmap/) | Rank the background-work backlog into a conflict-aware implementation trail — an advisory estimate of what to pick up alongside work in flight |
 | [`/aitask-sitrep`](aitask-sitrep/) | The repository's sitrep steward — one persisted todo list, finished agents' wrap-ups turned into action and watch items. Opened with `ait sitrep` |

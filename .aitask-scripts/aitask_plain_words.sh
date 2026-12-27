@@ -9,7 +9,7 @@
 #
 # Verbs:
 #   inputs <id> [--plan-draft <path> | --plan-capture [--partial]]
-#   save <id> --basis <token> --producer <shadow|sitrep> [--agent <s>]   (text on stdin)
+#   save <id> --basis <token> --producer <shadow|sitrep|priority> [--agent <s>]   (text on stdin)
 #   observe <id> --expect-record <token> (--plan-draft <path> | --plan-capture [--partial])
 #   show <id>
 #   prune <id>
@@ -20,7 +20,7 @@
 #   begin <id> --mode show|refresh
 #   prepare <id> --mode show|refresh --expect-task <T> --expect-record <R|->
 #           [--plan-draft <path> | --plan-capture [--partial]]      (capture on stdin)
-#   finish <id> --expect-task <T> --basis <token> --producer <shadow|sitrep>
+#   finish <id> --expect-task <T> --basis <token> --producer <shadow|sitrep|priority>
 #          [--agent <s>] [--plan-draft <path>] [--attempt 1|2]      (text on stdin)
 #   readback <id> --expect-task <T> [--had-text]
 #

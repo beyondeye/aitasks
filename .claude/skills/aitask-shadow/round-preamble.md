@@ -20,12 +20,7 @@ The block body stays byte-identical to what minimonitor forwards.
 
 Every plain-words line and every sentence of the preamble is written for a
 reader who **will not read the plan** and has not followed the concerns in
-detail. Name outcomes and behaviours, not mechanisms. No file paths, no
-function names, no framework terms — unless a single word has no plain
-substitute, and then unpack it in the same sentence ("the lock — the marker
-that says who is working on this task — …"). If a sentence would only make
-sense to someone who has the code open, rewrite it.
-
+detail. {% include "_plain_words_audience.md" %}
 ## 2. The plain-words line (every round, every producer)
 
 Each item in the human-readable findings list ends with one line:

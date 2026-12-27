@@ -88,7 +88,7 @@ The scratchpad never appears in the agent list. It closes when its agent exits o
 
 Press **w** to read what the followed agent's task is about, in a few short paragraphs, without scrolling back through a shadow's output.
 
-1. The description has to be written once: open a shadow with **e** and type `>t` in it (see [The task in plain words]({{< relref "/docs/skills/aitask-shadow" >}}#the-task-in-plain-words-t-tr)). It is saved for the task, so it stays available after the shadow closes.
+1. The description has to be written once: open a shadow with **e** and type `>t` in it (see [The task in plain words]({{< relref "/docs/skills/aitask-shadow" >}}#the-task-in-plain-words-t-tr)). It is saved for the task, so it stays available after the shadow closes. [`/aitask-priority`]({{< relref "/docs/skills/aitask-priority" >}}) also writes it, for each task it assesses that has none or an out-of-date one.
 2. Press **w** in minimonitor. Scroll with the arrow keys and close with **Esc**.
 3. If the title says `out of date`, the task or its plan has changed since. The line under the title says what changed. To have it written again, type `>tr` in the shadow.
 

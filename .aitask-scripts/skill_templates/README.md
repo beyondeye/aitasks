@@ -50,6 +50,13 @@ fragment to live under one pipeline's "owner" dir.
 
   `tests/test_codex_entrypoints_tool_mapping.sh` pins all three.
 
+- `_plain_words_audience.md` and `_plain_words_layout.md` — how to write for a
+  reader who does not know the code, and the layout of a saved plain-words
+  description. The shadow includes them (`aitask-shadow/round-preamble.md` §1,
+  `aitask-shadow/task-summarize.md`), so its rendered text carries them.
+  `aitask-priority/assess.md` is not rendered: it tells the agent to read both
+  files. Keep them free of shadow-only wording and of Jinja.
+
 The `_` prefix is a partials convention carried over from the brainstorm
 templates dir (`_section_format.md` etc.) — every file here is an include
 target, never rendered standalone.

@@ -24,6 +24,10 @@ Because the agent knows which task it just implemented, it can also set the new 
 
 During the review step of `/aitask-pick`, you may realize additional work is needed that falls outside the current task's scope. Before committing or after selecting "Need more changes", ask the agent to create follow-up tasks. The full implementation context, including the diff and plan file, is still available, so the generated task definitions are as detailed and accurate as ones created during implementation.
 
+## Confirming Their Priority
+
+The agent guesses the priority of a follow-up task it creates. Run [`/aitask-priority`]({{< relref "/docs/skills/aitask-priority" >}}) in the same conversation to go through the new tasks: it explains each one, recommends a priority with reasons and saves the one you confirm.
+
 ## Querying Existing Tasks
 
 Instead of always creating new tasks, you can ask whether a relevant task already exists. This is especially useful when you notice an issue or opportunity during implementation but aren't sure if it's already tracked.

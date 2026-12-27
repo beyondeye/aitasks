@@ -1,10 +1,10 @@
 # The plain-words description store
 
 A per-task cache of the **plain-words task description**: the text the shadow's
-`>t` writes (or sitrep's harvest assessment), kept so the minimonitor, the board
-task detail and the trails task detail can show it without an agent running. The
-store records **what the text was written from**, so whether it is still current
-is decided by code, never by the agent that reads it.
+`>t`, `/aitask-priority` or sitrep's harvest assessment writes, kept so the
+minimonitor, the board task detail and the trails task detail can show it without
+an agent running. The store records **what the text was written from**, so whether
+it is still current is decided by code, never by the agent that reads it.
 
 - Writer and reader CLI: `.aitask-scripts/aitask_plain_words.sh` (the only
   writer; skills never write the file by hand).
@@ -212,7 +212,7 @@ read a description is written from.
   `--plan-draft` is a read error even when an externalized plan wins, so no
   `DRAFT_STATUS` is ever computed from a failed read.
 
-**`save <id> --basis <token> --producer shadow|sitrep [--agent <s>]`** — the
+**`save <id> --basis <token> --producer shadow|sitrep|priority [--agent <s>]`** — the
 text comes on stdin. Under the lock, in this order:
 1. `ARCHIVED` — no active task file. `READ_ERROR:<message>` — a read the
    decision needs failed: the task file, the externalized plan, a lookup
@@ -331,7 +331,7 @@ written for the token's task may be shown for it; another incarnation →
 externalized plan, else the draft the entry knows), so a repeated `>t` reports
 current progress even when the screen is not looked at.
 
-**`finish <id> --expect-task <T> --basis <B> --producer shadow|sitrep [--agent <s>] [--plan-draft <p>] [--attempt 1|2]`**
+**`finish <id> --expect-task <T> --basis <B> --producer shadow|sitrep|priority [--agent <s>] [--plan-draft <p>] [--attempt 1|2]`**
 — the text on stdin. Identity first, from the task token (and the basis's id
 and incarnation when it parses), then the `save` core, then always a readback.
 `SAVE_RESULT:<store answer>` (`-` when no save ran) follows the `ACTION:` line;
@@ -483,6 +483,9 @@ thread:
 
 The producers write `Goal: …`, `What changes: …` and (with a plan)
 `Approach: …`, one paragraph each, as plain text. The store enforces only the
-heading and fence rules (`BAD_TEXT`); the rest is the producers' rule, stated
-in their skill text. The plan-source line, the progress
-paragraph and follow-up offers are printed live and never stored.
+heading and fence rules (`BAD_TEXT`); the rest is the producers' rule. That rule
+has one copy, in two files under `.aitask-scripts/skill_templates/`:
+`_plain_words_layout.md` (the layout) and `_plain_words_audience.md` (who the text
+is written for). The shadow includes both when it is rendered;
+`aitask-priority/assess.md` tells its agent to read them. The plan-source line, the
+progress paragraph and follow-up offers are printed live and never stored.
