@@ -54,3 +54,12 @@ nothing published; evidence from an older round refused; pin with a test that no
 `tests/test_merge_lock_broker.sh`, `tests/test_merge_lock_concurrency.sh`,
 `tests/test_merge_broker_rendered_verdicts.sh`, `tests/test_skill_render_task_workflow.sh`,
 `aitask_skill_verify.sh`, `shellcheck`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2648** id=2026-12-27T08:06:31Z.436283e8a0a57f9be122bfc2 from=t2648 at=2026-12-27T08:06:31Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2648, the brainstorm on merge policy for parallel agents. It adds no dependency or change to the approved scope of t2542_3.
+> | 
+> | When main advances faster than verification finishes, repeated retries can prevent a merge from ever completing. Keep the planned three-round limit and user decision, re-verify each changed candidate, and retain valid approval for the same source revision and target branch when only the target advances. Keeping retry decisions separate from publication checks will make later changes easier. Test selection through ait testmap could reduce the cost of each round without skipping re-verification.
