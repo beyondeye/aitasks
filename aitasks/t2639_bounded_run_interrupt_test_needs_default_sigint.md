@@ -17,8 +17,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 19:05
-updated_at: 2026-12-24 19:15
+updated_at: 2026-12-27 13:07
 ---
 
 ## Origin
@@ -38,3 +39,8 @@ Confirmed on 2026-12-24 by running only this test in a child process: with the d
 ## Suggested fix
 
 Compare with the handler that was in place before the call instead of with `default_int_handler`, or install `default_int_handler` in the test's setup and restore the previous one afterwards. Keep the assertion that the shield is restored, and run the test once with SIGINT ignored to prove the fix.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-27T11:07:43Z status=pass attempt=1 type=human
