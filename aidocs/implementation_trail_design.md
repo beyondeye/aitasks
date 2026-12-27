@@ -367,11 +367,12 @@ schema so digests are only compared within a schema version.
 recomputes the digest and produces *named* reasons. Most come from the
 per-input comparison and only when the digest differs: `task_completed`,
 `task_archived`, `task_deleted`, `task_folded`, `status_changed`,
-`dependency_changed`, `gate_state_changed`, `plan_changed`,
-`premise_invalidated`, `input_missing`. `new_related_task` is deliberately
-**digest-independent**: a task that is not a member contributes no input
-record, so it can never move the digest and must be *scanned* for rather than
-digested. It fires on three relations —
+`dependency_changed`, `gate_state_changed`, `plan_changed`, `input_missing`.
+The check never emits `premise_invalidated`: only the agent that refreshes the trail
+can find such a premise, and that same refresh consumes it (§8.3).
+`new_related_task` is deliberately **digest-independent**: a task that is not a
+member contributes no input record, so it can never move the digest and must be
+*scanned* for rather than digested. It fires on three relations —
 
 - the candidate is anchored into a member topic (`scope.topics`);
 - the candidate's `depends` **or** `verifies` intersects the member set
@@ -393,6 +394,27 @@ reasons, and re-analyzes **only what changed**: completed entries are moved to
 an honored/landed presentation (their wave records the completion via the
 refreshed snapshot), newly created follow-up tasks are evaluated for
 membership, invalidated premises re-open the affected wave's reasoning.
+
+**Where an invalidated premise is kept.** The new version has no `drift_reasons`, so
+the refresh states what is true now, and what shows it, in the first of these that
+the new version still has:
+
+1. the wave or entry text that relied on the premise;
+2. the task's exclusion `reason` (`--deep` only);
+3. `narrative.overview`.
+
+The confirmation summary lists it too. At `--deep` the corrected premise gets no
+observation of its own; a risk that remains, affects the order and has evidence still
+gets one.
+
+The loaded trail can also hold a `premise_invalidated` record from an earlier
+version. The drift check never reports these records, so the refresh lists each one
+and checks it against the live files:
+
+- when the premise is still false, the refresh keeps it as above;
+- when the premise is true again, only the summary says so;
+- when the refresh cannot tell, it keeps the record's claim in the same place, as an
+  open question that it could not confirm.
 
 **Placement is the exception to "only what changed".** Every member that is not
 landed or in progress has its place re-checked against §7, with its live priority,

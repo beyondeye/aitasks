@@ -78,6 +78,33 @@ for profile in "${PROFILES[@]}"; do
         "progress, with or without a drift reason**" "$refresh"
     assert_contains "$profile: refresh rewrites changed placement text" \
         "**Rewrite the text whose placement reasoning changed**" "$refresh"
+    # A disproved premise: the new version has no drift_reasons, so the flow must
+    # name another home for it, and settle the records the drift command never
+    # reports.
+    assert_contains "$profile: a disproved premise is stated with its evidence" \
+        "**State what is true now and what shows it**" "$refresh"
+    assert_contains "$profile: premise home 1 is the text that relied on it" \
+        "1. the text that relied on it: the wave's" "$refresh"
+    assert_contains "$profile: premise home 2 is the exclusion reason" \
+        "2. the task's exclusion \`reason\` (\`--deep\` only)" "$refresh"
+    assert_contains "$profile: premise home 3 is the overview" \
+        "3. \`narrative.overview\`, when the entry or wave is gone" "$refresh"
+    assert_contains "$profile: a premise never goes to drift_reasons" \
+        "Do not write it to \`freshness.drift_reasons\`" "$refresh"
+    assert_contains "$profile: a corrected premise is not repeated as an observation" \
+        "**a corrected premise needs no observation of its own**" "$refresh"
+    assert_not_contains "$profile: the old drift_reasons instruction is gone" \
+        "record it as a \`premise_invalidated\` entry in" "$refresh"
+    assert_contains "$profile: stored premise records are listed" \
+        "\`premise_invalidated\` record in the loaded trail's" "$refresh"
+    assert_contains "$profile: stored premise records are settled" \
+        "**Settle every stored \`premise_invalidated\` record**" "$refresh"
+    assert_contains "$profile: an unconfirmed record stays unconfirmed" \
+        "**could not confirm it**" "$refresh"
+    assert_contains "$profile: the summary names disproved premises" \
+        "List **each disproved premise** with what shows it" "$refresh"
+    assert_contains "$profile: the new version has no drift reasons" \
+        "and no \`drift_reasons\`: this refresh" "$refresh"
     assert_contains "$profile: create states the side-work count" \
         "how many follow-ups are in side work" "$create_review"
     assert_contains "$profile: refresh states the side-work count" \

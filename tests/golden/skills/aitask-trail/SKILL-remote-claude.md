@@ -201,8 +201,8 @@ ERROR:<kind>:<id>
 Split on `|` with maxsplit = field-count − 1 (the free-ish field is last).
 Refs are canonical `<project>#<id>` — copy them into the trail JSON EXACTLY
 as emitted, never re-spell (digest provenance depends on it). The helper
-never emits `premise_invalidated`; that drift reason is authored by YOU
-during refresh when the evidence supports it.
+never emits `premise_invalidated`: a disproved premise is something YOU find
+during refresh, and Step 3.3 says where it goes.
 
 ## Workflow
 
@@ -634,6 +634,10 @@ Do not proceed to Step 2e.
      trail stale.
    - `STALE` → list the named `DRIFT:` reasons; continue.
 
+   In both the `CURRENT` and the `STALE` case, first list every
+   `premise_invalidated` record in the loaded trail's `freshness.drift_reasons`.
+   The drift command recomputes its reasons and never reports these stored ones.
+
 3. **Targeted re-analysis (what changed, plus every placement):** re-run the snapshot for
    the stored scope to get fresh records and digest. The re-snapshot MUST
    preserve the loaded trail's membership and ownership:
@@ -733,10 +737,26 @@ Do not proceed to Step 2e.
      reports both edges too — this is the backstop for what its scan
      deliberately skips (a follow-up that is itself archived, a target in an
      unscoped project), not a replacement for it.
-   - A premise you can show is no longer true re-opens ONLY the affected
-     wave's reasoning; record it as a `premise_invalidated` entry in
-     `freshness.drift_reasons` with the evidence that shows it (you author
-     this code — the deterministic helper never does).
+   - **A premise you can show is no longer true** re-opens ONLY the affected
+     wave's reasoning. It is a `premise_invalidated` drift reason that this
+     refresh consumes. **State what is true now and what shows it** (the file, task
+     or commit) in the new version's text, in the first of these that is still there:
+     1. the text that relied on it: the wave's `purpose`, `why_now` or
+        `consequence_of_delay`, or the entry's `rationale` or `why_order_matters`;
+     2. the task's exclusion `reason` (`--deep` only), when its entry became one;
+     3. `narrative.overview`, when the entry or wave is gone, or the premise was
+        about something outside the trail.
+
+     Do not write it to `freshness.drift_reasons`: the new version has none.
+     At `--deep`, **a corrected premise needs no observation of its own**. A risk
+     that remains, affects the order and has evidence still gets one, as in Step 2c.
+   - **Settle every stored `premise_invalidated` record** listed in step 2 before
+     the new version drops it. Check it against the live files:
+     - still disproved: keep it as above;
+     - true again: say so in the summary and do not keep it;
+     - cannot tell: keep it in the same place, but as an open question. Say what the
+       record claimed, that this refresh **could not confirm it**, and why. Do not
+       write the claim as a fact, and do not state what is true now.
    - **Re-check the placement of every member that is not landed or in
      progress, with or without a drift reason**, per **Wave placement** below.
      Use the live priorities from the new `MEMBER:` lines, for new work and
@@ -753,7 +773,9 @@ Do not proceed to Step 2e.
 
 4. **Diff-style summary, then confirm.** Present what changed: waves/
    entries added, retired, re-ordered, reclassified; drift reasons
-   consumed; narrative updates. For placement, state:
+   consumed; narrative updates. List **each disproved premise** with what shows it
+   and where the new version states it, and the outcome of each stored
+   `premise_invalidated` record. For placement, state:
    - **how many follow-ups this refresh moves to side work**, zero included: those
      that were not in side work before, new members included. Add how many of the
      trail's open follow-ups are there afterwards;
@@ -799,8 +821,9 @@ Do not proceed to Step 2e.
 
 5. **Author + validate the new version:** same authoring rules as create
    (`trail_id` and handle unchanged; fresh `generation` block from the new
-   snapshot; `freshness.state: "current"` with the consumed reasons
-   removed). Validate with **both** commands of Step 2e.3 — the
+   snapshot; `freshness.state: "current"` and no `drift_reasons`: this refresh
+   consumed them all, and step 3 put each disproved premise in the text).
+   Validate with **both** commands of Step 2e.3 — the
    `--expect-depth <this run's depth>` assertion first, then
    `./.aitask-scripts/aitask_trail_gather.sh drift --trail <tmpfile>`.
    Refresh is the path where the depth assertion matters most: it is the flow
