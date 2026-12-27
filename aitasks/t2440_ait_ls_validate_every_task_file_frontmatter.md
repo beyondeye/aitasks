@@ -30,3 +30,14 @@ Evidence, t2426's probe shape (c): a Ready `t5_e.md` with `labels: [x` and no `d
 - Whether `ait ls` should parse every task file so that any malformed frontmatter is surfaced (for example as an `[unverified]` or `[malformed]` marker), not only files with `depends:`.
 - The cost: the prefilter exists to amortize the scan (t1472). Measure a full parse on a large task tree against the prefiltered scan before choosing, or find a cheaper check (for example, validating only files whose mtime/size changed since a cached pass).
 - Reuse `dep_resolution.parse_frontmatter_checked` / `FrontmatterError` (which uses `task_yaml.parse_frontmatter(require_mapping=True)`), so "malformed" means the same thing as in the monitor and the scan.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_5** id=2026-12-27T07:04:10Z.3f75cbad9261fa50c1fc7fc9 from=t2525_5 from_verified=yes at=2026-12-27T07:04:10Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | The scan skips more than files without a `depends:` line. `may_have_depends` in `lib/dep_resolution.py` (line 221) also skips an explicit empty `depends: []`, and that is the common case: 528 of the 897 open task files were skipped on 2026-12-27, and all 897 have the line.
+> | 
+> | So a file with broken `labels:` and `depends: []` is not checked either, and the task's sentence about files "without a `depends:` line" describes only the smaller part.
+> | 
+> | For the cost question: the docstring there gives about 0.55 ms per file for a full parse. For the skipped files that would be roughly 0.3 s; measure it before relying on it.
