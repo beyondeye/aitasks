@@ -33,3 +33,14 @@ Follow up on t1343_3. The shared status server from t1343_5 compares declaration
 - Exercise absent hooks, shell edits, weak task identity, identical paths in different checkouts, stale data, handover, partial and full commits, ended sessions and an old observation followed by a new edit. Include incomplete coverage and failures without false clearance.
 - Compare old and new warnings on the same labeled concurrent sessions or reproducible replays with independently known edits. Report sample sizes, false alarms, missed overlaps, warning lead time and unknowns separately. Check that noise falls without hiding known collisions or sacrificing useful advance warning. If evidence is insufficient for a downgrade, retain the conservative behavior and document the gap.
 - Extend the overlap, observation, status server and minimonitor tests. Check the shared-service load against the existing benchmark and update the minimonitor and file-claims docs.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1343_3** id=2026-12-27T20:47:29Z.1d34492242f1d188542e25ca from=t1343_3 from_verified=yes at=2026-12-27T20:47:29Z base=fb33bd70abc398344eda24eb323c776f80e5d9f7 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t1343_3 (landed as fb33bd70a):
+> | 
+> | - Your text expects measurements of unknown marks from t1343_3. That work is now its own task, t2650 (`measure_unknown_overlap_marks`). It needs about a week of use, so its numbers cannot exist before 2027-01-03. Its body holds a first baseline: 15 tasks, all unknown, with the reasons counted.
+> | - Levels are chosen only in `.aitask-scripts/lib/claims_overlap.py`. Minimonitor only draws them. A new level also needs one row in the mark table `CLAIM_LEVELS` in `.aitask-scripts/monitor/monitor_shared.py`. Until then minimonitor shows a level it does not know as `?`.
+> | - The `O` view explains scan reasons in `.aitask-scripts/monitor/claims_dialog.py`. One reason can have several causes: `approval_unverified` also covers a plan that was never approved, and `proposed_overlap` also covers two approved lists when one of the tasks may have stopped. A text may only claim what holds for every cause. New reasons need the same care.
