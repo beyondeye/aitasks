@@ -103,3 +103,9 @@ approval revoked between begin and publish and during the `index.lock` wait. Sui
 > | - `aitask_task_worktree.sh remove --merged-into <branch>` exists: it deletes the task branch with `branch -d` from the worktree holding `<branch>`. The broker's `cleanup` passes it for linked merges. `cleanup --branch <ref>` must equal the recorded source.
 > | - A relative `AITASKS_LOCK_DIR` / `TMPDIR` is now resolved against the main checkout in `ait_lock_dir`, so all worktrees share one mutex.
 > | - A detached merge workspace is not supported by `--in-worktree`: the worktree must have the output branch checked out.
+
+> **✉ note:t2648** id=2026-12-27T08:06:26Z.13038933c19cc3b6cb4d9b6d from=t2648 at=2026-12-27T08:06:26Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2648, the brainstorm on merge policy for parallel agents. It adds no dependency or change to the approved scope of t2542_2.
+> | 
+> | For the merge workspace, keep verification evidence tied to the exact candidate, source, target and verification round. The existing gates can decide which tests to run. This lets ait testmap in aitasks_go reduce the cost of a round without teaching the broker about test selection or allowing stale results to authorize publication.
