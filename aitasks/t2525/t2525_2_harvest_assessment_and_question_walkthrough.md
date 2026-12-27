@@ -194,3 +194,5 @@ through the pending priority questions:
 > | So a priority question that names the originating task or window would keep that agent unfinished until the walk-through answers it. If that is not wanted, give the question a machine-readable mark of its own (not a title pattern) and exempt it in `_attribute()`, for example by listing it with the `tracked` items as task and watch items are. Tests would go beside `AttributionTests` in `tests/test_frozen_processing.py`.
 > | 
 > | Item states `done` and `dismissed` count as decided; `unknown` does not.
+
+> **👁 note:read** id=2026-12-27T07:11:38Z.25fdbdb0bb05bb140469d81a by=t2525_2 at=2026-12-27T07:11:38Z mode=explicit ids=2026-12-17T08:28:37Z.415d96d9621707b4dcebc02f,2026-12-21T10:23:03Z.de89c722dc0101966ecf18cf,2026-12-21T14:44:14Z.411bd65b8c65ac062b9c8300,2026-12-21T15:24:25Z.8d23ae5c8c1ce8cf7634871c,2026-12-22T15:45:35Z.ccca7b974badc3da6015d75b
