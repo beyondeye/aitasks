@@ -17,8 +17,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-25 13:04
-updated_at: 2026-12-27 09:12
+updated_at: 2026-12-27 12:25
 ---
 
 ## Origin
@@ -79,3 +80,8 @@ Give each reported `cd` the guarded form from `aidocs/framework/testing_conventi
 > |    fixed it, and the lint output of 2026-12-25 does not list that file.
 
 > **👁 note:read** id=2026-12-27T07:12:20Z.69a0757fd6c394044f4c8c24 by=t2644 at=2026-12-27T07:12:21Z mode=explicit ids=2026-12-25T11:13:45Z.4b1ac664696b97898797070f,2026-12-25T11:13:55Z.21d760b183ac8fa9e13835fc
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-27T10:25:17Z status=pass attempt=1 type=human
