@@ -13,7 +13,7 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2542
 created_at: 2026-12-18 00:00
-updated_at: 2026-12-18 00:10
+updated_at: 2026-12-27 10:22
 ---
 
 ## Context
