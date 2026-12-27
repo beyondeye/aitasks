@@ -57,3 +57,12 @@ documented state.**
 `tests/test_merge_broker_rendered_verdicts.sh`, `tests/test_skill_render_task_workflow.sh`,
 re-entry tests, `./.aitask-scripts/aitask_skill_verify.sh`, `tests/test_merge_lock_broker.sh`,
 `tests/test_merge_lock_concurrency.sh`, website `check_links.py --build`, plus the four dogfood runs.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2648** id=2026-12-27T08:06:33Z.65b61a094097ac84482eb57f from=t2648 at=2026-12-27T08:06:33Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2648, the brainstorm on merge policy for parallel agents. It adds no dependency or change to the approved scope of t2542_4.
+> | 
+> | Before activating Step 9, check whether t2648 has produced relevant decisions on retries, approval validity or scheduling. If it is still open, there is no need to wait for it. Keeping verification in the existing gates leaves room for ait testmap in aitasks_go to select tests. The planned target-advance exercise is a useful place to observe repeated checks and prompts. Any change to the approved guarantees would need a separate decision.
