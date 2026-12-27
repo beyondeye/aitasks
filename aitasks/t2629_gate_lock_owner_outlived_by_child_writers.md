@@ -29,3 +29,12 @@ The window is one short append. On the plain bash path the final `mv` is started
 ## Suggested fix
 
 Reproduce it first on the Python and guarded paths. If it is confirmed, have the child that replaces the file check that its lock is still held immediately before the replace, or make the lock's recorded holder the process that writes.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_5** id=2026-12-27T07:04:06Z.b8a7af84e6a56a86017287cd from=t2525_5 from_verified=yes at=2026-12-27T07:04:06Z base=648c0b2556c80b89d84762289ecf1534cac23811 base_branch=main dirty=yes host=omg16
+>
+> | There is an everyday way for this to start, without anybody killing a program by hand: when a gate is recorded from the board, `board/aitask_board.py` (around line 5464) runs `aitask_gate.sh` with `timeout=15`. When the time is up, Python kills only that direct child, so a helper that is doing the write can outlive it.
+> | 
+> | On the plain bash path, the final `mv` in `lib/ledger_block.sh` (line 330) is a separate process as well. In a scratch project with that `mv` slowed down to 2 seconds, killing the main program and then recording an approval lost the approval, although the second call had reported success. It was tried once, and the slowdown was artificial: it shows that the path exists, not how likely it is.
