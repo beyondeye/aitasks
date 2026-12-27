@@ -1,5 +1,7 @@
 ---
 priority: medium-high
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: high
 depends: [t2554_4]
 issue_type: feature
@@ -64,3 +66,5 @@ If the parent split is incomplete, use this direct chat request before doing chi
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-27T10:48:37Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-27T11:42:20Z status=pass attempt=1 type=human
