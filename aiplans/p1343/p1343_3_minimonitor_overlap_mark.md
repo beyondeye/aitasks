@@ -191,3 +191,40 @@ The monitor files were clean on 2026-12-27 and no running task names them. Check
 
 ### Planned mitigations
 - timing: after | name: measure_unknown_overlap_marks | type: chore | priority: medium | effort: low | inline_risk: high | added_complexity: medium | addresses: most cards show `?` until more tasks carry approved lists | desc: After about a week of use, count how often minimonitor cards show `?` and why (no list, notes added to an approved plan, peers still planning), then recommend whether to relax a rule or leave it.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-27 22:05)
+- **Requested by user:** four concerns, all marked blocking: `O` can show a renamed agent's old task; the mark wraps on a card without a title at widths 16 and 17; two dialog texts name causes that the scan cannot know; the colour test fails with `NO_COLOR=1`.
+- **Changes made:** all four were confirmed first (the first two reproduced on the unfixed code) and fixed:
+  1. `O` could list a renamed agent's old task, because the app's snapshot is older than the client's state until the next refresh. In a subscribed mode `_read_followed` now takes the pane's session, category and window name from the client (`get_pane`, memory only) before asking and again when the answer arrives. A missing pane or one that is no longer an agent counts as no followed agent. In-process nothing changed, because a fresh read would run tmux there.
+  2. On a card without a readable title the mark wrapped to a second row at widths 16 and 17. The name row now has a hard budget: an empty name's gap goes, then the status is cut.
+  3. Dialog texts named causes that the scan cannot know. All reasons were checked, not only the two reported: `approval_unverified`, `proposed_overlap`, `peer_unapproved`, `section_changed` and `absent` were reworded, and a test builds the counterexamples with a real scan.
+  4. The colour test failed with `NO_COLOR=1`. `ScreenTests.setUp` now isolates the environment.
+- **Files affected:** `minimonitor_app.py`, `monitor_shared.py` (`reads_shared_state`, legend), `claims_dialog.py`, `tests/test_minimonitor_claims_mark.py`, `website/content/docs/tuis/minimonitor/reference.md`
+- **Concern resolutions:** 3 fixed, also on the reference page (the `?` row and the details list); 2 fixed, the reference page now says that a very narrow pane shortens the status; 1 and 4 fixed, no documentation affected.
+
+## Final Implementation Notes
+
+- **Actual work done:** Every live agent card in minimonitor, and the pinned card, ends its last line with the overlap mark: nothing (confirmed clear), dim `?` (unknown), `⇄` yellow, `⇄⇄` orange, `⇄⇄⇄` red, with the peer's task ID and `+N`. `O` opens the details, the session bar counts the overlapping agents, and the key hints, key help, legend and docs cover all of it. The symbols live in one table in `monitor_shared.py` (`CLAIM_LEVELS`, `claim_mark`), the fitting in one pure function in `minimonitor_app.py` (`fit_claim`), the wording in `claims_dialog.py`. `_compute_claim_marks` fills one map per refresh that cards, pinned card and bar all read. `_recheck_session_roots` publishes the mapping again right after the capture, in server and replay mode only, an empty mapping included.
+- **Deviations from plan:**
+  - The docs do not say that a `refresh_seconds` above about 10 s makes `?` more frequent. The plan asked for it, but it is wrong: the client's fallback scan and the server's publishing (`OVERLAP_PUBLISH_ABOVE`) both run on their own 1 s loops, so the refresh interval does not make a result older.
+  - The docs also say that a file added during the work (`ait claims add`) turns an empty mark into `?`, which the plan did not mention.
+  - `tests/test_minimonitor_gate_phase_row.py` was listed but not changed. The fitting tests are in `tests/test_minimonitor_claims_mark.py`, next to the function's other tests.
+- **Files added during implementation:** `website/content/docs/commands/claims.md` (its page said that nothing warns about an overlap; it now points to minimonitor for running agents)
+- **Issues encountered:**
+  - `Content` equality ignores colour, so the pinned card compares the mark's data and the effective width, never the finished text.
+  - A first version of the mapping check skipped an empty mapping. An empty mapping means that the projects are no longer known, so it must be published: otherwise a card keeps showing "clear" for a project nobody can name.
+  - One mutant (the check running in local mode) survived until the test let the session cache expire in the middle of a refresh.
+  - A live check must not redirect a TUI's stderr: Textual draws there.
+- **Key decisions:**
+  - Unknown is always drawn, because an empty space means "confirmed clear". A mark is therefore the last thing a narrow line gives up.
+  - The overlap is asked with the raw project root of the session mapping, which is how the server keys its results. The resolved form is only compared.
+  - The pinned card records the project and task that its title was read from. Any difference later shows `?`, and `O` then lists no peers.
+- **Verification:** 50 tests in the new module with in-file negative controls; 27 mutants in scratch copies, all caught; live check with a real minimonitor on a private tmux server, with the shared server (overlap after 5 s, `?` 15 s after a plan change, no mark 16 s after re-approval) and without it (5 s, 24 s, 20 s); full Python suite, run before change request 1: 16,339 passed, 6 skipped, 4 failed. The 4 failures are in `tests/test_edit_observations.py` and not from this task: another session changed `lib/edit_observations.py` and, six minutes later, that test, and the run read the state in between. The module passes in the shared checkout afterwards (55 of 55) and on `HEAD` plus only this task's files (39 of 39). After change request 1: 6,500 passed in every test module that touches the changed code, the two live minimonitor modules (10 passed) and the live check again in both modes; the full suite was not repeated.
+- **Documentation review:** `commands/claims.md`, `tuis/minimonitor/_index.md`, `how-to.md` and `reference.md`: level ok, prose ok, reader not-run (none is at beginner level), claims ok, no unresolved findings. The review removed the wrong `refresh_seconds` statement and corrected six imprecise sentences on the reference page. After change request 1 the reference page was reviewed again and the claims of the other three were checked again.
+- **Upstream defects identified:** None. (The server frame that can be inconsistent with its own mapping was already tracked as t2646.)
+- **Notes for sibling tasks:**
+  - t1343_4 (manual verification): the key is `O`, unknown is a dim `?`, and there is no clear mark. The bar needs `tmux.minimonitor.session_bar: true`. A server that was already running needs `ait monitor --restart-server`.
+  - t1343_6 (observed edits): levels are chosen only in `lib/claims_overlap.py`. A new level needs one row in `CLAIM_LEVELS`; until then a level this version does not know shows as `?`. The marks compare the whole plan, so notes added to an approved plan turn them to `?`.
+  - Editing an approved plan during implementation, also for notes, ends its approval. Keep notes outside the plan until Step 8.
