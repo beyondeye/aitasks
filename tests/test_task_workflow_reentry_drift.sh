@@ -43,6 +43,9 @@ PASS=0
 FAIL=0
 TOTAL=0
 
+# Set by guards_parallel_admission_order: 1 when the POSTIMPL route anchor resolves.
+POSTIMPL_ANCHOR_OK=0
+
 WF="$PROJECT_DIR/.claude/skills/task-workflow"
 PROFILES_DIR="$PROJECT_DIR/aitasks/metadata/profiles"
 
@@ -276,26 +279,44 @@ guards_parallel_admission_order() {
     assert_eq_trim "pa-planning-preflight-follows-drift" "1" "$ok"
 
     # -- SKILL.md IMPLEMENT route: preflight after the re-entry drift check --
-    local impl_drift impl_pre postimpl
+    #
+    # The POSTIMPL anchor is only the stable prefix of the route line: what the
+    # route runs first may be reworded. The label alone would not do, because the
+    # environment-setup bullets above use it too.
+    local postimpl_anchor='**`POSTIMPL`** → **first run '
+    local impl_drift impl_pre postimpl postimpl_line
+    local -a postimpl_hits
     impl_drift="$(grep -bo '\*\*Remote drift check (re-entry)\.\*\*' "$WF/SKILL.md" | head -n1 | cut -d: -f1)"
     impl_pre="$(grep -bo '\*\*Parallel-admission preflight (re-entry)\.\*\*' "$WF/SKILL.md" | head -n1 | cut -d: -f1)"
-    postimpl="$(grep -bo '\*\*`POSTIMPL`\*\* → \*\*first run the merge-target sync' "$WF/SKILL.md" | head -n1 | cut -d: -f1)"
     assert_eq_trim "pa-reentry-implement-has-preflight" "1" \
         "$([[ -n "$impl_pre" ]] && echo 1 || echo 0)"
     assert_eq_trim "pa-reentry-preflight-follows-drift" "1" \
         "$([[ -n "$impl_drift" && -n "$impl_pre" && "$impl_pre" -gt "$impl_drift" ]] && echo 1 || echo 0)"
-    # ... and BEFORE the POSTIMPL route begins, i.e. it is on the IMPLEMENT arm.
+
+    # The guards below read text located by the anchor. Without it they would
+    # compare empty values, so name the missing anchor and stop here. Hits are
+    # occurrences (`<line>:<byte offset>:<match>`), not matching lines.
+    POSTIMPL_ANCHOR_OK=0
+    mapfile -t postimpl_hits < <(grep -nboF -- "$postimpl_anchor" "$WF/SKILL.md")
+    assert_eq_trim "pa-postimpl-route-anchor: SKILL.md has '$postimpl_anchor' exactly once" \
+        "1" "${#postimpl_hits[@]}"
+    [[ "${#postimpl_hits[@]}" -eq 1 ]] || return 0
+    POSTIMPL_ANCHOR_OK=1
+    IFS=: read -r postimpl_line postimpl _ <<<"${postimpl_hits[0]}"
+
+    # The preflight comes BEFORE the POSTIMPL route begins, i.e. it is on the
+    # IMPLEMENT arm.
     assert_eq_trim "pa-reentry-preflight-is-on-the-implement-arm" "1" \
         "$([[ -n "$impl_pre" && -n "$postimpl" && "$impl_pre" -lt "$postimpl" ]] && echo 1 || echo 0)"
 
     # -- POSTIMPL carries neither check, and says why ------------------------
-    local postimpl_line postimpl_block
-    postimpl_line="$(grep -n '\*\*`POSTIMPL`\*\* → \*\*first run the merge-target sync' "$WF/SKILL.md" | head -n1 | cut -d: -f1)"
+    local postimpl_block
     postimpl_block="$(sed -n "${postimpl_line},\$p" "$WF/SKILL.md" | sed -n '1,/^### Step 5/p')"
     assert_contains "pa-postimpl-explains-the-omission" \
         'The **Parallel-Admission Preflight** is omitted here' "$postimpl_block"
-    assert_not_contains "pa-postimpl-does-not-execute-the-preflight" \
-        'Execute the **Parallel-Admission Preflight Procedure**' "$postimpl_block"
+    # Case-insensitive: the IMPLEMENT arm says "Then execute the ...".
+    assert_not_contains_ci "pa-postimpl-does-not-execute-the-preflight" \
+        'execute the **Parallel-Admission Preflight Procedure**' "$postimpl_block"
 }
 
 # ---------------------------------------------------------------------------
@@ -420,10 +441,40 @@ restore_pending() {
 }
 trap restore_pending EXIT
 
+# mutation_problem <file> <break-expr> <restore-expr>
+#
+# Print why the mutation must not be applied to <file>, or nothing when it is
+# safe. Reads only. The restore expression rewrites every match it finds, so it
+# is safe only when break-then-restore reproduces the file: a marker that was
+# already there (an interrupted or overlapping run) would be rewritten as well.
+# "The marker is absent" would be the wrong test, because a restore expression
+# may legitimately match text of the clean file.
+mutation_problem() {
+    local file="$1" break_expr="$2" restore_expr="$3" broken back
+    broken="$(mktemp "${TMPDIR:-/tmp}/ait_negctrl_XXXXXX")"
+    back="$(mktemp "${TMPDIR:-/tmp}/ait_negctrl_XXXXXX")"
+    if ! sed "$break_expr" "$file" > "$broken" || ! sed "$restore_expr" "$broken" > "$back"; then
+        echo "its sed expressions failed"
+    elif cmp -s "$file" "$broken"; then
+        echo "its break expression matches nothing"
+    elif ! cmp -s "$file" "$back"; then
+        echo "restoring would not reproduce the file (mutation marker left by another run?)"
+    fi
+    rm -f "$broken" "$back"
+}
+
 # negctrl <expected-guard-id> <file> <break-expr> <restore-expr>
 negctrl() {
     local guard_id="$1" file="$2" break_expr="$3" restore_expr="$4"
-    local out rc
+    local out rc problem
+
+    problem="$(mutation_problem "$file" "$break_expr" "$restore_expr")"
+    if [[ -n "$problem" ]]; then
+        TOTAL=$((TOTAL + 1))
+        FAIL=$((FAIL + 1))
+        echo "NEGCTRL FAIL: '$guard_id' not run, $file left untouched: $problem"
+        return
+    fi
 
     PENDING_FILE="$file"
     PENDING_INVERSE="$restore_expr"
@@ -524,9 +575,26 @@ negctrl "pa-is-advisory" "$WF/parallel-admission.md" \
     's|no verdict ever ends the workflow on its own|a CONFLICT stops the workflow|' \
     's|a CONFLICT stops the workflow|no verdict ever ends the workflow on its own|'
 
-negctrl "pa-postimpl-explains-the-omission" "$WF/SKILL.md" \
-    's|The \*\*Parallel-Admission Preflight\*\* is omitted here|The preflight is BROKEN here|' \
-    's|The preflight is BROKEN here|The **Parallel-Admission Preflight** is omitted here|'
+# These three need the baseline anchor. Without it the guards already failed by
+# name above, and these would only add wrong-reason reports.
+if [[ "$POSTIMPL_ANCHOR_OK" -eq 1 ]]; then
+    negctrl "pa-postimpl-explains-the-omission" "$WF/SKILL.md" \
+        's|The \*\*Parallel-Admission Preflight\*\* is omitted here|The preflight is BROKEN here|' \
+        's|The preflight is BROKEN here|The **Parallel-Admission Preflight** is omitted here|'
+
+    negctrl "pa-postimpl-route-anchor" "$WF/SKILL.md" \
+        's|\*\*`POSTIMPL`\*\* → \*\*first run |**`POSTIMPL`** → **BROKEN run |' \
+        's|\*\*`POSTIMPL`\*\* → \*\*BROKEN run |**`POSTIMPL`** → **first run |'
+
+    # The IMPLEMENT arm's own sentence, copied to the end of the POSTIMPL route.
+    # The original and the omission sentence both stay, so only this guard can
+    # notice.
+    negctrl "pa-postimpl-does-not-execute-the-preflight" "$WF/SKILL.md" \
+        's|^### Step 5: Environment and Branch Setup$|BROKEN-NEGCTRL: Then execute the **Parallel-Admission Preflight Procedure**\n&|' \
+        '/^BROKEN-NEGCTRL: Then execute the \*\*Parallel-Admission Preflight Procedure\*\*$/d'
+else
+    echo "(skipping the POSTIMPL negative controls: the route anchor is missing or repeated)"
+fi
 
 negctrl "sync-routes-through-broker" "$WF/merge-target-sync.md" \
     's|aitask_merge_task.sh sync-target|aitask_merge_task.sh sync-BROKEN|g' \
@@ -536,7 +604,7 @@ negctrl "sync-routes-through-broker" "$WF/merge-target-sync.md" \
 # inverse. A blank-out inverse (s|…||) would leave a stray empty line behind.
 negctrl "sync-never-reverts-task" "$WF/merge-target-sync.md" \
     's|^## Notes$|BROKEN-NEGCTRL: --status Ready --assigned-to ""\n## Notes|' \
-    '/^BROKEN-NEGCTRL: --status Ready/d'
+    '/^BROKEN-NEGCTRL: --status Ready --assigned-to ""$/d'
 
 if [[ "$HAVE_JINJA" -eq 1 ]]; then
     # Removing the record_gates guard would leak the recording into `default`.

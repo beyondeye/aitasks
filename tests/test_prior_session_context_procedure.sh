@@ -287,12 +287,28 @@ for f in SKILL.md planning.md crash-recovery.md workflow-end.md cross-repo-child
 done
 
 echo "=== Test 6: SKILL.md hooks and routes (each profile) ==="
+# resume_route_bounds <rendered SKILL.md>: set ROUTE_A / ROUTE_B to the lines
+# where the IMPLEMENT and the POSTIMPL resume routes start (0: not found). The
+# POSTIMPL anchor is only the stable prefix of that line: what the route runs
+# first may be reworded.
+IMPLEMENT_ANCHOR='- **`IMPLEMENT`** → **first run the remote drift check'
+POSTIMPL_ANCHOR='- **`POSTIMPL`** → **first run '
+resume_route_bounds() {
+    ROUTE_A="$(lnum "$1" "$IMPLEMENT_ANCHOR")"
+    ROUTE_B="$(lnum "$1" "$POSTIMPL_ANCHOR" "$ROUTE_A")"
+}
+# assert_resume_anchors <label> <rendered SKILL.md>: both anchors resolve, so a
+# check_direct_resume failure is about the route text and not a missing anchor.
+assert_resume_anchors() {
+    resume_route_bounds "$2"
+    assert_ok "$1 route anchor found: '$IMPLEMENT_ANCHOR'" test "$ROUTE_A" -gt 0
+    assert_ok "$1 route anchor found after it: '$POSTIMPL_ANCHOR'" test "$ROUTE_B" -gt "$ROUTE_A"
+}
 check_direct_resume() {   # <rendered SKILL.md>
-    local f="$1" a b route
-    a="$(lnum "$f" '- **`IMPLEMENT`** → **first run the remote drift check')"
-    b="$(lnum "$f" '- **`POSTIMPL`** → **first run the merge-target sync' "$a")"
-    [[ "$a" -gt 0 && "$b" -gt "$a" ]] || return 1
-    route="$(lines "$f" "$a" "$b" | flat)"
+    local f="$1" route
+    resume_route_bounds "$f"
+    [[ "$ROUTE_A" -gt 0 && "$ROUTE_B" -gt "$ROUTE_A" ]] || return 1
+    route="$(lines "$f" "$ROUTE_A" "$ROUTE_B" | flat)"
     [[ "$route" == *'**"Follow the approved plan"** block, from its item 1'* ]] || return 1
     [[ "$route" == *'**"Follow the approved plan"** block, starting at its item 1'* ]] || return 1
     [[ "$route" != *'go straight to implementation'* ]] || return 1
@@ -359,6 +375,7 @@ for p in "${PROFILES[@]}"; do
     assert_contains "[$p] block item 2 follows the plan" "2. Follow the approved plan, working in the directory" "$item2"
     assert_eq "[$p] one implementation start in Step 7" "1" \
         "$(lines "$f" "$s7" "$s8" | grep -cF 'Follow the approved plan, working in the directory')"
+    assert_resume_anchors "[$p]" "$f"
     assert_ok "[$p] direct IMPLEMENT resume names the block's item 1" check_direct_resume "$f"
 
     sc="$(grep -F '"Start first child" → ' "$f" | head -n1)"
@@ -378,6 +395,7 @@ mut="$R/SKILL-mutant.md"
 sed 's/go straight to Step 7.s \*\*"Follow the approved plan"\*\* block, starting at its item 1\./go straight to implementation./' \
     "$R/SKILL-fast.md" > "$mut"
 assert_ok "mutant really differs from the render" test "$(cmp -s "$mut" "$R/SKILL-fast.md"; echo $?)" = 1
+assert_resume_anchors "[mutant]" "$mut"
 if check_direct_resume "$mut"; then
     assert_eq "mutant (old ':408' text) fails the direct-resume assertion" 1 0
 else
