@@ -74,3 +74,5 @@ edits by another session. Check `git status --short <file>` before editing.
 > | - `f` finds an agent by window, record id or task; `F` clears the search.
 > | - `k` drops the selected agent, after a dialog, only when it is harvested and finished. An unfinished agent is discarded from the monitor or `ait frozenagent` instead.
 > | - The Next row names the key that really works, so saved shortcuts can change it.
+
+> **👁 note:read** id=2026-12-27T07:10:48Z.69160d84bc5534f127496fc7 by=t2584_4 at=2026-12-27T07:10:48Z mode=explicit ids=2026-12-23T17:13:40Z.b3f3080594651930c87da4ee
