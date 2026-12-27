@@ -1,5 +1,7 @@
 ---
 priority: high
+risk_code_health: low
+risk_goal_achievement: medium
 effort: medium
 depends: [t1343_1, t1343_5]
 issue_type: feature
@@ -10,12 +12,11 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-plan_approved_at: 2026-12-24 15:17
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-18 12:45
-updated_at: 2026-12-27 12:47
+updated_at: 2026-12-27 12:48
 ---
 
 ## Context
@@ -106,3 +107,5 @@ User decisions on the look:
 > Note: deferred
 
 > **✅ gate:plan_approved** run=2026-12-27T10:47:59Z status=pass attempt=2 type=human
+
+> **✅ gate:review_requested** run=2026-12-27T11:30:27Z status=pass attempt=1 type=human
