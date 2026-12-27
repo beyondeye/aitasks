@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798359550158-082949d6
+priority_reasons: [edge_case]
+priority_explanation: "Nothing in the framework uses the scan form with this gap; only someone typing `ait claims scan --max-age` by hand can hit it. The cost is a second read-only scan beside the remains of the first, for about 21 ms."
+priority_verified_at: 2026-12-27 10:19
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-27 09:00
-updated_at: 2026-12-27 09:00
+updated_at: 2026-12-27 10:19
 ---
 
 ## Origin
