@@ -108,3 +108,12 @@ to it as `_deliver_recheck`, but on `main` it is `_fire_shadow_recheck`
 > | - `monitor_shared.shadow_concerns_mark(concerns)` turns it into the row's mark. The published verdict does not carry the round or the review time, so a line showing those still needs `parse_block_meta`.
 > | - If the status line should also show the auto-recheck loop, `monitor_shared.format_loop_mark(status)` renders the short form (`∞·`, `∞→`, `∞…`, `∞!`) and `review_loop.published_status(ctrl, hold_reason)` gives the status for this minimonitor's own controller.
 > | - The row verdict uses block age only. The banner's combined verdict (`_shadow_stale_combined`) is unchanged and separate, so the two can differ.
+
+> **✉ note:t2651** id=2026-12-28T17:00:35Z.c84cfccf85db8d2c0a7a4417 from=t2651 from_verified=yes at=2026-12-28T17:00:35Z base=4c9d14fd7234bdbb1f344fb00d6a05e507064bdf base_branch=main dirty=yes host=omg16
+>
+> | t2651 landed (commit 4c9d14fd7): the armed auto-recheck loop now also types `>ct` (a request for cheaper alternatives) into the shadow after a costly review. Advisory context for the status line's loop field, as of that commit.
+> | 
+> | - No published loop status was added. `LOOP_DELIVERING` and `LOOP_HOLDING` now cover both requests, and their wording says "request" instead of "recheck". `ReviewLoopController.delivery_kind` tells which one is in flight.
+> | - A triage is not a review round. It does not raise `rounds_fired`, does not enter the FIRED state and does not start the 45-second pause, so `#N` stays the same.
+> | - The transient banner has one new text while waiting: `⟳ triage sent — waiting for shadow`, shown while the review that `>ct` was sent for is still the newest block (`last_triage_round`). If this line replaces `#mini-loop-status`, that distinction and the triage hold reasons would need a place on it.
+> | - The round header on screen can belong to a triage block, which repeats the identity of the review it triages. `concern_parser.is_triage_block` tells the two apart.
