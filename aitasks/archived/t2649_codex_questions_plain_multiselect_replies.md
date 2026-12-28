@@ -92,3 +92,7 @@ The user has to hand-type JSON into a one-line field, and must also tell `next`,
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2649/risk_evaluated_2026-12-28T11:06:47Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T11:07:17Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_c175361c8b9a9415
