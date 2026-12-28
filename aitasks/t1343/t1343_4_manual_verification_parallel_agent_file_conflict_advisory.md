@@ -3,14 +3,15 @@ priority: medium
 effort: medium
 depends: [t1343_3]
 issue_type: manual_verification
-status: Ready
+status: Implementing
 labels: [verification, manual]
 verifies: [t1343_1, t1343_2, t1343_3, t1343_5, t2652]
 premise_baseline: 10ce1cce01bc79f243293d9eb8ce979e052c076f @ 2026-12-18 12:53
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: manual_verification
 created_at: 2026-12-18 12:53
-updated_at: 2026-12-28 17:53
+updated_at: 2026-12-28 18:27
 ---
 
 ## Manual Verification Task
