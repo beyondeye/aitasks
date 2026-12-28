@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 07:59
-updated_at: 2026-12-28 17:15
+updated_at: 2026-12-28 22:01
 ---
 
 ## Goal
@@ -94,3 +95,8 @@ user, adds the bash version with a test that both agree, malformed dates include
 > | The wording was judged by running fresh agents on two real trails (results in the t2525_8 plan). Examples steered them more than rules did, so a repeat of those previews after a rewording is worthwhile.
 
 > **👁 note:read** id=2026-12-28T15:15:02Z.071da877db8acc4e2b0ab7e3 by=t2525_6 at=2026-12-28T15:15:02Z mode=explicit ids=2026-12-24T16:41:35Z.fa50893e9ed77a89bf32565a
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T20:01:14Z status=pass attempt=1 type=human
