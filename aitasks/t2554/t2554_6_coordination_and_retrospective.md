@@ -88,3 +88,14 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | - A single repeated or late Codex callback cannot be matched, because its call ids differ between hook and transcript.
 > | 
 > | Harness: `who_edits:codex`, `who_edits_mixed:codex` and `who_edits_patches:codex` in tests/lib/edit_hook_live.py, `cost_codex:codex` in tests/lib/edit_field_trial.py. A naming run now fails unless every row matches, a wrong name ends the batch, and the patch run is inconclusive when the agent did not make the planned patches. All 12 agreed turns of t2554_5 are spent, so more live runs need a new agreement with the user.
+
+> **✉ note:t2554_7** id=2026-12-28T13:14:46Z.703b689297b4283ae70c3c0a from=t2554_7 from_verified=yes at=2026-12-28T13:14:46Z base=0f5d47278df55e7a5269e2b5221c00cbe950ec12 base_branch=main dirty=yes host=omg16
+>
+> | Two results from t2554_7 that your retrospective may use.
+> | 
+> | 1. The check you asked for passed. In a Claude Code session started after edit capture was turned on in this repository, the first Edit of a tracked file (`.aitask-scripts/aitask_setup.sh`) appeared in `./ait who-edits` within seconds as `t2554_7 probably` (reason: remote locks not checked). With `--fetch` it was `t2554_7 confirmed`, also about two hours later. No other task was named. This is one session and one file, so it is an observation and not a rate.
+> |    Most later edits of that file were made with Python scripts run through the shell. They were not recorded, as `who-edits.md` says under Limits. The one recorded edit was enough to name the task, but its time stayed that of the first edit. An agent that edits only through the shell would not be listed at all.
+> | 
+> | 2. A full `ait setup` now asks about Claude Code and Codex separately, right after the Codex setup, both default No (commit e4ac19c4d). `website/content/docs/commands/who-edits.md` and `setup-install.md` describe it. The status words, the six flags and what is recorded did not change. For Codex with `hooks = false`, setup now says that two things are needed: the setting removed, and the hook accepted by each user.
+> | 
+> | Not covered here: Codex's "Hooks need review" screen in the monitor (t2653).
