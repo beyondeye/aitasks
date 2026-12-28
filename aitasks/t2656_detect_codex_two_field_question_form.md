@@ -4,6 +4,8 @@ priority_changed_at: 1798457104179-50422800
 priority_reasons: [user_facing]
 priority_explanation: "Low-effort fix with broad impact across the monitoring tools. Being notified immediately matters even for infrequent questions; by the code, the monitors otherwise notice a Codex question that offers \"Other\" only after its form expires (about 5 minutes)."
 priority_verified_at: 2026-12-28 13:25
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -78,3 +80,5 @@ Capture both fields in a narrow and a wide pane, then accept those footers in `c
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-28T15:56:34Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T16:35:34Z status=pass attempt=1 type=human
