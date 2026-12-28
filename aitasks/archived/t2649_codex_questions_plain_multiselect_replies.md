@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [codex_questions, codexcli, codeagent, shadow]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-27 22:16
-updated_at: 2026-12-28 11:56
+updated_at: 2026-12-28 13:06
+completed_at: 2026-12-28 13:06
+archival_id: arc_c175361c8b9a9415
 ---
 
 ## Goal
@@ -79,3 +81,14 @@ The user has to hand-type JSON into a one-line field, and must also tell `next`,
 > **✅ gate:review_requested** run=2026-12-28T10:13:06Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-28T11:05:36Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-28T11:06:47Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:8e35955b806ae619
+
+> **✅ gate:risk_evaluated** run=2026-12-28T11:06:47Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2649/risk_evaluated_2026-12-28T11:06:47Z-risk_evaluated-a1.log`
