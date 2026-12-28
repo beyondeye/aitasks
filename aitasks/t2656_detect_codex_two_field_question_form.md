@@ -46,6 +46,20 @@ t2649 captured every form of the `aitask_questions` server in Codex 0.179.0, in 
 
 The capture shows the first field only. The second field (the typed note or answer) was not captured, and neither was a wider pane, where the footer may be laid out differently.
 
+## Affected features
+
+The pattern is in the shared registry `lib/agent_prompt_patterns.py`, so this is not only an `ait monitor` bug. While such a form is on screen:
+
+- **`ait monitor` and `ait minimonitor`:** neither marks the pane as waiting for the user.
+- **Workflow phase** (`lib/workflow_phase.py`, `QUESTION_WIDGET_KINDS`): the form is not recognised as a question, so the phase falls back to the one in the gate ledger.
+- **Shadow approval check** (`lib/shadow_approval.py`, `RE_CODEX_MCP_FORM`): the pane is not reported as `mcp_form`.
+- **`ait sync`** (`lib/pane_state_probe.py`): the probe answers `active`, so the sweep does not commit that agent's pending task files. This is the safe direction.
+- **`ait applink`** (`applink/pusher.py`): the mobile companion gets the same missing `awaiting_input` state.
+
+Not affected: answering the question, and a question that waits at the prompt after the form closed, which the monitors read from the question store (`aitask_questions/waiting.py`).
+
+This list comes from reading the code. Only the pattern was tested against the captured screen, so check each feature with the fix.
+
 ## Suggested fix
 
 Capture both fields in a narrow and a wide pane, then accept those footers in `codex_mcp_form` with the same structural anchors and negative controls as the one-field footer. `tests/test_prompt_detection.py`, `tests/test_workflow_phase.py` and `tests/test_shadow_approval.py` cover the pattern. Update "Monitor recognition" in `aidocs/codeagents/codex_questions.md`.
