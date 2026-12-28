@@ -6,6 +6,10 @@ issue_type: bug
 status: Implementing
 labels: [concurrency, aitask_monitormini]
 gates: [risk_evaluated]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 premise_baseline: fb33bd70abc398344eda24eb323c776f80e5d9f7 @ 2026-12-28 09:01
 file_references: [.aitask-scripts/lib/file_claims.py]
 assigned_to: dario-e@beyond-eye.com
