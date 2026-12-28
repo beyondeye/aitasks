@@ -87,3 +87,5 @@ These say that closing notes end the approval: `aidocs/framework/file_claims.md`
 > **✅ gate:plan_approved** run=2026-12-28T10:59:26Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T11:08:56Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-28T14:04:05Z status=pass attempt=1 type=human
