@@ -146,3 +146,33 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 13:43)
+- **Requested by user:** (1) `plan_closed` can take a new section for sample code or prose: a heading between two nested code examples, and a heading indented by two spaces. Check the added text once more in `file_claims.py` with the existing fence and heading logic, without changing the shared rule. (2) Document the formatting cases in which an intact approval still reads `approval_unverified`.
+- **Changes made:** Both were reproduced first. (1) `_adds_a_section` in `file_claims.py`, called by `_plan_view` after `closed_plan_approved_text`, ends the approval when the added text holds a first- or second-level heading outside a real fence that is not in `projection.CLOSING_HEADINGS`; up to three spaces of indentation count. Tests for five such sections, for five headings that are no new section (a genuine fenced one among them), and for notes that add a file to a list at the end of the plan. None of the 501 plans in `aiplans/` whose closing sections the rule accepts is newly rejected. (2) "Limits" of `file_claims.md` lists the cases.
+- **Files affected:** `.aitask-scripts/lib/file_claims.py`, `tests/test_file_claims.py`, `aidocs/framework/file_claims.md`
+- **Concern resolutions:** (1) fixed in `file_claims.py`; "Reading" of `file_claims.md` describes it. (2) fixed in "Limits" of `file_claims.md`. While checking (1), two kinds of new section turned up that are still not noticed: a heading underlined with `---` or `===`, and a heading between two lines that start with one-line code in three backticks. They need more Markdown parsing, which the request ruled out, and are documented in the same place.
+
+### Change Request 2 (2026-12-28 15:06)
+- **Requested by user:** A second file list in the closing notes, between two lines of inline code in three backticks, still passed as approved, and both tasks read `clear`. Correct the fence opener rule narrowly, add regressions for a normal requirement and for a second file list, and update the documented limitation.
+- **Changes made:** Reproduced first. `_FENCE_RE` no longer takes a backtick line with a further backtick for a fence opener; none of the 777 plans in `aiplans/` reads differently. A comparison with `markdown-it` on 300000 random closing sections then showed one more way to hide a second list, a code block opened on a bullet's own line, so `_adds_a_section` now ends the approval for any second file-list heading, inside a fence too. After that, no second list passed in 84178 approved samples, and none of the 503 plans whose closing sections the rule accepts is newly rejected. Tests cover both regressions, the bullet case in a two-task scan, and samples that must stay approved.
+- **Files affected:** `.aitask-scripts/lib/file_claims.py`, `tests/test_file_claims.py`, `aidocs/framework/file_claims.md`
+- **Concern resolutions:** fixed in `file_claims.py`. "Limits" of `file_claims.md` no longer lists inline code. It lists what remains: underlined headings, other headings after a code block in a list item or quote that opens on the bullet's line or is never closed, and the new rejection of a quoted file-list heading.
+
+### Change Request 3 (2026-12-28 16:00)
+- **Requested by user:** The corrected fence opener can expose a file that an old declaration left out, which then reads `invalid_record:entry_missing` with an unchanged plan. Document the recovery only: no legacy parsing, migration, new fields or weaker checks, and no automatic approval of the file.
+- **Changes made:** Reproduced with a declaration written by the code before this task, for a plan whose file list is its last section: `declare` and `add` refuse it. Rewriting the line, a plain `declare` and a normal approval restore both files, and the runtime entry stays `proposed`. "Limits" of `file_claims.md` describes these steps.
+- **Files affected:** `aidocs/framework/file_claims.md`
+- **Concern resolutions:** fixed in "Limits" of `file_claims.md`.
+
+## Final Implementation Notes
+- **Actual work done:** A file claim keeps its approval when the plan is the approved plan, ticked checkboxes aside, followed only by the workflow's closing sections. `closed_plan_approved_text` in `projection.py` finds the approved text again from the digest in the claim record, and `plan_closed` decides. `_plan_view` in `file_claims.py` is the one view of a record against its plan for `read_claim` and `_damage`, and also handles a file list that ends the plan. Records written before the change work without migration. Nothing grants or renews an approval because of it.
+- **Deviations from plan:** Three additions from the review rounds. `_adds_a_section` checks the added text again, because `plan_closed` can take a new section for sample code or prose. `_FENCE_RE` no longer takes a line that starts with inline code in three backticks for a fence opener. A second file-list heading in the added text ends the approval even inside a fence. Test 9 kept its 16 combinations with no ending, LF, two LF and CRLF. The live pair of 2554_5 and 2644 could not be checked at the end, because both tasks had left the scan.
+- **Files added during implementation:** None
+- **Issues encountered:** One deliberate breakage of the list comparison in `_plan_view` passed the first tests; a case for it was added. Comparing the check with `markdown-it` on random closing sections found a way to hide a second file list that no hand-written case had shown.
+- **Key decisions:** No new record field and no second list of headings. The versioned `plan-closing-notes/v1` rule and the archival decision that uses it did not change; the stricter check belongs to claims only. The formatting cases that remain are documented in "Limits" of `aidocs/framework/file_claims.md`, with the recovery for each `stale` or `invalid_record` case.
+- **Documentation review:** `aidocs/framework/file_claims.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok; the finding is that the page sets no depth level, left as it is because aidocs pages do not normally carry one. `website/content/docs/commands/claims.md`, `website/content/docs/tuis/minimonitor/how-to.md` and `website/content/docs/tuis/minimonitor/reference.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_questions/projection.py:234 — plan_closed ends a fence at any fence marker and sees no heading indented by one to three spaces, so a new plan section after the closing notes can pass as closing notes and the archival check accepts the plan (verdict NOTES)`
