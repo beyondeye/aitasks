@@ -37,3 +37,10 @@ archived; Defer is allowed but creates a carry-over task.
 - [x] On a question with more than six options, reply `all` on page 1 and check that page 2 opens and the agent does not treat it as the whole question — PASS 2026-12-28 13:42 auto: eight options, all on page 1 typed in the form and again at the prompt; page 2 opened with 6 selected both times, final answer left option 8 out
 - [x] Type a wrong reply such as `1-3` in the Codex form and check that the form comes back with a clear reason — PASS 2026-12-28 13:42 auto: 1-3 in the form; same form returned with: Not recorded: "1-3" is a range, list each number.
 - [x] In `ait monitor`, check that a Codex pane showing a multi-select form is marked as waiting for you — PASS 2026-12-28 13:42 auto: ait monitor showed PROMPT and 1 awaiting while the form was open, Active while the agent worked
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:workflow_done** run=2026-12-28T11:43:35Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_2c9877cd93bc64c3
