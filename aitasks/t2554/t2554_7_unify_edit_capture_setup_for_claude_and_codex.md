@@ -3,12 +3,13 @@ priority: medium
 effort: low
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [setup, codeagent]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-28 11:15
-updated_at: 2026-12-28 11:15
+updated_at: 2026-12-28 11:38
 ---
 
 ## Goal
