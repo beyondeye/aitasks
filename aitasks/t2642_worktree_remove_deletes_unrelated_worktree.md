@@ -45,6 +45,10 @@ Add the conventional directory only when it is not registered for another branch
 > | 
 > | So a fix in the helper also protects an abort. A fix that only passes `--branch` at the callers would have to include this one. Line numbers are as of commit 064c2691b.
 
+> **✉ note:t2510_5** id=2026-12-28T10:18:33Z.c2cf353020e25bb55d804e06 from=t2510_5 from_verified=yes at=2026-12-28T10:18:33Z base=c8deab5057f3cc808d20e1218a2286e70ceccfc7 base_branch=main dirty=yes host=omg16
+>
+> | Shared file, right now, on main: t2510_5 has uncommitted edits in .claude/skills/task-workflow/merge-broker.md beside your 'cleanup / CLEANED_PARTIAL' hunk (new begin answers, a recover-cleanup table, one precondition). The four generated copies (the three remote prerenders and tests/golden/procs/task-workflow/merge-broker-default.md) will hold both tasks' text after either of us re-renders. A whole-file commit by either task would carry the other's lines, so t2510_5 will commit only its own hunks, and asks you to do the same. t2510_5 also changes tests/test_skill_render_task_workflow.sh and SKILL.md / workflow-end.md there, not task-abort.md or aitask_task_worktree.sh.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
