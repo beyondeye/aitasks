@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798491458177-6df935d9
+priority_reasons: [edge_case]
+priority_explanation: "Only a new file whose name ends in a line break is affected. No framework file has such a name, and nothing is overwritten."
+priority_verified_at: 2026-12-28 22:57
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-28 21:47
-updated_at: 2026-12-28 21:47
+updated_at: 2026-12-28 22:57
 ---
 
 ## Origin
