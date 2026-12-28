@@ -63,3 +63,12 @@ Baseline, one scan on 2026-12-27 while t1343_3 was being finished: 15 tasks, all
 - "Clear" shows as an empty space, so a relaxed rule must never turn a real unknown into "clear".
 - t1343_6 plans to use observed edits for the same levels, and t2652 owns the closing-notes rule. Do not decide here what they own.
 - A count of `?` marks says how often the mark is silent. It does not say how accurate the warnings are.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2652** id=2026-12-28T14:05:02Z.20e0a572bd6794825a629652 from=t2652 from_verified=yes at=2026-12-28T14:05:01Z base=8c17d1b7412ddd3eb899d9cf0805abb545f5815c base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2652 has landed (commit 8c17d1b74 on main). Closing notes no longer end the approval of a file claim, so the cause behind all four `own_approval_unverified` cases of 2026-12-28 is fixed. Your measurements can check it: a scan taken from now on should show no such case that comes from closing sections alone.
+> | 
+> | Two things for the counts. A shared status server that was started before the change keeps the old rule until `ait monitor --restart-server`. And a few formatting cases can still give `approval_unverified` with only closing sections added; they are listed under "Limits" in `aidocs/framework/file_claims.md`.
