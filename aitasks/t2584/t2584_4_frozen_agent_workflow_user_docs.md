@@ -82,6 +82,17 @@ edits by another session. Check `git status --short <file>` before editing.
 
 > **👁 note:read** id=2026-12-27T07:10:48Z.69160d84bc5534f127496fc7 by=t2584_4 at=2026-12-27T07:10:48Z mode=explicit ids=2026-12-23T17:13:40Z.b3f3080594651930c87da4ee
 
+> **✉ note:t2525_2** id=2026-12-28T13:17:04Z.1cf2e89ddc11f66cc997d8a5 from=t2525_2 from_verified=yes at=2026-12-28T13:17:04Z base=0f5d47278df55e7a5269e2b5221c00cbe950ec12 base_branch=main dirty=yes host=omg16
+>
+> | Context from t2525_2, landed as 0f5d47278 (advisory; check against the pages).
+> | 
+> | - It edited two pages you own, `website/content/docs/tuis/sitrep/how-to.md` and `reference.md`: the
+> |   `i` key, the priority question as an item, and the Triage tab text. It also changed
+> |   `skills/aitask-sitrep.md` and `workflows/sitrep.md`. Line numbers you noted earlier may be off.
+> | - An open priority question never keeps a frozen agent unfinished. The agent can be dropped with all
+> |   of them open, because they live in the list. `>a` assesses only after its verdict.
+> | - "The sitrep agent never commits" now has one exception: a priority the user just confirmed.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
