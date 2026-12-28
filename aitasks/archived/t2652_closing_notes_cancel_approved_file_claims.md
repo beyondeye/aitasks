@@ -102,3 +102,7 @@ These say that closing notes end the approval: `aidocs/framework/file_claims.md`
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2652/risk_evaluated_2026-12-28T14:05:09Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T14:05:40Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_e3af0746d97dbaa6
