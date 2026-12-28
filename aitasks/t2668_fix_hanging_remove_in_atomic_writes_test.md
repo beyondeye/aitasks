@@ -3,13 +3,14 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Folded
 labels: [testing, shell]
 gates: [risk_evaluated]
+folded_into: 2596
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-28 21:47
-updated_at: 2026-12-28 21:47
+updated_at: 2026-12-28 22:58
 ---
 
 ## Origin

@@ -6,10 +6,11 @@ issue_type: test
 status: Ready
 labels: [test_infrastructure, tests]
 gates: [risk_evaluated]
+folded_tasks: [2668]
 anchor: 2503
 followup_kind: upstream_defect
 created_at: 2026-12-21 17:04
-updated_at: 2026-12-21 17:04
+updated_at: 2026-12-28 22:58
 ---
 
 ## Origin
@@ -27,6 +28,33 @@ Seen in t2517_1's parallel `xargs` runner: the test hit a 1200 s timeout there. 
 ## Suggested fix
 
 Give the test's `aitask_projects.sh` calls `< /dev/null`. Check whether `aitask_projects.sh add` should read stdin at all in a non-interactive call.
+
+## Merged from t2668: fix hanging remove in atomic writes test
+
+
+## Origin
+
+Spawned from t2657 during Step 8b review.
+
+## Upstream defect
+
+- `tests/test_atomic_task_file_writes.sh:603 — calls "aitask_projects.sh remove" without --force and without redirecting stdin, so the test waits forever when stdin is an open pipe or socket`
+
+## Diagnostic context
+
+`remove` asks "Remove 'alpha' from registry? [y/N]" and reads the answer from stdin. The test hides the question by sending its output to `/dev/null`. When an agent started the test in the background, stdin was an open socket, and the test hung until it was stopped. With `</dev/null` it finishes in about 5 seconds.
+
+Read in the code, not tested: with an empty stdin the answer counts as "no", so `remove` aborts and the registry is not rewritten. The next assertion, "an existing registry's mode survives a rewrite", then passes without any rewrite.
+
+## Suggested fix
+
+Call `remove alpha --force`, as `tests/test_projects_cmd.sh:159` does, and assert that `alpha` is gone from the registry, so that the mode check follows a real rewrite.
+
+## Folded Tasks
+
+The following existing tasks have been folded into this task. Their requirements are incorporated in the description above. These references exist only for post-implementation cleanup.
+
+- **t2668** (`t2668_fix_hanging_remove_in_atomic_writes_test.md`)
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
