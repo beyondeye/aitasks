@@ -1,0 +1,51 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [codex_questions, codexcli, codeagent, shadow]
+gates: [risk_evaluated]
+anchor: 2281
+followup_kind: upstream_defect
+created_at: 2026-12-28 13:06
+updated_at: 2026-12-28 13:06
+---
+
+## Origin
+
+Spawned from t2649 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/lib/agent_prompt_patterns.py:377 — codex_mcp_form does not match the two-field form (choices with "Other") of Codex 0.179.0, whose footer has two rows, so the monitor does not flag that pane as waiting for the user`
+
+## Diagnostic context
+
+t2649 captured every form of the `aitask_questions` server in Codex 0.179.0, in a 60-column pane. It extended `codex_mcp_form` to the new one-field footer (`enter to submit | f6 to decline | esc to cancel`). A choice question with `allow_other` has two fields, and Codex gives such a form another footer. No Codex pattern matches this screen (checked against the patterns after t2649):
+
+```
+  Field 1/2 (2 required unanswered)
+  Server: aitask_questions
+
+  Pick or type
+  Blue:
+  Green:
+  Other: None of the listed options: type your own answer.
+  If you picked a listed option, enter a note or type none
+  to continue. If you picked Other, enter your own answer.
+
+  oth
+  Pick or type
+  › 1. Blue
+    2. Green
+    3. Other
+  enter to submit answer | ←/→ to navigate fields
+  f6 to decline | esc to cancel
+```
+
+The capture shows the first field only. The second field (the typed note or answer) was not captured, and neither was a wider pane, where the footer may be laid out differently.
+
+## Suggested fix
+
+Capture both fields in a narrow and a wide pane, then accept those footers in `codex_mcp_form` with the same structural anchors and negative controls as the one-field footer. `tests/test_prompt_detection.py`, `tests/test_workflow_phase.py` and `tests/test_shadow_approval.py` cover the pattern. Update "Monitor recognition" in `aidocs/codeagents/codex_questions.md`.
