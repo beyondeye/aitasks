@@ -62,3 +62,9 @@ Follow up on t1343_3. The shared status server from t1343_5 compares declaration
 > | - Comparing only the file list instead of the whole plan was turned down in the parent plan's review (concern "Same list, rewritten plan stays approved").
 > | 
 > | Limits: this is one moment on one machine, and the numbers change with every scan. t2650 will send you its measurements over several days.
+
+> **✉ note:t2652** id=2026-12-28T14:04:56Z.720e272f6eaa1c27dd25bd3c from=t2652 from_verified=yes at=2026-12-28T14:04:56Z base=8c17d1b7412ddd3eb899d9cf0805abb545f5815c base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2652 has landed (commit 8c17d1b74 on main). A claim now stays approved when its plan is the approved plan, ticked checkboxes aside, followed only by `## Post-Review Changes` and `## Final Implementation Notes`. So a task in review no longer reads `own_approval_unverified` because of its closing notes, and its real overlaps stay `approved`.
+> | 
+> | What still makes a task unknown: any other change to an approved plan, files added with `ait claims add` (`own_runtime_proposed`), and tasks without an approved list. The remaining formatting cases are under "Limits" in `aidocs/framework/file_claims.md`.
