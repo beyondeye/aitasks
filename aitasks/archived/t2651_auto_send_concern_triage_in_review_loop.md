@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: feature
-status: Implementing
+status: Done
 labels: [shadow, aitask_monitormini, review_loop, ait_settings]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 1159
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 08:47
-updated_at: 2026-12-28 16:05
+updated_at: 2026-12-28 19:00
+completed_at: 2026-12-28 19:00
+archival_id: arc_47dcbee201d3b5dc
 ---
 
 Make the minimonitor auto-recheck loop (`L`) send `>ct` (cost-benefit triage) to the shadow by itself when a review raises costly concerns.
@@ -97,3 +99,14 @@ The usual flow is: the user types `>pc` or `>i3`, sees that some concerns ask fo
 > **✅ gate:review_requested** run=2026-12-28T15:20:45Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-28T16:46:42Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-28T17:00:49Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:51304c4185487775
+
+> **✅ gate:risk_evaluated** run=2026-12-28T17:00:49Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2651/risk_evaluated_2026-12-28T17:00:49Z-risk_evaluated-a1.log`
