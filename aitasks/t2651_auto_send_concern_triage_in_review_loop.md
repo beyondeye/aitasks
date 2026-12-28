@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1159
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 08:47
-updated_at: 2026-12-28 08:48
+updated_at: 2026-12-28 16:05
 ---
 
 Make the minimonitor auto-recheck loop (`L`) send `>ct` (cost-benefit triage) to the shadow by itself when a review raises costly concerns.
@@ -71,3 +72,8 @@ The usual flow is: the user types `>pc` or `>i3`, sees that some concerns ask fo
 - **t1159_7** (refactor of `_service_review_loop` and the controller) edits the same code. Check at planning which lands first.
 - **t1159_6** (always-on status line) and **t1503** (non-convergence signal) show loop state and count rounds: a triage is not a round.
 - **t1650** (delta-scoped recheck, Postponed) and **t2485** (shadow capture off the tick) touch the same prompt and capture paths.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T14:05:51Z status=pass attempt=1 type=human
