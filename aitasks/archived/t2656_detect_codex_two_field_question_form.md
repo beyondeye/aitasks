@@ -97,3 +97,7 @@ Capture both fields in a narrow and a wide pane, then accept those footers in `c
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2656/risk_evaluated_2026-12-28T20:59:24Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T20:59:52Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_ca19ce8a8495f581
