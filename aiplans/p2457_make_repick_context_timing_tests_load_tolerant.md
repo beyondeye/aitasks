@@ -166,3 +166,40 @@ Then Step 9 (Post-Implementation): review, commit, archive t2457 (t2643 is folde
 ### Planned mitigations
 - timing: pre-phase | name: confirm_sweep_cause | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: inferred cause of the SweepTests flake | desc: Reproduce the unmodified SweepTests failure with a toggling .git and under starvation alone, before editing
 - timing: post-phase | name: check_shm_leftovers | type: test | priority: low | effort: low | inline_risk: low | added_complexity: low | addresses: fixtures outside the TMPDIR leftover guard | desc: Compare /dev/shm and /var/tmp before and after the runs and fix any leftover directory
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-27 22:25)
+- **Requested by user:** three review concerns on `tests/test_repick_context.py`: `run_stalled` could retry an unexpected publish timeout and accept a two-stall run in which only publish stalled; the sweep deadline test no longer checked the requested value; the `at_stall` watcher thread could outlive its attempt.
+- **Changes made:** All three were valid and are fixed.
+  - `run_stalled` tracks the requested stalls and what each child did. It retries only a requested stall that was missed, fails at once on a timeout with no stall requested or on a child that finished despite one, and returns a result only when every requested stall was seen.
+  - In the build-only test, publish gets `LONG_BUDGET` more in reserve and budget alike, so the build deadline is unchanged. The both-slow budget is unchanged. The elapsed bound was dropped from the build-only test, where it can no longer catch anything; the both-slow test keeps it.
+  - Beyond the request: in publish-only runs the unstalled build's deadline lies past the budget. Otherwise the new "no retry" rule would turn a slow, healthy build into a failure under load. A slow build now costs publish its time, which is a missed requested stall.
+  - Found while rereading the fix: a missed build leaves publish with `no_content`, so publish finishes without reaching its stall. That stays a retry (the build missed a requested stall), not a failure; reproduced with a slowed capture stage before and after.
+  - A deterministic test checks that the requested deadline (and the default) reaches `setitimer`; the real alarm test stays.
+  - A watcher still alive after its join fails the test, with a control.
+- **Files affected:** `tests/test_repick_context.py`, `aidocs/framework/testing_conventions.md`
+- **Concern resolutions:** 1 fixed (`Base.run_stalled`, controls in `test_run_stalled_retries_only_a_missed_stall`; the retry rule in `testing_conventions.md` updated to match); 2 fixed (`test_requested_deadline_reaches_the_timer`); 3 fixed (`run_stalled`, `test_run_stalled_refuses_a_callback_that_outlives_its_try`)
+
+### Change Request 2 (2026-12-28 08:58)
+- **Requested by user:** after a missed build, `run_stalled` accepted every finished publish, so a crashed publisher was retried away.
+- **Changes made:** valid, fixed. After a missed build, a publish that finishes must have answered exactly `NOT_PUBLISHED:no_content`; anything else fails the test at once. The same rule covers the build-only test, which had the same gap. Controls: crash and another refusal after a missed build, with two stalls and with the build stall alone; both legitimate retries kept. Reproduced through the real `prepare_context` with a slowed capture stage and a publisher that exits without output: both tests passed before, both fail after.
+- **Files affected:** `tests/test_repick_context.py`
+- **Concern resolutions:** 1 fixed (`Base.run_stalled`); the retry rule in `testing_conventions.md` already says this and needed no edit
+
+### Change Request 3 (2026-12-28 10:10)
+- **Requested by user:** after a missed build, a publish that could not be started (`error:OSError`) bypassed the output check and was retried away.
+- **Changes made:** valid, fixed by inverting the rule instead of adding another exception. A try is repeated only when the coordinator's own reason is one the missed stall explains: `publish_timeout` for a missed publish; `not_claimed` or `no_content` for a missed build. This replaces the output check of change request 2. An error in `at_stall` is now always raised, because a retry could hide it in the same way. The helper's control test runs the real `prepare_context` with only the children scripted, so the reasons are the real ones. Reproduced before and after with a slowed capture stage and a first publish spawn that raises.
+- **Files affected:** `tests/test_repick_context.py`, `aidocs/framework/testing_conventions.md`
+- **Concern resolutions:** 1 fixed (`Base.run_stalled`; the retry rule in `testing_conventions.md` updated to match)
+
+## Final Implementation Notes
+- **Actual work done:** All plan steps, test and doc files only; no product code changed. Store fixtures prefer `/dev/shm` and `/var/tmp`; injected-stall tests go through `Base.run_stalled`; the other waits are hang guards; ordering uses events instead of sleeps. The pre-phase check confirmed the inferred sweep cause: a toggling `.git` failed the unmodified test 12 of 25 times (all `store_in_repo`), CPU starvation alone 0 of 8. The post-phase check found no leftover directory from a passing run.
+- **Verification:** With `.git` toggling, the old module failed 18-21 tests in each of 3 runs and the new one passes. On one overloaded CPU the old selected tests failed 2 of 2, the new ones pass with 14 and 20 busy loops. Deliberate bugs in the module (fresh publish budget, token ignored, late capture, no kept cleanup, sweep lock ignored, no or wrong sweep deadline) and in the helper are all caught. Three full Python suite runs passed on the version before the first review; runs 2 and 3 on its final files. One full run after change request 1 had 92 failures, all in `test_sitrep_*`, from another session's uncommitted store format change landing mid-run; those modules pass on `main` plus only this task's files. After change requests 2 and 3 only the module and its importer `tests/test_agent_restore.py` were rerun (265 passed).
+- **Deviations from plan:** The retry rule is stricter than planned (see Post-Review Changes): a wrong result with another cause fails the test at once, and a result counts only when every requested stall was seen. The build-only test has no elapsed bound; the both-slow test keeps it.
+- **Files added during implementation:** `tests/test_prior_session_context_procedure.sh` (the other session's edits had landed, so plan step 6 applied)
+- **Issues encountered:** A killed control run left one directory in `/dev/shm`; it was inspected and removed.
+- **Key decisions:** The retry rule lists the coordinator results a missed stall explains (`publish_timeout`; `not_claimed` or `no_content` for a build) instead of listing bad outcomes. In publish-only runs the build deadline lies past the budget, so a slow healthy build shows up as a missed publish stall.
+- **Documentation review:** `aidocs/framework/testing_conventions.md`: level=findings:1, prose=findings:1, reader=not-run(untagged), claims=ok. Unresolved: no `depth` field (left as is: none of the 40 `aidocs/framework` pages has one); em dash connectors in sections this task did not touch (left as is: older text outside this task).
+- **Upstream defects identified:**
+  - `tests/test_agent_restore.py:2999 — TestContextBuildDeadline allows only 0.6 s over the build budget (BOUND = CONTEXT_BUILD_BUDGET + 0.6), a fixed wall-clock slack that a loaded host could exceed; not seen failing`
