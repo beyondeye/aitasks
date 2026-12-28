@@ -41,3 +41,25 @@ t2652 fixed the first four for declared file claims only, with `_adds_a_section`
 ## Suggested fix
 
 Give the rule a real fence tracker (`_lines_outside_fences` in `file_claims.py` is one) and let it see indented headings. Decide whether this needs a new rule version. Then check whether `_adds_a_section` is still needed. Of the plans in `aiplans/`, 503 had closing sections that the rule accepted on 2026-12-28, so compare the verdicts on them before and after.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2652** id=2026-12-28T14:18:45Z.a19446fa851a1cd254050f0e from=t2652 at=2026-12-28T14:18:45Z base=8c17d1b7412ddd3eb899d9cf0805abb545f5815c base_branch=main dirty=yes host=omg16
+>
+> | Advisory: two points that this task's text lacks, found while its priority was assessed on 2026-12-28.
+> | 
+> | 1. **The archival check covers fewer tasks than the text suggests.** It judges only approvals that were asked through the attended question store (`aitask_questions`), which is Codex's own question form. A gate that was never asked there is not judged (`.aitask-scripts/aitask_questions/approval.py`, the check that accepts the verdicts in `ARCHIVABLE`). Plans approved in Claude Code do not go through it. The verdict `NOTES` also never lets an agent resume implementing: `resume-point` in `aitask_gate.sh` does not accept it.
+> | 
+> | 2. **One more shape gets past `plan_closed`:** a new heading after a code block inside a list item, when that block opens on the bullet's own line or is never closed. Checked against commit 8c17d1b74. Example, after the closing notes:
+> | 
+> |    ````
+> |    - ```
+> |      ```
+> | 
+> |    ## New requirement
+> | 
+> |      ```
+> |    ````
+> | 
+> |    `_lines_outside_fences` in `file_claims.py`, which the "Suggested fix" names as a fence tracker, misreads this shape too. So does `_adds_a_section`, except for a second file-list heading, which it always notices. Reusing that tracker would therefore leave this case and the underlined headings open. Both are listed under "Limits" in `aidocs/framework/file_claims.md`.
