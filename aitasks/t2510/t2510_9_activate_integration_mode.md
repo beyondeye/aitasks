@@ -1,14 +1,14 @@
 ---
 priority: medium
 effort: medium
-depends: [t2510_8, t2510_12, 2616]
+depends: [t2510_8, t2510_12, 2616, 2663]
 issue_type: feature
 status: Ready
 labels: [task-workflow]
 gates: [risk_evaluated]
 anchor: 600
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-23 09:10
+updated_at: 2026-12-28 17:43
 ---
 
 ## Context
