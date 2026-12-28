@@ -63,3 +63,7 @@ Compare with the handler that was in place before the call instead of with `defa
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2639/risk_evaluated_2026-12-28T09:44:23Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T09:44:48Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_14518919d91f5f6d
