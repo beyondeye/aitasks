@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 15:14
-updated_at: 2026-12-28 15:17
+updated_at: 2026-12-28 17:26
 ---
 
 ## Origin
@@ -36,3 +37,8 @@ The Codex merge handles the same situation: `apply_codex_config` runs inside an 
 ## Suggested fix
 
 Guard the merge like the Codex one: on failure, warn with the file name, leave `opencode.json` unchanged and let setup go on. The function also writes the result with a plain `echo … > "$dest_file"`. Check whether a failed write there needs the same treatment. `tests/test_codex_edit_capture_setup.sh` has a case with a malformed `opencode.json` that can serve as a starting point; it accepts any exit status today.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T15:26:55Z status=pass attempt=1 type=human
