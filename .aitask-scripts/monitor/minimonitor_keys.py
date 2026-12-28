@@ -474,6 +474,8 @@ KEY_HELP: tuple[HelpEntry, ...] = (
     HelpEntry(("toggle_review_loop",), "Auto-recheck loop",
               "Arms or disarms the loop: once the followed agent settles after "
               "real work, minimonitor asks the shadow for a fresh review round. "
+              "When a review raises costly concerns it also asks for a cheaper "
+              "triage (>ct), unless that is off in 'ait settings'. "
               "A status line shows the loop's state while it is armed."),
     # Source: reference.md — "Keyboard shortcuts" (`?` row)
     HelpEntry(("open_shortcuts_editor",), "Rebind keys",

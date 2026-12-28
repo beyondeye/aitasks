@@ -3158,6 +3158,18 @@ def window_companion_pane(pane: str) -> str | None:
 DEFAULT_SHADOW_PANE_WIDTH = 60
 
 
+def tmux_bool_setting(value: object, default: bool) -> bool:
+    """A true/false value of the ``tmux`` section, as YAML read it.
+
+    A quoted ``"false"`` or ``"true"`` counts as the word it spells. Anything
+    else that is not a bool is ``default``. The settings screen shows its rows
+    through this, so a program that reads its value the same way does what the
+    screen says.
+    """
+    word = str(value).lower()
+    return word == "true" if word in ("true", "false") else default
+
+
 def shadow_pane_width_setting(tmux_cfg) -> int:
     """`tmux.shadow_pane_width` exactly as the shadow launch reads it.
 

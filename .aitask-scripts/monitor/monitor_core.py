@@ -21,6 +21,7 @@ import contextlib
 import enum
 import hashlib
 import fnmatch
+import math
 import os
 import re
 import secrets
@@ -75,6 +76,7 @@ from agent_launch_utils import (  # noqa: E402
     shadow_pane_width_setting,
     switch_client_to_pane,
     switch_to_pane_anywhere,
+    tmux_bool_setting,
     tmux_session_scope_target,
     tmux_window_target,
     unique_window_name,
@@ -1202,6 +1204,19 @@ def compute_block_age_staleness(
     if last_change_wall is None:
         return BlockAge(True, None, epoch, None)
     return BlockAge(True, last_change_wall > epoch + eps, epoch, last_change_wall)
+
+
+def evidenced_read(stale: bool | None, analyzed_at: float | None) -> bool | None:
+    """Read recency for a caller that ACTS on "the shadow has read this".
+
+    :func:`compute_shadow_staleness` also answers ``False`` when a warning has
+    nothing to go on: a shadow that never recorded a read, or a stamp such as
+    ``nan`` or ``inf`` that is no time. That suits a banner. It is no proof of a
+    read, so here it is ``None``.
+    """
+    if stale is False and (analyzed_at is None or not math.isfinite(analyzed_at)):
+        return None
+    return stale
 
 
 def combine_staleness(read: bool | None, block: BlockAge) -> bool | None:
@@ -5347,6 +5362,15 @@ def load_project_tmux_config(project_root: Path) -> dict:
     except Exception:
         pass
     return {}
+
+
+def shadow_loop_auto_triage_setting(tmux_config: "dict | None") -> bool:
+    """``tmux.shadow_loop_auto_triage``: whether the auto-recheck loop also asks
+    for a triage of a costly review. On unless the project set ``false``.
+    """
+    value = (tmux_config.get("shadow_loop_auto_triage")
+             if isinstance(tmux_config, dict) else None)
+    return tmux_bool_setting(value, True)
 
 
 # -- Launched helper panes (shadow, scratchpad) ---------------------------------

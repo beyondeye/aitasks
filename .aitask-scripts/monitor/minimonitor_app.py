@@ -57,6 +57,11 @@ from monitor.tmux_monitor import (  # noqa: E402
 # a rule the classifier did not use.
 from monitor.monitor_core import agent_display_name  # noqa: E402
 from monitor.monitor_core import spawn_scratchpad  # noqa: E402  (t2073_4)
+from monitor.monitor_core import (  # noqa: E402
+    BlockAge,
+    evidenced_read,
+    shadow_loop_auto_triage_setting,
+)
 # The one "does this pane keep the window alive?" classifier (bound helpers,
 # companions, frozen-first) — rung 2 of `_find_sibling_pane_id` is a call site
 # of it rather than a local copy of the rule (t1388, t2073_3).
@@ -119,10 +124,12 @@ from monitor.monitor_shared import (  # noqa: E402
 )
 from monitor.concern_parser import (  # noqa: E402
     block_head_truncated, block_region, build_clipboard_payload,
-    contains_block_evidence,
-    has_concern_block, has_invalid_round_header, is_metadata_only_block,
+    contains_block_evidence, costly_round,
+    has_concern_block, has_invalid_round_header, is_complete_block,
+    is_metadata_only_block, is_triage_block,
     needs_addressing,
-    parse_block_meta, parse_concerns, unrecovered_markers,
+    parse_block_meta, parse_concerns, parse_reviewed_at_epoch, round_identity,
+    unrecovered_markers,
 )
 from monitor.desync_summary import (  # noqa: E402
     # The blocking `get_desync_summary` is deliberately NOT imported here
@@ -6403,6 +6410,38 @@ class MiniMonitorApp(
             self._loop_stale_false_pending = True
             self._loop_stale_false_pair = (followed_pane, shadow_pane)
 
+    async def _measure_recency(
+        self, snap: PaneSnapshot, shadow_pane: str
+    ) -> ReadRecency:
+        """Read recency as of now, for a caller the stored verdict cannot serve.
+
+        The stored one is refreshed every other tick and keeps its last answer
+        through failed reads. Nothing is stored here; ``stale`` is ``None`` when
+        the answer cannot be read.
+        """
+        stale, analyzed_at = await compute_shadow_staleness(
+            self._monitor, shadow_pane, snap.pane.pane_id,
+            self._shadow_freshness_eps())
+        return ReadRecency(stale, analyzed_at, snap.pane.pane_id, shadow_pane)
+
+    def _block_age_for(self, snap: PaneSnapshot, capture_text: str) -> BlockAge:
+        """How the block on screen compares with the followed pane's last change.
+
+        No tmux traffic: ``get_last_change_wall`` is an in-process lookup.
+        """
+        # Cost gate, mirroring the one inside `compute_shadow_staleness`: with
+        # no block on the pane there is no age to compare, so do not query the
+        # followed pane's last-change at all.
+        last_change = None
+        monitor = self._monitor
+        if (contains_block_evidence(capture_text) and monitor is not None
+                and hasattr(monitor, "get_last_change_wall")):
+            with contextlib.suppress(Exception):
+                last_change = monitor.get_last_change_wall(snap.pane.pane_id)
+        return compute_block_age_staleness(
+            capture_text, last_change, self._shadow_freshness_eps()
+        )
+
     def _refresh_shadow_stale_banner(
         self, snap: PaneSnapshot, shadow_pane: str, capture_text: str
     ) -> None:
@@ -6427,18 +6466,7 @@ class MiniMonitorApp(
         """
         # Keyed read (t2449): a banner never shows another shadow's verdict.
         recency = self._recency_for(snap.pane.pane_id, shadow_pane)
-        # Cost gate, mirroring the one inside `compute_shadow_staleness`: with
-        # no block on the pane there is no age to compare, so do not query the
-        # followed pane's last-change at all.
-        last_change = None
-        monitor = self._monitor
-        if (contains_block_evidence(capture_text) and monitor is not None
-                and hasattr(monitor, "get_last_change_wall")):
-            with contextlib.suppress(Exception):
-                last_change = monitor.get_last_change_wall(snap.pane.pane_id)
-        age = compute_block_age_staleness(
-            capture_text, last_change, self._shadow_freshness_eps()
-        )
+        age = self._block_age_for(snap, capture_text)
         self._record_banner_staleness(
             snap, shadow_pane, capture_text, age,
             combine_staleness(recency.stale, age),
@@ -6648,6 +6676,17 @@ class MiniMonitorApp(
     _loop_publisher: "LoopStatePublisher | None" = None
     _loop_pair: "tuple[str, str] | None" = None   # (followed, shadow) pane ids
 
+    # -- Automatic triage (`>ct`) of a costly review ----------------------------
+    #: The setting as read when the loop was armed.
+    _loop_auto_triage: bool = False
+    #: Set only when the screen could not be read at arming: a review counts as
+    #: new only when it was made after this wall time.
+    _loop_triage_since: "float | None" = None
+    #: The review round a standing triage hold is about; None for a recheck's.
+    _loop_hold_round: "tuple[int, str] | None" = None
+    #: The review round the open concern picker shows.
+    _concern_pick_round: "tuple[int, str] | None" = None
+
     def _spawn_loop_publication(self, coro) -> None:
         self.run_worker(coro, exclusive=False, exit_on_error=False,
                         group="loop-publication")
@@ -6779,7 +6818,7 @@ class MiniMonitorApp(
         self._loop_shadow_hash = None
         self._loop_shadow_hash_streak = 0
         self._loop_shadow_settle_until = None
-        self._loop_hold_reason = None
+        self._clear_loop_hold()
         self._set_loop_banner("")
         self._sync_loop_publication()
 
@@ -6798,7 +6837,8 @@ class MiniMonitorApp(
                     severity="warning", markup=False)
 
     def _loop_hold(self, reason_code: str, *,
-                   detail: dict | None = None, live: bool = True) -> None:
+                   detail: dict | None = None, live: bool = True,
+                   triage_round: "tuple[int, str] | None" = None) -> None:
         """Visible, non-fatal hold: the delivery was vetoed, the loop lives.
 
         t1525 chose a *visible* auto-disarm over a *silent* hold, so the
@@ -6806,7 +6846,8 @@ class MiniMonitorApp(
 
         **Edge-triggered on the reason.** The loop holds for many ticks by
         design, so toasting and recording on every tick would bury the signal
-        under its own repetition. Only a CHANGE of reason surfaces. Recovery
+        under its own repetition. Only a CHANGE of reason surfaces, and only a
+        change of reason or of the kind of request is recorded. Recovery
         clears ``_loop_hold_reason``, so the same reason recurring later is a
         new edge and does surface again — edge-triggering must not permanently
         swallow a reason it has seen once.
@@ -6816,9 +6857,18 @@ class MiniMonitorApp(
         event is recorded and nothing else is touched. Each superseded
         delivery returns once, so its record needs no edge-trigger. A failed
         record is still reported.
+
+        ``triage_round``: the review a withheld triage was for. It lets
+        :meth:`_retire_triage_hold` end the hold when that review is settled,
+        and is kept current even when the reason repeats: the same reason may
+        first stop a recheck and then a triage. The second is a hold of its
+        own and is recorded; its line and toast would only repeat the first.
         """
+        same_reason = live and self._loop_hold_reason == reason_code
         if live:
-            if self._loop_hold_reason == reason_code:
+            same_kind = (self._loop_hold_round is None) == (triage_round is None)
+            self._loop_hold_round = triage_round
+            if same_reason and same_kind:
                 return
             self._loop_hold_reason = reason_code
 
@@ -6841,7 +6891,7 @@ class MiniMonitorApp(
             self.notify(f"Auto-recheck loop holding: {message} (not recorded)",
                         severity="warning")
             return
-        if not banner:
+        if same_reason or not banner:
             # A hold with no banner is a normal lifecycle event, not a fault —
             # a user pressing `L` mid-delivery supersedes it, and scolding them
             # for a state they caused is precisely the false message t1606
@@ -6854,6 +6904,113 @@ class MiniMonitorApp(
     def _clear_loop_hold(self) -> None:
         """Recovery: the loop is no longer holding for a vetoed delivery."""
         self._loop_hold_reason = None
+        self._loop_hold_round = None
+
+    # -- Automatic triage of a costly review -----------------------------------
+
+    def _modal_open(self) -> bool:
+        # Unmounted apps (unit tests) have an empty screen stack; treat that
+        # as "no modal" rather than crashing the service.
+        try:
+            return isinstance(self.screen, ModalScreen)
+        except Exception:
+            return False
+
+    def _loop_triage_round(
+        self, snap: PaneSnapshot | None, shadow_pane: str | None,
+        text: str | None, recency: ReadRecency | None = None,
+    ) -> "tuple[int, str] | None":
+        """The review on screen when the armed loop may ask for its triage.
+
+        The setting is on, the review is costly (``costly_round``) and it is
+        provably current. "Current" is the *combined* verdict: while a recheck
+        runs, the shadow has already re-read the agent and the old review is
+        still on screen, so read recency alone would accept it. It must also
+        rest on a recorded read (``evidenced_read``): a recent block does not
+        show that the shadow read the agent. ``recency`` replaces the stored
+        verdict for a caller that just measured one.
+
+        This runs on every tick, so the scan of the whole block comes last: a
+        settled or outdated review never gets that far.
+        """
+        if not (self._loop_auto_triage and text and snap and shadow_pane):
+            return None
+        identity = round_identity(text)
+        if identity is None or self._review_loop.round_handled(identity):
+            return None
+        if recency is None:
+            recency = self._recency_for(snap.pane.pane_id, shadow_pane)
+        if combine_staleness(
+                evidenced_read(recency.stale, recency.analyzed_at),
+                self._block_age_for(snap, text)) is not False:
+            return None
+        if self._loop_triage_since is not None:
+            reviewed = parse_reviewed_at_epoch(identity[1])
+            if reviewed is None or reviewed <= self._loop_triage_since:
+                return None
+        return costly_round(text)
+
+    async def _triage_still_current(
+        self, snap: PaneSnapshot | None, shadow_pane: str, text: str | None,
+    ) -> bool:
+        """One fresh reading of the combined verdict, for a reserved triage.
+
+        The stored recency keeps its last verdict through failed reads, so an
+        old ``False`` can outlive the fact. Only an explicit ``False`` measured
+        now, from a recorded read, authorises the write.
+        """
+        if snap is None or not text:
+            return False
+        recency = await self._measure_recency(snap, shadow_pane)
+        return combine_staleness(
+            evidenced_read(recency.stale, recency.analyzed_at),
+            self._block_age_for(snap, text)) is False
+
+    def _triage_withdrawn(
+        self, triage_round: "tuple[int, str] | None"
+    ) -> bool:
+        """True when the user took a reserved triage's review into their own
+        hands: the picker (or another dialog) is open, or the round is settled.
+
+        Synchronous, so nothing separates the answer from the key it guards.
+        """
+        return triage_round is not None and (
+            self._modal_open() or self._review_loop.round_handled(triage_round))
+
+    def _retire_triage_hold(
+        self, snap: PaneSnapshot | None, shadow_pane: str | None,
+        text: str | None, shadow_reading: str,
+    ) -> None:
+        """End a standing triage hold once there is nothing left to deliver.
+
+        A recheck's hold ends when its delivery lands, which always comes. A
+        triage may never be tried again: its round was settled, a newer review
+        replaced it, or the agent moved on. When the request text may still be
+        in the composer, the hold also waits for the composer to read as empty
+        or working, so a leftover ``>ct`` stays reported.
+        """
+        held = self._loop_hold_round
+        if held is None or snap is None or not shadow_pane:
+            return
+        over = self._review_loop.round_handled(held)
+        if not over and text:
+            shown = round_identity(text)
+            over = (shown is not None and shown != held) or combine_staleness(
+                self._recency_for(snap.pane.pane_id, shadow_pane).stale,
+                self._block_age_for(snap, text)) is True
+        if not over:
+            return
+        if (self._loop_hold_reason in review_loop.HOLDS_WITH_TEXT
+                and shadow_reading not in (review_loop.SHADOW_READY,
+                                           review_loop.SHADOW_WORKING)):
+            return
+        self._clear_loop_hold()
+
+    def _triage_pending_on_screen(self, text: str | None) -> bool:
+        """The review whose triage was sent is still the newest block."""
+        sent = self._review_loop.last_triage_round
+        return (sent is not None and bool(text)
+                and round_identity(text) == sent and not is_triage_block(text))
 
     def _apply_shadow_settle_latch(self, state: str,
                                    shadow_ready: bool | None) -> bool | None:
@@ -6927,7 +7084,7 @@ class MiniMonitorApp(
         ctrl = self._review_loop
         if ctrl.armed:
             ctrl.disarm()
-            self._loop_hold_reason = None
+            self._clear_loop_hold()
             self._set_loop_banner("")
             self._sync_loop_publication()
             self.notify("Auto-recheck loop disarmed")
@@ -6968,6 +7125,11 @@ class MiniMonitorApp(
                 f"loop supports {supported}",
                 severity="warning", markup=False)  # agent key (t2017)
             return
+        # Read once per arming, so a change in `ait settings` applies at the
+        # next `L`.
+        auto_triage = shadow_loop_auto_triage_setting(
+            load_project_tmux_config(self._project_root))
+        pressed_at = time.time()
         ok, shadow_pane, shadow_command, shadow_pid = (
             await find_shadow_pane_info_async(
                 self._monitor, snap.pane.pane_id))
@@ -6981,12 +7143,26 @@ class MiniMonitorApp(
                 "Auto-recheck unavailable: no shadow pane — press 'e' to "
                 "launch one", severity="warning")
             return
+        armed_gen = ctrl.generation
+        # The review already on screen counts as seen. Read it before the slow
+        # lookup below, so one that completes meanwhile still counts as new.
+        # With the triage off, arming costs no extra read.
+        seen_round, triage_since = None, None
+        if auto_triage:
+            seen_text = await capture_shadow_text(shadow_pane)
+            if ctrl.armed or ctrl.generation != armed_gen:
+                return  # as below: the lifecycle moved while we were reading
+            if seen_text is None or block_head_truncated(seen_text):
+                triage_since = pressed_at
+            elif is_complete_block(seen_text):
+                seen_round = round_identity(seen_text)
+                if seen_round is None:
+                    triage_since = pressed_at
         # Two-rung resolution, off the event loop (t1509). Rung 1 alone can
         # never answer `codex`: it installs as a node wrapper, so the pane
         # reports `node`. The lookup shells out to pgrep+ps (2s cap each) on a
         # cache miss, so it must not run on the Textual loop — the async
         # refresh path already offloads the same call (`_classify_batch`).
-        armed_gen = ctrl.generation
         shadow_key = await self._resolve_shadow_agent_key(
             shadow_command, shadow_pid, shadow_pane)
         if ctrl.armed or ctrl.generation != armed_gen:
@@ -7031,7 +7207,9 @@ class MiniMonitorApp(
                 recency = ReadRecency(
                     stale, analyzed_at, snap.pane.pane_id, shadow_pane)
                 self._shadow_read_recency = recency
-        ctrl.arm(pending_work=(recency.stale is True))
+        ctrl.arm(pending_work=(recency.stale is True), handled_round=seen_round)
+        self._loop_auto_triage = auto_triage
+        self._loop_triage_since = triage_since
         self._loop_stale_false_pending = False  # pre-arm state, not ours
         self._loop_stale_false_pair = None
         # Seed the classifier baseline from the arm-time snapshot (review
@@ -7048,7 +7226,7 @@ class MiniMonitorApp(
         # previous lifecycle, and the edge-trigger would suppress the real
         # hold when it recurred.
         self._loop_shadow_settle_until = None
-        self._loop_hold_reason = None
+        self._clear_loop_hold()
         # Nor the previous lifecycle's IDENTITIES. `_note_loop_identity` only
         # overwrites non-empty values — deliberately, so a tick that cannot
         # re-resolve the shadow does not erase what the last one knew — but
@@ -7176,6 +7354,7 @@ class MiniMonitorApp(
         # this is the loop's one extra tmux read per tick). `lifecycle_gen` was
         # snapshotted above, before the first await.
         shadow_ready: bool | None = None
+        shadow_reading = review_loop.SHADOW_UNKNOWN
         raw_tail: str | None = None
         if shadow_ok and shadow_pane:
             raw_tail = await capture_raw_tail(self._monitor, shadow_pane)
@@ -7195,15 +7374,11 @@ class MiniMonitorApp(
                            and self._loop_shadow_hash_streak >= 1)
             shadow_ready = review_loop.shadow_prompt_ready(
                 raw_tail, shadow_key, hash_stable)
+            shadow_reading = review_loop.shadow_state(raw_tail, shadow_key)
             shadow_ready = self._apply_shadow_settle_latch(
-                review_loop.shadow_state(raw_tail, shadow_key), shadow_ready)
+                shadow_reading, shadow_ready)
 
-        # Unmounted apps (unit tests) have an empty screen stack; treat that
-        # as "no modal" rather than crashing the service.
-        try:
-            modal_open = isinstance(self.screen, ModalScreen)
-        except Exception:
-            modal_open = False
+        modal_open = self._modal_open()
         # Deliver a False the recency writer recorded between committed
         # ticks (review round 4): the controller must observe every recorded
         # transition or a FIRED state can wedge. Consumed exactly once, on a
@@ -7261,6 +7436,15 @@ class MiniMonitorApp(
                     modal_open=modal_open,
                     now=now_mono,
                 )
+        triage_pane = shadow_pane if shadow_ok else None
+        if (self._loop_auto_triage and tick_text
+                and is_triage_block(tick_text)):
+            # A triage on screen settles its round, whoever asked for it. It
+            # carries the round of the review it triages.
+            triaged = round_identity(tick_text)
+            if triaged is not None:
+                ctrl.mark_round_handled(triaged)
+        self._retire_triage_hold(snap, triage_pane, tick_text, shadow_reading)
         action = ctrl.tick(
             agent_present=agent_presence,
             shadow_present=(None if not shadow_ok else bool(shadow_pane)),
@@ -7270,6 +7454,7 @@ class MiniMonitorApp(
             shadow_ready=shadow_ready,
             modal_open=modal_open,
             now=time.monotonic(),
+            triage_round=self._loop_triage_round(snap, triage_pane, tick_text),
         )
 
         if action == review_loop.ACTION_AUTO_DISARM:
@@ -7280,12 +7465,15 @@ class MiniMonitorApp(
             self._loop_auto_disarm()
             return
 
-        if action == review_loop.ACTION_FIRE:
+        if action in (review_loop.ACTION_FIRE, review_loop.ACTION_TRIAGE):
             token = ctrl.delivery_token
+            triage_round = ctrl.reserved_triage_round
+            delivery = ctrl.delivery_kind
             self._sync_loop_publication()
             outcome, reason = await self._fire_shadow_recheck(
-                shadow_pane, snap, shadow_key, raw_tail, tick_text, token)
-            detail = self._loop_delivery_detail
+                shadow_pane, snap, shadow_key, raw_tail, tick_text, token,
+                triage_round=triage_round)
+            detail = {**self._loop_delivery_detail, "delivery": delivery}
             if outcome == "sent":
                 # Recovery: a delivery landed, so any standing hold is over —
                 # but only THIS lifecycle's. A non-BUSY post-Enter read returns
@@ -7294,7 +7482,10 @@ class MiniMonitorApp(
                 # and the hold reason now belongs to the fresh lifecycle —
                 # clearing it would drop its banner and re-fire its
                 # edge-triggered record (t2009).
-                if ctrl.confirm_fire(token, time.monotonic()):
+                landed = (ctrl.confirm_fire(token, time.monotonic())
+                          if triage_round is None
+                          else ctrl.confirm_triage(token))
+                if landed:
                     self._clear_loop_hold()
             elif outcome == "not_ready":
                 # The delivery was vetoed but nothing is broken — abort back
@@ -7310,7 +7501,8 @@ class MiniMonitorApp(
                 # banner-less HOLD_DELIVERY_SUPERSEDED would blank that
                 # lifecycle's banner (t2009).
                 live = ctrl.abort_fire(token)
-                self._loop_hold(reason, detail=detail, live=live)
+                self._loop_hold(reason, detail=detail, live=live,
+                                triage_round=triage_round)
             else:  # transport failure — never leave the loop armed (hardening 1)
                 # Every "failed" lands here and disarms, with no lifecycle
                 # check — which is why the delivery methods re-check the token
@@ -7336,6 +7528,8 @@ class MiniMonitorApp(
                 review_loop.loop_hold_banner(self._loop_hold_reason))
         elif ctrl.holding_for_shadow:
             self._set_loop_banner("⟳ waiting for shadow to settle")
+        elif self._triage_pending_on_screen(tick_text):
+            self._set_loop_banner("⟳ triage sent — waiting for shadow")
         else:
             self._set_loop_banner("⟳ auto-recheck ARMED")
         self._sync_loop_publication()
@@ -7343,8 +7537,14 @@ class MiniMonitorApp(
     async def _fire_shadow_recheck(
         self, shadow_pane: str, snap: PaneSnapshot | None, shadow_key: str,
         tick_raw_tail: str | None, tick_text: str | None, token,
+        triage_round: "tuple[int, str] | None" = None,
     ) -> tuple[str, str]:
         """Verified delivery into the SHADOW pane.
+
+        Types the recheck prompt or, with ``triage_round`` set, the ``>ct`` for
+        that review. Every guard below is shared. A triage adds two checks that
+        can only refuse: the review must read as current once more, and the user
+        must not have taken it into the picker.
 
         Returns ``('sent' | 'not_ready' | 'failed', detail)``. Receives no
         followed pane id — structurally incapable of writing the followed
@@ -7369,6 +7569,16 @@ class MiniMonitorApp(
         """
         ctrl = self._review_loop
         self._loop_delivery_detail = {}
+        if triage_round is not None:
+            # First, because it can take seconds. The capture below is what
+            # proves that nobody typed into the composer meanwhile, so nothing
+            # slow may come between that capture and the write.
+            current = await self._triage_still_current(
+                snap, shadow_pane, tick_text)
+            if not ctrl.delivery_valid(token):
+                return "not_ready", review_loop.HOLD_DELIVERY_SUPERSEDED
+            if not current:
+                return "not_ready", review_loop.HOLD_TRIAGE_NOT_CURRENT
         fresh = await capture_raw_tail(self._monitor, shadow_pane)
         if not ctrl.delivery_valid(token):
             return "not_ready", review_loop.HOLD_DELIVERY_SUPERSEDED
@@ -7399,18 +7609,8 @@ class MiniMonitorApp(
         ready = review_loop.shadow_prompt_ready(fresh, shadow_key, hash_stable)
         if self._apply_shadow_settle_latch(state, ready) is not True:
             return "not_ready", review_loop.HOLD_SHADOW_NOT_SETTLED
-        meta = parse_block_meta(tick_text) if tick_text else None
-        expected_round = (meta.round + 1) if meta else None
-        phase = None
-        if snap is not None:
-            with contextlib.suppress(Exception):
-                task_id = self._task_cache.get_task_id_for_pane(snap.pane)
-                if task_id:
-                    info = self._task_cache.get_task_info(
-                        task_id, snap.pane.session_name)
-                    if info is not None:
-                        phase = self._phase_for_snap(snap, info).phase
-        prompt = review_loop.compose_recheck_prompt(phase, expected_round)
+        prompt = (review_loop.TRIAGE_PROMPT if triage_round is not None
+                  else self._compose_recheck(snap, tick_text))
         monitor = self._monitor
         if monitor is None:
             return "failed", review_loop.DISARM_NO_MONITOR
@@ -7455,16 +7655,36 @@ class MiniMonitorApp(
             return "not_ready", review_loop.HOLD_SHADOW_MODE_UNREADABLE
         if in_mode:
             return "not_ready", review_loop.HOLD_SHADOW_IN_MODE
+        if self._triage_withdrawn(triage_round):
+            return "not_ready", review_loop.HOLD_TRIAGE_WITHDRAWN
         if not monitor.send_keys(shadow_pane, prompt, literal=True):
             return "failed", review_loop.DISARM_PROMPT_WRITE_FAILED
         return await self._submit_shadow_prompt(
-            monitor, shadow_pane, shadow_key, prompt, token, identity)
+            monitor, shadow_pane, shadow_key, prompt, token, identity,
+            triage_round=triage_round)
+
+    def _compose_recheck(
+        self, snap: PaneSnapshot | None, tick_text: str | None
+    ) -> str:
+        """The recheck prompt for the followed agent's phase and next round."""
+        meta = parse_block_meta(tick_text) if tick_text else None
+        expected_round = (meta.round + 1) if meta else None
+        phase = None
+        if snap is not None:
+            with contextlib.suppress(Exception):
+                task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+                if task_id:
+                    info = self._task_cache.get_task_info(
+                        task_id, snap.pane.session_name)
+                    if info is not None:
+                        phase = self._phase_for_snap(snap, info).phase
+        return review_loop.compose_recheck_prompt(phase, expected_round)
 
     async def _submit_shadow_prompt(
         self, monitor, shadow_pane: str, shadow_key: str, prompt: str, token,
-        identity,
+        identity, *, triage_round: "tuple[int, str] | None" = None,
     ) -> tuple[str, str]:
-        """Submit an already-written recheck prompt, and VERIFY that it went.
+        """Submit an already-written request, and VERIFY that it went.
 
         Returns ``('sent' | 'not_ready' | 'failed', detail)``. Called with the
         prompt text already in the shadow's composer.
@@ -7585,7 +7805,7 @@ class MiniMonitorApp(
         """
         ctrl = self._review_loop
 
-        def checkpoint(_where, obs):
+        def checkpoint(where, obs):
             # The mode reading goes on the record of whatever this delivery
             # decides (t2001), then supersession wins ahead of every verdict.
             self._loop_delivery_detail = {
@@ -7603,6 +7823,15 @@ class MiniMonitorApp(
                 # return "not_ready" too. At "exhausted" it guards the fatal
                 # budget-exhausted return after the last post-Enter capture.
                 return review_loop.HOLD_DELIVERY_SUPERSEDED
+            if (triage_round is not None and where == "pre_enter"
+                    and obs.state == review_loop.SHADOW_BUSY
+                    and obs.payload_matches and obs.in_mode is False
+                    and self._triage_withdrawn(triage_round)):
+                # Only where the Enter would otherwise go, so "the text is
+                # still in the composer" is proved. Every other reading already
+                # refuses the Enter below, under its own code. The text stays:
+                # erasing it would be typing over the user.
+                return review_loop.HOLD_PRE_ENTER_TRIAGE_WITHDRAWN
             return None
 
         async def send_enter():
@@ -7702,7 +7931,7 @@ class MiniMonitorApp(
         if kind == agent_submit.POST_UNVERIFIED:
             if out.state in (review_loop.SHADOW_DIALOG, review_loop.SHADOW_UNKNOWN):
                 self.notify(
-                    f"recheck sent, but submission could not be verified "
+                    f"request sent, but submission could not be verified "
                     f"(shadow reads '{out.state}')", severity="warning")
             return "sent", prompt
         if kind in (agent_submit.POST_CHANGED, agent_submit.POST_UNPROVABLE):
@@ -7712,7 +7941,7 @@ class MiniMonitorApp(
             held = ("then held other text" if kind == agent_submit.POST_CHANGED
                     else "then could not be read")
             self.notify(
-                f"recheck sent, but the shadow composer {held} — submission "
+                f"request sent, but the shadow composer {held} — submission "
                 f"could not be verified", severity="warning")
             return "sent", prompt
         if kind == agent_submit.POST_SUBMITTED:
@@ -7849,6 +8078,7 @@ class MiniMonitorApp(
         # result, so the followed pane — the sole source of a task id — is out
         # of reach by then (t1427_2).
         self._concern_pick_task_id = self._task_cache.get_task_id_for_pane(snap.pane)
+        self._concern_pick_round = round_identity(text)
         entries = await self._fetch_rejected_entries(self._concern_pick_task_id)
         self.push_screen(
             ConcernPickerModal(
@@ -7872,7 +8102,13 @@ class MiniMonitorApp(
         cancel — in which case nothing is written (no side effect before an
         explicit confirm). The body is shared with the full monitor via
         ``ShadowRejectionsMixin``; this app holds no pick guard to release.
+
+        A confirm also settles the review round for the auto-recheck loop: a
+        triage of concerns the user has just dealt with would be noise. A cancel
+        settles nothing.
         """
+        if result is not None and self._concern_pick_round is not None:
+            self._review_loop.mark_round_handled(self._concern_pick_round)
         self.apply_concern_pick_result(
             result, getattr(self, "_concern_pick_task_id", None)
         )
@@ -8030,7 +8266,16 @@ class MiniMonitorApp(
         # reports the freshness of the block it is announcing. The
         # became-stale-later transition belongs to the live banner, which is the
         # only surface that re-renders on an unchanged block.
-        combined = getattr(self, "_shadow_stale_combined", None)
+        #
+        # Measured now, once per announced block: a toast cannot be corrected
+        # later, and the stored verdict may be a tick old or predate a failed
+        # read. Unknown does not clear a standing warning, as in the banner.
+        recency = await self._measure_recency(snap, shadow_pane)
+        combined = combine_staleness(
+            recency.stale, self._block_age_for(snap, text))
+        if (combined is None
+                and getattr(self, "_shadow_stale_combined", None) is True):
+            combined = True
         if combined is True:
             stale_suffix = " (⚠ STALE — agent moved on)"
         elif combined is None:
@@ -8042,9 +8287,19 @@ class MiniMonitorApp(
         actionable = sum(1 for c in concerns if needs_addressing(c))
         info = len(concerns) - actionable
         info_suffix = f" (+{info} informational)" if info else ""
+        verb = "triaged" if is_triage_block(text) else "raised"
+        # Tell the user that waiting pays off. The delivery may already have
+        # happened: the loop was serviced earlier in this same tick.
+        ctrl = self._review_loop
+        due = self._loop_triage_round(snap, shadow_pane, text, recency)
+        triage_suffix = (
+            " — or wait: the loop asks for a cheaper triage (>ct)"
+            if ctrl.armed and (
+                due is not None or self._triage_pending_on_screen(text))
+            else "")
         self.notify(
-            f"Shadow raised {actionable} concern(s){info_suffix} — press 'c' to pick"
-            + round_suffix + stale_suffix,
+            f"Shadow {verb} {actionable} concern(s){info_suffix} — press 'c' to pick"
+            + round_suffix + stale_suffix + triage_suffix,
             severity="information",
         )
 

@@ -32,6 +32,7 @@ from shortcuts_mixin import ShortcutsMixin, render_label_cfg  # noqa: E402
 from agent_launch_utils import (  # noqa: E402
     PROJECT_GROUP_UNGROUPED_LABEL,
     detect_git_tuis,
+    tmux_bool_setting,
     validate_project_group_slug,
 )
 
@@ -401,6 +402,18 @@ TMUX_CONFIG_SCHEMA: dict[str, dict[str, str]] = {
         ),
         "type": "int",
         "default": "60",
+    },
+    "shadow_loop_auto_triage": {
+        "summary": "Auto-recheck loop also triages costly reviews",
+        "detail": (
+            "While minimonitor's auto-recheck loop ('L') is armed, a new shadow "
+            "review with costly concerns is followed by an automatic '>ct', so "
+            "cheaper alternatives are ready when you pick. When disabled, the "
+            "loop only sends rechecks. Read each time the loop is armed "
+            "(default: true)"
+        ),
+        "type": "bool",
+        "default": "true",
     },
     "scratchpad_position": {
         "summary": "Scratchpad pane above or below the agent",
@@ -3896,11 +3909,9 @@ class SettingsApp(TuiSwitcherMixin, ShortcutsMixin, App):
                     id=f"tmux_cycle_{_safe_id(key)}_{rc}",
                 ))
             elif stype == "bool":
-                cur_val = str(current).lower() if current is not None else info["default"]
-                if cur_val not in ("true", "false"):
-                    cur_val = info["default"]
+                on = tmux_bool_setting(current, info["default"] == "true")
                 container.mount(CycleField(
-                    key, ["false", "true"], cur_val, field_key=key,
+                    key, ["false", "true"], str(on).lower(), field_key=key,
                     id=f"tmux_cycle_{_safe_id(key)}_{rc}",
                 ))
 

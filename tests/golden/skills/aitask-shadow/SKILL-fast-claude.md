@@ -438,7 +438,9 @@ costs one short sentence, never a refusal.
   unstated magnitude counts), add one line after the closing fence offering
   `>ct`. It is the one thing that may
   follow a block those reviews call their final output. That line is all you do:
-  **never run it unasked.**
+  **never run it unasked.** While the user's auto-recheck loop is armed,
+  minimonitor may answer the offer by typing `>ct` for them: that is a request
+  like any other.
 - `>ps` — **Socratic questioning of a plan** ("ask me questions about this",
   "make me think it through") → read and follow `plan-socratic.md`.
 - `>pa` — **Surface a plan's assumptions** ("what is this assuming?", "what has

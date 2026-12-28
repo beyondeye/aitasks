@@ -487,6 +487,13 @@ class ReaderTests(StoreTempDirMixin, unittest.TestCase):
         self.assertIn("pane_in_mode=1", line)
         self.assertIn("pane_mode=copy-mode", line)
 
+    def test_format_event_names_the_kind_of_request(self):
+        """A hold on a triage and one on a recheck share most reason codes."""
+        line = rll.format_event({"ts": "T", "kind": "hold",
+                                 "reason": rl.HOLD_SHADOW_IN_MODE,
+                                 "delivery": rl.DELIVERY_TRIAGE})
+        self.assertIn("delivery=triage", line)
+
     def test_format_event_survives_an_unknown_reason(self):
         self.assertIn("nonsense", rll.format_event({"reason": "nonsense"}))
 

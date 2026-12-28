@@ -583,6 +583,21 @@ tmux:
   # shadow_pane_width: 60
 
   # ──────────────────────────────────────────────────────────────────
+  # shadow_loop_auto_triage — cheaper alternatives for costly reviews.
+  #
+  # While the auto-recheck loop of `ait minimonitor` ('L') is armed, a new
+  # shadow review with costly concerns is followed by an automatic `>ct`
+  # (cost-benefit triage) typed into the shadow. When `false`, the loop only
+  # sends rechecks. The value is read each time the loop is armed.
+  #
+  # Default: true.
+  #
+  # Example:
+  #   shadow_loop_auto_triage: false
+  # ──────────────────────────────────────────────────────────────────
+  # shadow_loop_auto_triage: true
+
+  # ──────────────────────────────────────────────────────────────────
   # scratchpad_position — where the scratchpad notes pane goes.
   #
   # `ait minimonitor` ('o') opens the scratchpad in a vertical split of

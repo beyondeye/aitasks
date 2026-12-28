@@ -648,9 +648,10 @@ def agent_line_legend() -> tuple[LegendEntry, ...]:
         )),
         LegendEntry(f"Auto-recheck loop {LOOP_GLYPH}, after the concerns", (
             f"{format_loop_mark(LOOP_WAITING)}  armed, watching the agent",
-            f"{format_loop_mark(LOOP_DELIVERING)}  sending a recheck to the shadow",
+            f"{format_loop_mark(LOOP_DELIVERING)}  sending a recheck or a triage "
+            "(>ct) to the shadow",
             f"{format_loop_mark(LOOP_FIRED)}  recheck sent, waiting for the shadow to read",
-            f"{format_loop_mark(LOOP_HOLDING)}  armed, but the recheck is on hold; "
+            f"{format_loop_mark(LOOP_HOLDING)}  armed, but the request is on hold; "
             "that agent's own minimonitor says why",
             f"{format_loop_mark('unrecognised')}  armed, with a status this version "
             "does not know",

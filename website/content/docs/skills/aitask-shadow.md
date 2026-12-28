@@ -282,7 +282,7 @@ Every finding in the prose list ends with an `In plain words:` line, one or two 
 
 A concern can be right and still ask for too much. `>ct` takes the shadow's latest concern block, checks whether each costly concern is worth what it asks for, and looks for a smaller change that keeps most of the value. It then prints the block again with the alternatives and a recommendation, so you can forward the version you prefer from the same picker.
 
-It runs only when you ask. After a review that raised a costly concern, the shadow adds one line offering it. A concern is costly when its effort, or what it would cost in simplicity, is medium or higher or not stated. `>ct` takes the costly concerns and passes the others through; `>ct 2 5` takes those two, plus any concern a shared remedy links them to (if `2a` covers 2 and 5, `>ct 2` takes 5 as well).
+The shadow never starts it by itself. After a review that raised a costly concern, it adds one line offering `>ct`, and you decide. While minimonitor's [auto-recheck loop]({{< relref "/docs/tuis/minimonitor/reference" >}}#automatic-triage) is armed, minimonitor types `>ct` for you after such a review, unless you turned that off. A concern is costly when its effort, or what it would cost in simplicity, is medium or higher or not stated. `>ct` takes the costly concerns and passes the others through; `>ct 2 5` takes those two, plus any concern a shared remedy links them to (if `2a` covers 2 and 5, `>ct 2` takes 5 as well).
 
 The answer opens by saying how the shadow chose: which concerns you named, or that it took the costly concerns, or, on a block it has already triaged, the concerns still open. It then lists the concerns it actually selected and says why any differ from what you asked for, for example a concern added because a shared remedy covers it, or one left out because you already rejected it. A few short lines follow on the other ways to call `>ct`. You see this even when nothing is left to triage, so you always know how to name or reopen a concern.
 
@@ -375,7 +375,7 @@ default_profiles:
 
 You can edit the key in [`ait settings`]({{< relref "/docs/tuis/settings/reference" >}}) on the Profiles tab, "Shadow Review" group. For how the layers combine, see [Execution Profiles]({{< relref "/docs/skills/aitask-pick/execution-profiles" >}}).
 
-The code agent and model the shadow runs as are the `shadow` operation default on the Agent Defaults tab of `ait settings`. Placement is `tmux.shadow_same_window` and `tmux.shadow_pane_width`; see [Configuration]({{< relref "/docs/workflows/shadow-agent" >}}#configuration) on the workflow page.
+The code agent and model the shadow runs as are the `shadow` operation default on the Agent Defaults tab of `ait settings`. Placement is `tmux.shadow_same_window` and `tmux.shadow_pane_width`, and `tmux.shadow_loop_auto_triage` controls the automatic `>ct`; see [Configuration]({{< relref "/docs/workflows/shadow-agent" >}}#configuration) on the workflow page.
 
 ## Advisory-only contract
 

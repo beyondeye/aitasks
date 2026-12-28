@@ -25,7 +25,10 @@ for _p in (str(Path(__file__).resolve().parent), str(SCRIPTS), str(SCRIPTS / "li
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from shadow_recheck_fixtures import FIXTURES, UNMEASURED, WIDTHS  # noqa: E402
+from shadow_recheck_fixtures import (  # noqa: E402
+    CODEX_RULED_FIXTURES, FIXTURES, UNMEASURED, WIDTHS,
+)
+import composer_render  # noqa: E402
 
 from monitor import agent_request_delivery as d  # noqa: E402
 from monitor import review_loop as rl  # noqa: E402
@@ -104,7 +107,7 @@ class CoverageTests(unittest.TestCase):
 
 class ComposerProofTests(unittest.TestCase):
     def test_every_genuine_capture_is_proved(self):
-        self.assertEqual(len(genuine()), 62)
+        self.assertEqual(len(genuine()), 66)
         for name in genuine():
             agent, width, state, request, raw = fx(name)
             with self.subTest(name):
@@ -138,6 +141,127 @@ class ComposerProofTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertNotEqual(state, rl.SHADOW_BUSY)
                 self.assertFalse(d.payload_matches(rl.composer_payload(raw, agent, width), request))
+
+
+def triage_captures():
+    """``(name, entry)`` of every measured composer holding the triage request."""
+    return sorted((n, e) for source in (FIXTURES, CODEX_RULED_FIXTURES)
+                  for n, e in source.items() if n.endswith("_triage"))
+
+
+class TriageRequestTests(unittest.TestCase):
+    """``>ct`` is far shorter than a recheck prompt, and starts with ``>``."""
+
+    def test_every_measured_agent_and_width_proves_it(self):
+        captures = triage_captures()
+        self.assertEqual({e[:2] for _n, e in captures},
+                         {(a, w) for a in MEASURED for w in WIDTHS})
+        for name, (agent, width, state, request, raw) in captures:
+            with self.subTest(name):
+                self.assertEqual(request, rl.TRIAGE_PROMPT)
+                self.assertEqual(state, rl.SHADOW_BUSY)
+                self.assertEqual(rl.shadow_state(raw, agent), state)
+                p = rl.composer_payload(raw, agent, width)
+                self.assertIsNotNone(p)
+                self.assertTrue(d.payload_matches(p, request), p.lines)
+
+    def test_the_request_with_user_text_is_not_proved(self):
+        for agent in MEASURED:
+            for width in WIDTHS:
+                with self.subTest(agent=agent, width=width):
+                    def proof(text):
+                        raw = composer_render.render(agent, width, text)
+                        p = rl.composer_payload(raw, agent, width)
+                        self.assertIsNotNone(p)
+                        return d.payload_matches(p, rl.TRIAGE_PROMPT)
+                    self.assertTrue(proof(rl.TRIAGE_PROMPT))
+                    for text in (">ct 2 5", "x>ct", ">ct" + " and my own words" * 6):
+                        self.assertFalse(proof(text), text)
+
+
+class RuledCodexComposerTests(unittest.TestCase):
+    """Codex with its composer between two rules, beside the older layout."""
+
+    REJECTED_HERE = re.compile(r"_(appended|history_draft)$")
+
+    def _rows(self, name):
+        return CODEX_RULED_FIXTURES[name][4].split("\n")
+
+    def test_the_same_variants_as_the_older_layout(self):
+        older = {n for n in FIXTURES
+                 if n.startswith("codex_") and not n.endswith("_post_enter")}
+        # The probes sit at other prefix lengths; compare the kinds.
+        def kinds(names_):
+            return {re.sub(r"_\d+_\d+$", "", n) for n in names_
+                    if not n.endswith("_triage")}
+        self.assertEqual(kinds(CODEX_RULED_FIXTURES), kinds(older))
+        for name, (agent, width, state, request, raw) in CODEX_RULED_FIXTURES.items():
+            with self.subTest(name):
+                self.assertTrue(name.startswith(f"codex_w{width}_"))
+                self.assertEqual((agent, state), ("codex", rl.SHADOW_BUSY))
+                self.assertEqual(rl.shadow_state(raw, agent), state)
+                self.assertTrue(request)
+
+    def test_the_captures_really_are_ruled(self):
+        for name, (_agent, width, _state, _request, raw) in CODEX_RULED_FIXTURES.items():
+            with self.subTest(name):
+                rows = [strip_ansi(r).rstrip() for r in raw.split("\n")]
+                self.assertGreaterEqual(rows.count("\u2500" * width), 2)
+
+    def test_the_proof_follows_the_older_rules(self):
+        for name, (agent, width, _state, request, raw) in CODEX_RULED_FIXTURES.items():
+            p = rl.composer_payload(raw, agent, width)
+            with self.subTest(name):
+                end = _END_RE.search(name)
+                if end and int(end.group(3)) == RULES["codex"](width)[0]:
+                    self.assertIsNone(p)            # see EndOfTextTests
+                    continue
+                self.assertIsNotNone(p)
+                self.assertEqual((p.content_width, p.wrap_width, p.hyphen_breaks),
+                                 RULES["codex"](width))
+                self.assertEqual(d.payload_matches(p, request),
+                                 not self.REJECTED_HERE.search(name), p.lines)
+
+    def test_the_recheck_requests_are_the_real_prompts(self):
+        for width in WIDTHS:
+            for variant, phase in PHASES.items():
+                with self.subTest(width=width, variant=variant):
+                    self.assertEqual(
+                        CODEX_RULED_FIXTURES[f"codex_w{width}_{variant}"][3],
+                        rl.compose_recheck_prompt(phase, 1))
+
+    def test_both_rules_must_span_the_pane(self):
+        """A rule-like row of another length is not this composer's frame."""
+        for width in WIDTHS:
+            name = f"codex_w{width}_triage"
+            request, raw = CODEX_RULED_FIXTURES[name][3:]
+            rule = "\u2500" * width
+            rows = raw.split("\n")
+            at = [i for i, r in enumerate(rows) if strip_ansi(r).rstrip() == rule][-2:]
+            self.assertEqual(len(at), 2)
+            self.assertIsNotNone(rl.composer_payload("\n".join(rows), "codex", width))
+            for which in at:
+                for changed in (rule[:-1], rule + "\u2500", "  " + rule[2:], "text"):
+                    with self.subTest(name, row=which, changed=changed):
+                        bent = list(rows)
+                        bent[which] = bent[which].replace(rule, changed)
+                        self.assertNotEqual(bent, rows)
+                        self.assertIsNone(
+                            rl.composer_payload("\n".join(bent), "codex", width))
+            # The width is the pane's: another pane width proves nothing.
+            self.assertIsNone(rl.composer_payload(raw, "codex", width + 1))
+
+    def test_a_blank_row_typed_above_the_lower_rule_is_not_proved(self):
+        for width in WIDTHS:
+            name = f"codex_w{width}_triage"
+            with self.subTest(name):
+                rows = self._rows(name)
+                rule = "\u2500" * width
+                low = [i for i, r in enumerate(rows)
+                       if strip_ansi(r).rstrip() == rule][-1]
+                rows.insert(low, "")
+                self.assertIsNone(
+                    rl.composer_payload("\n".join(rows), "codex", width))
 
 
 class WidthRuleTests(unittest.TestCase):

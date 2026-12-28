@@ -643,7 +643,7 @@ tmux:
 
 The `tmux.scratchpad_position` and `tmux.scratchpad_height` keys, which place the scratchpad that minimonitor's `o` opens, are in the scratchpad reference's [Configuration]({{< relref "/docs/tuis/scratchpad/reference" >}}#configuration).
 
-The [`ait settings`]({{< relref "/docs/tuis/settings" >}}) Tmux tab edits the top-level `tmux` keys of this table (`default_session`, `default_split`, `prefer_tmux` and `git_tui`), together with `tmux.shadow_same_window`, `tmux.shadow_pane_width`, `tmux.scratchpad_position` and `tmux.scratchpad_height`, and writes them to `project_config.yaml`. Edit the `tmux.monitor` and `tmux.syncer` keys in `project_config.yaml` itself.
+The [`ait settings`]({{< relref "/docs/tuis/settings" >}}) Tmux tab edits the top-level `tmux` keys of this table (`default_session`, `default_split`, `prefer_tmux` and `git_tui`), together with `tmux.shadow_same_window`, `tmux.shadow_pane_width`, `tmux.shadow_loop_auto_triage`, `tmux.scratchpad_position` and `tmux.scratchpad_height`, and writes them to `project_config.yaml`. Edit the `tmux.monitor` and `tmux.syncer` keys in `project_config.yaml` itself.
 
 ### Command-line Options
 

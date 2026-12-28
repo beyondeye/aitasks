@@ -3373,6 +3373,187 @@ class AmbiguousVerdictsHoldTests(unittest.TestCase):
                 self.assertTrue(ctrl.holding_for_shadow)
 
 
+ROUND_1 = (1, "2026-08-11T14:03:27Z")
+ROUND_2 = (2, "2026-08-11T14:09:41Z")
+
+
+def _quiet_kwargs(**overrides):
+    """Tick inputs of a loop with nothing to recheck: the shadow is current."""
+    return make_ready_kwargs(**{"stale": False, **overrides})
+
+
+class TriageDecisionTests(unittest.TestCase):
+    """One automatic ``>ct`` per costly review, beside the recheck cycle."""
+
+    def _armed(self, **kwargs):
+        ctrl = rl.ReviewLoopController()
+        ctrl.arm(pending_work=kwargs.pop("pending_work", False), **kwargs)
+        return ctrl
+
+    def _triaged(self, ctrl, identity=ROUND_1):
+        self.assertEqual(ctrl.tick(**_quiet_kwargs(triage_round=identity)),
+                         rl.ACTION_TRIAGE)
+        self.assertTrue(ctrl.confirm_triage(ctrl.delivery_token))
+
+    def test_a_costly_round_is_reserved_at_once(self):
+        ctrl = self._armed()
+        self.assertEqual(ctrl.tick(**_quiet_kwargs(triage_round=ROUND_1)),
+                         rl.ACTION_TRIAGE)
+        self.assertEqual(ctrl.state, rl.DELIVERING)
+        self.assertIsNotNone(ctrl.delivery_token)
+        self.assertEqual(ctrl.delivery_kind, rl.DELIVERY_TRIAGE)
+        self.assertEqual(ctrl.reserved_triage_round, ROUND_1)
+
+    def test_it_does_not_wait_for_the_followed_agent(self):
+        """The triage is about the shadow's own review, so a working followed
+        agent is no reason to hold it."""
+        ctrl = self._armed()
+        self.assertEqual(
+            ctrl.tick(**_quiet_kwargs(awaiting_input=False,
+                                      triage_round=ROUND_1)),
+            rl.ACTION_TRIAGE)
+
+    def test_each_round_is_triaged_once(self):
+        ctrl = self._armed()
+        self._triaged(ctrl)
+        self.assertEqual(ctrl.last_triage_round, ROUND_1)
+        self.assertEqual(ctrl.state, rl.WAITING)
+        for i in range(5):
+            self.assertEqual(
+                ctrl.tick(**_quiet_kwargs(now=1010 + i, triage_round=ROUND_1)),
+                rl.ACTION_NONE)
+        self._triaged(ctrl, ROUND_2)
+
+    def test_the_identity_is_the_whole_pair(self):
+        """The same round number made at another time is another review."""
+        ctrl = self._armed()
+        self._triaged(ctrl)
+        self._triaged(ctrl, (1, ROUND_2[1]))
+
+    def test_no_round_means_no_triage(self):
+        ctrl = self._armed()
+        for i in range(5):
+            self.assertEqual(ctrl.tick(**_quiet_kwargs(now=1000 + i)),
+                             rl.ACTION_NONE)
+
+    def test_a_round_seen_at_arming_or_settled_later_is_not_triaged(self):
+        seen = self._armed(handled_round=ROUND_1)
+        self.assertEqual(seen.tick(**_quiet_kwargs(triage_round=ROUND_1)),
+                         rl.ACTION_NONE)
+        self.assertIsNone(seen.last_triage_round)
+        settled = self._armed()
+        settled.mark_round_handled(ROUND_1)
+        self.assertEqual(settled.tick(**_quiet_kwargs(triage_round=ROUND_1)),
+                         rl.ACTION_NONE)
+        self._triaged(settled, ROUND_2)
+
+    def test_arming_again_forgets_the_handled_rounds(self):
+        ctrl = self._armed(handled_round=ROUND_1)
+        ctrl.disarm()
+        ctrl.mark_round_handled(ROUND_2)          # disarmed: nothing to settle
+        ctrl.arm(pending_work=False)
+        self.assertFalse(ctrl.round_handled(ROUND_1))
+        self.assertFalse(ctrl.round_handled(ROUND_2))
+
+    def test_a_modal_pauses_it_and_a_busy_shadow_holds_it(self):
+        ctrl = self._armed()
+        self.assertEqual(
+            ctrl.tick(**_quiet_kwargs(modal_open=True, triage_round=ROUND_1)),
+            rl.ACTION_NONE)
+        self.assertFalse(ctrl.holding_for_shadow)
+        for busy in (False, None):
+            self.assertEqual(
+                ctrl.tick(**_quiet_kwargs(shadow_ready=busy,
+                                          triage_round=ROUND_1)),
+                rl.ACTION_NONE)
+            self.assertTrue(ctrl.holding_for_shadow, busy)
+        self.assertEqual(ctrl.tick(**_quiet_kwargs(triage_round=ROUND_1)),
+                         rl.ACTION_TRIAGE)
+        self.assertFalse(ctrl.holding_for_shadow)
+
+    def test_an_aborted_triage_is_tried_again(self):
+        ctrl = self._armed()
+        ctrl.tick(**_quiet_kwargs(triage_round=ROUND_1))
+        self.assertTrue(ctrl.abort_fire(ctrl.delivery_token))
+        self.assertIsNone(ctrl.delivery_kind)
+        self.assertIsNone(ctrl.reserved_triage_round)
+        self.assertFalse(ctrl.round_handled(ROUND_1))
+        self.assertEqual(ctrl.tick(**_quiet_kwargs(triage_round=ROUND_1)),
+                         rl.ACTION_TRIAGE)
+
+    def test_a_stale_token_or_the_other_confirm_is_refused(self):
+        ctrl = self._armed()
+        ctrl.tick(**_quiet_kwargs(triage_round=ROUND_1))
+        token = ctrl.delivery_token
+        self.assertFalse(ctrl.confirm_fire(token, 1002.0), "not a recheck")
+        self.assertEqual(ctrl.state, rl.DELIVERING)
+        ctrl.disarm()
+        self.assertFalse(ctrl.confirm_triage(token))
+        self.assertFalse(ctrl.round_handled(ROUND_1))
+        recheck = self._armed(pending_work=True)
+        self.assertEqual(drive_to_fire(recheck), rl.ACTION_FIRE)
+        self.assertIsNone(recheck.reserved_triage_round)
+        self.assertFalse(recheck.confirm_triage(recheck.delivery_token))
+        self.assertTrue(recheck.confirm_fire(recheck.delivery_token, 1003.0))
+
+    def test_the_two_kinds_never_overlap(self):
+        ctrl = self._armed(pending_work=True)
+        self.assertEqual(drive_to_fire(ctrl), rl.ACTION_FIRE)
+        for i in range(3):
+            self.assertEqual(
+                ctrl.tick(**_quiet_kwargs(now=1010 + i, triage_round=ROUND_1)),
+                rl.ACTION_NONE)
+        self.assertEqual(ctrl.delivery_kind, rl.DELIVERY_RECHECK)
+        ctrl = self._armed()
+        ctrl.tick(**_quiet_kwargs(triage_round=ROUND_1))
+        self.assertEqual(drive_to_fire(ctrl, work_signal=rl.WORK),
+                         rl.ACTION_NONE)
+        self.assertEqual(ctrl.delivery_kind, rl.DELIVERY_TRIAGE)
+
+    def test_a_due_recheck_goes_first(self):
+        """The recheck replaces the review, so triaging it would be wasted."""
+        ctrl = self._armed(pending_work=True)
+        kwargs = make_ready_kwargs(shadow_ready=False, triage_round=ROUND_1)
+        for i in range(rl.DEBOUNCE_TICKS):
+            ctrl.tick(**{**kwargs, "now": 1000 + i})
+        self.assertEqual(
+            ctrl.tick(**make_ready_kwargs(now=1005, triage_round=ROUND_1)),
+            rl.ACTION_FIRE)
+
+    def test_work_seen_before_or_during_a_triage_still_gets_its_recheck(self):
+        for when in ("before", "during"):
+            with self.subTest(when):
+                ctrl = self._armed()
+                if when == "before":
+                    ctrl.tick(**_quiet_kwargs(stale=None, work_signal=rl.WORK))
+                ctrl.tick(**_quiet_kwargs(stale=None, triage_round=ROUND_1))
+                self.assertEqual(ctrl.state, rl.DELIVERING)
+                if when == "during":
+                    ctrl.tick(**_quiet_kwargs(stale=None, work_signal=rl.WORK))
+                self.assertTrue(ctrl.confirm_triage(ctrl.delivery_token))
+                self.assertTrue(ctrl.work_seen)
+                # No cooldown: the debounce alone separates them.
+                self.assertEqual(drive_to_fire(ctrl, now=1001.0),
+                                 rl.ACTION_FIRE)
+
+    def test_a_triage_is_not_a_round(self):
+        ctrl = self._armed()
+        self._triaged(ctrl)
+        self.assertEqual(ctrl.rounds_fired, 0)
+        self.assertNotEqual(ctrl.state, rl.FIRED)
+
+    def test_the_request_is_the_users_own_short_form(self):
+        self.assertEqual(rl.TRIAGE_PROMPT, ">ct")
+        self.assertNotIn("\n", rl.TRIAGE_PROMPT)
+
+    def test_holds_with_text_are_exactly_the_pre_enter_holds(self):
+        """These say the request may still be in the composer; every other hold
+        is decided before anything was written."""
+        pre_enter = {v for n, v in vars(rl).items()
+                     if n.startswith("HOLD_PRE_ENTER_") and isinstance(v, str)}
+        self.assertEqual(set(rl.HOLDS_WITH_TEXT), pre_enter)
+
+
 class LoopReasonVocabularyTests(unittest.TestCase):
     """The reason codes and their prose are ONE set (t1606).
 
@@ -3420,7 +3601,9 @@ class LoopReasonVocabularyTests(unittest.TestCase):
         * a successful write whose composer then read positively BUSY, with
           the Enter WITHHELD because the pane was in a tmux mode — or could
           not be shown not to be (t2001). Those two are holds: nothing is
-          wrong with the shadow, the user is reading it.
+          wrong with the shadow, the user is reading it; and
+        * a triage withdrawn before its Enter, decided only when the composer
+          is proved to hold exactly the request.
         """
         leftover = [code for code, msg in rl.LOOP_REASON_MESSAGES.items()
                     if "left in the shadow composer" in msg]
@@ -3428,7 +3611,8 @@ class LoopReasonVocabularyTests(unittest.TestCase):
                          sorted([rl.DISARM_ENTER_SEND_FAILED,
                                  rl.DISARM_SUBMIT_UNCONFIRMED,
                                  rl.HOLD_PRE_ENTER_IN_MODE,
-                                 rl.HOLD_PRE_ENTER_MODE_UNREADABLE]))
+                                 rl.HOLD_PRE_ENTER_MODE_UNREADABLE,
+                                 rl.HOLD_PRE_ENTER_TRIAGE_WITHDRAWN]))
 
     def test_messages_are_single_line_and_non_empty(self):
         for code, message in rl.LOOP_REASON_MESSAGES.items():

@@ -729,8 +729,8 @@ So there are **three** freshness signals, and every surface must say which it us
 `_shadow_read_recency` is a `ReadRecency(stale, analyzed_at)` tuple written only
 by the throttled compare (the verdict and the stamp that produced it, bound
 together so they cannot desync; `_shadow_feedback_stale` is a read-only property
-over its verdict). `_shadow_stale_combined` is the joined verdict every
-user-facing surface reads. Anything choosing a trigger — including the review-loop
+over its verdict). `_shadow_stale_combined` is the joined verdict the
+banner shows. Anything choosing a trigger — including the review-loop
 automation — should pick between them deliberately.
 
 **Surface ownership.** The minimonitor `#mini-shadow-stale` banner owns the
@@ -739,8 +739,12 @@ tick. The concern picker owns the actionable warning and recomputes from its own
 capture (never the tick cache — a newer round may have arrived, or the action may
 have taken a deeper re-capture). The auto-offer toast is one-shot: both apps
 return early on an unchanged block, so a block that goes stale in place can never
-re-toast, and that is correct — a toast announces arrival, not ageing. `ait
-monitor` has no continuous banner, so its picker is the sole owner there; the `!`
+re-toast, and that is correct — a toast announces arrival, not ageing. For the same
+reason a wrong toast is never corrected, so minimonitor measures read recency once
+more for each block it announces (`_measure_recency`) and joins it with block age.
+The stored verdict may be a tick old, and it outlives a failed read. That
+measurement is not stored, and an unreadable one does not clear a standing warning.
+`ait monitor` has no continuous banner, so its picker is the sole owner there; the `!`
 badge's clearing edge is t1448's.
 
 **The list-row concern cell (t2526).** Each minimonitor list row with a bound
@@ -984,6 +988,10 @@ the concern block; the expected round is machine-derived
 (`parse_block_meta(previous block).round + 1`; no/invalid header ⇒ no round
 named — never guessed).
 
+The armed loop makes a second request: `>ct`, for a review with costly concerns
+(see "Automatic triage" below). Both are a *delivery*, `delivery_kind` `recheck`
+or `triage`, and share one reservation and one delivery path.
+
 This does not touch the advisory-only guardrail: the guardrail binds the
 **shadow** (it never drives the followed pane); the loop is minimonitor
 driving the shadow, which is the safe direction. Concern forwarding stays
@@ -1020,6 +1028,69 @@ minimonitor that wrote it.
   writer's own owner token. After a crash the owner check removes the mark at the
   next listing.
 
+### Automatic triage
+
+With `tmux.shadow_loop_auto_triage` on (the default), the armed loop types
+`review_loop.TRIAGE_PROMPT` (`>ct`) into the shadow once per review round that
+raises a costly concern. `L` is still a plain arm/disarm key. The setting is read
+at each arming (`monitor_core.shadow_loop_auto_triage_setting`), so a change applies
+at the next `L`. That reader and the settings screen share
+`agent_launch_utils.tmux_bool_setting`, so the screen shows what the loop does: a
+quoted `"false"` is off, and any other value that is not a boolean counts as the
+default. Off means the plain recheck loop: no capture at arming, no triage work on a
+tick, no extra reading at delivery.
+
+- **What qualifies** (`concern_parser.costly_round`). A complete block with no
+  unparsed row, a valid round header, one of the four review labels
+  (`REVIEW_LABELS`) and at least one `is_costly` concern, which is the code home of
+  `concern-triage.md` step 3. The review label is required positively. "Not
+  labelled as a triage" would not do: a triage whose label was clipped or damaged
+  passes every other check and would be triaged again. The price is that a review
+  without its label gets no automatic triage.
+- **It must be current**, by the *combined* verdict (read recency joined with block
+  age) and an explicit `False`. Read recency alone is wrong during a recheck: the
+  shadow has re-read the agent while the old review is still on screen. The `False`
+  must also rest on a recorded read. `compute_shadow_staleness` answers `False` for a
+  shadow that never recorded one, and for a stamp such as `nan` or `inf`, because a
+  banner has nothing to warn about then. `evidenced_read` turns that into unknown for
+  the triage, at the tick, in the toast and at delivery. The banner and the recheck
+  keep the plain answer. The toast's `>ct` hint goes by the toast's own measurement
+  (see "Surface ownership"), not by the stored verdict the tick uses.
+- **Once per round identity** `(round, reviewed_at)`. The controller keeps the
+  handled rounds of this arming: the review on screen at `L`, every triaged round,
+  every round whose triage is on screen (a hand-typed `>ct` counts), and every
+  round the user confirmed in the picker. `Esc` settles nothing. The arm-time
+  capture comes before the agent-key lookup, which can take seconds, so a review
+  that completes meanwhile is new. When that capture fails or shows a block without
+  a readable identity, only a review made after the key press counts as new.
+- **Not a round.** `confirm_triage` returns to WAITING and leaves `work_seen`,
+  `rounds_fired`, `fired_at` and FIRED alone, because a triage does not make the
+  shadow read the agent: work already seen still needs its recheck, with no
+  cooldown. A due recheck goes first.
+- **Two checks of its own, both can only refuse.** The stored recency keeps its
+  last verdict through failed reads, so a reserved triage takes one fresh reading
+  and holds with `HOLD_TRIAGE_NOT_CURRENT` on anything but `False`. That reading is
+  the **first** step of `_fire_shadow_recheck`: it can take seconds, and the final
+  raw capture after it is what proves nobody typed meanwhile. Put no slow await
+  between that capture and the write. And `_triage_withdrawn` (the picker or
+  another dialog is open, or the round was settled) is asked synchronously right
+  before the write (`HOLD_TRIAGE_WITHDRAWN`) and in the `submit_typed_text`
+  checkpoint right before an Enter (`HOLD_PRE_ENTER_TRIAGE_WITHDRAWN`). The second
+  applies only when the composer is proved to hold exactly `>ct` outside a tmux
+  mode, so its "text left in the shadow composer" is always true. Typed text is
+  never erased.
+- **A triage hold needs its own ending.** A recheck's hold ends when its delivery
+  lands; a triage may never be tried again. `_retire_triage_hold` clears it once
+  its round is handled, another round is on screen, or the combined verdict is
+  `True`. Unknown readings end nothing. A hold in `HOLDS_WITH_TEXT` also waits until
+  the composer reads READY or WORKING, so a leftover `>ct` stays reported. When a
+  recheck and then a triage are held for the same reason, the event log gets both;
+  the banner stays and the toast is not repeated.
+
+Accepted residual: agent output that arrives during the short capture, identity and
+mode reads after the fresh reading is not noticed, so one triage may go to a review
+that has just become stale.
+
 ### Loop safety contract
 
 **Safety contract** (test-pinned). This section is the contract of record;
@@ -1031,7 +1102,8 @@ latch, the bounded-capture residual), not the full list:
    followed pane id — structurally incapable of addressing it; a unit test
    asserts no send call names it.
 2. **Opt-in, permanently visible.** Armed only via `L`; a `#mini-loop-status`
-   banner shows the loop state the whole time it is armed.
+   banner shows the loop state the whole time it is armed. The automatic triage
+   runs only inside an armed loop.
 3. **Edge-driven, once per episode, with cooldown.** A fired recheck makes
    the shadow re-read, which re-stamps `@aitask_shadow_analyzed_at` and
    clears the very staleness that fired — so the controller stays FIRED until
@@ -1217,8 +1289,9 @@ latch, the bounded-capture residual), not the full list:
      | `SHADOW_READY` / `SHADOW_WORKING` | **disarm** | the text is demonstrably not where it was put, and that message was already true |
      | `SHADOW_BUSY`, payload not exactly the prompt | **hold** `HOLD_PRE_ENTER_COMPOSER_CHANGED`, armed | other text is in the composer (typed after the prompt); an Enter would submit it |
      | `SHADOW_BUSY`, payload not provable | **hold** `HOLD_PRE_ENTER_COMPOSER_UNPROVABLE`, armed | the composer region does not read as measured (a resize between reads, an unmeasured layout); it authorises nothing |
+     | `SHADOW_BUSY`, payload exactly `>ct`, the user took the review into the picker | **hold** `HOLD_PRE_ENTER_TRIAGE_WITHDRAWN`, armed | triage deliveries only; see "Automatic triage" |
 
-     Holding is safe for the ambiguous verdicts and the two payload holds
+     Holding is safe for the ambiguous verdicts and the three `BUSY` holds
      **only**, because all of them collapse through `_ready_from_state` to a
      not-`True` readiness (a `BUSY` composer reads not-ready): the loop
      provably holds instead of re-firing. `SHADOW_READY` collapses to `True`,
@@ -1437,8 +1510,8 @@ validated, so an `L`-`L` cycle onto a different pair can never record the new
 agent beside the old shadow.
 
 An event a **delivery** ends in — not an absence teardown — also carries that
-delivery's own diagnostics: `pre_enter_verdict` (the readiness verdict read
-before the Enter), `pane_in_mode` (`1` / `0` / `unreadable`) and `pane_mode`
+delivery's own diagnostics: `delivery` (`recheck` or `triage`),
+`pre_enter_verdict` (the readiness verdict read before the Enter), `pane_in_mode` (`1` / `0` / `unreadable`) and `pane_mode`
 (e.g. `copy-mode`). When the guarded Enter did not send, the event also
 carries `enter_dispatch`, its answer (`skipped:in_mode`,
 `skipped:identity_changed`, `unknown`, `failed:malformed`). A
@@ -1689,9 +1762,12 @@ reasons behind them:
   difference, and a short cheat sheet of the other calls, also when nothing was
   selected.
 
+- **The shadow never starts it.** It offers `>ct` after a costly review and waits.
+  An armed auto-recheck loop types it for the user who armed it ("Automatic
+  triage" above), which the shadow treats like a typed one.
+
 Deferred: grouped selection in the picker (marking one variant would unmark its
-siblings), a picker key for the triage, a picker-side guard on `r`, and any
-auto-recheck wiring.
+siblings), a picker key for the triage, and a picker-side guard on `r`.
 
 ### Targeted plan review
 

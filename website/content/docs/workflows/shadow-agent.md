@@ -75,7 +75,7 @@ A challenge of the plan (`>pc`), an assumptions check (`>pa`), an error diagnosi
 
 Nothing is copied or saved until you confirm, and **Esc** discards your marks. A concern you reject or spin off is recorded for the task, and the shadow stops raising it in later rounds, even reworded; it tells you how many it held back. Press **R** in the picker to see what is recorded and bring an entry back. Spun-off concerns become draft tasks in `aitasks/new/`; finalize the ones you want with `ait create`. The picker's rows, keys and messages are listed in [The shadow concern picker]({{< relref "/docs/tuis/monitor/reference" >}}#the-shadow-concern-picker), and the steps per TUI are on [minimonitor's]({{< relref "/docs/tuis/minimonitor/how-to" >}}#how-to-pick-shadow-concerns) and [monitor's]({{< relref "/docs/tuis/monitor/how-to" >}}#how-to-pick-shadow-concerns) how-to pages.
 
-When the concerns are right but ask for too much, type `>ct` in the shadow's pane before you pick. The shadow looks for cheaper alternatives, recommends one per concern, and prints the list again for the same picker. To turn down an expensive remedy and keep the problem open, forward the cheaper row instead; **r** rejects the whole concern. The row ids and tags are explained under [Cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage).
+When the concerns are right but ask for too much, type `>ct` in the shadow's pane before you pick. The shadow looks for cheaper alternatives, recommends one per concern, and prints the list again for the same picker. To turn down an expensive remedy and keep the problem open, forward the cheaper row instead; **r** rejects the whole concern. The row ids and tags are explained under [Cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage). With minimonitor's auto-recheck loop armed, `>ct` is sent for you after a costly review, so you only wait for the answer.
 
 ## Advisory only
 
@@ -83,9 +83,10 @@ The shadow never sends keystrokes or answers into the followed agent's pane, not
 
 ## Configuration
 
-Three settings control the shadow, all editable in [`ait settings`]({{< relref "/docs/tuis/settings" >}}):
+These settings control the shadow, all editable in [`ait settings`]({{< relref "/docs/tuis/settings" >}}):
 
 - **Placement**: `tmux.shadow_same_window` (Tmux tab). `true` (the default) opens the shadow as a pane in the followed agent's window, `tmux.shadow_pane_width` columns wide (60 by default); `false` opens it in its own window.
+- **Automatic triage**: `tmux.shadow_loop_auto_triage` (Tmux tab). `true` (the default) lets minimonitor's [auto-recheck loop]({{< relref "/docs/tuis/minimonitor/reference" >}}#automatic-triage) also ask for cheaper alternatives after a costly review; `false` limits the loop to rechecks.
 - **Agent and model**: the `shadow` row on the Agent Defaults tab selects which coding agent and model the shadow runs as. It can be a lighter, faster model than the agent it watches.
 - **Default implementation-review tier**: `shadow_impl_review_tier` in an [execution profile]({{< relref "/docs/concepts/execution-profiles" >}}) (Profiles tab, "Shadow Review" group). Set it to `quick`, `default`, `advanced` or `deep` to skip the tier question for a plain "review the implementation"; leave it unset to be asked.
 

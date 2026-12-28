@@ -51,7 +51,11 @@ sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "settings"))
 import keybinding_registry  # noqa: E402
 from shortcuts_mixin import refresh_label_case  # noqa: E402
 from config_utils import load_yaml_config  # noqa: E402
-from profile_editor import ConfigRow  # noqa: E402
+from monitor.monitor_core import (  # noqa: E402
+    load_project_tmux_config,
+    shadow_loop_auto_triage_setting,
+)
+from profile_editor import ConfigRow, CycleField  # noqa: E402
 from settings_app import (  # noqa: E402
     PROJECT_CONFIG_SCHEMA,
     EditVerifyBuildScreen,
@@ -383,6 +387,39 @@ class WhitespaceContractTests(_Fixture):
     def test_interior_whitespace_is_untouched(self):
         command = 'sh -c  "echo  a: b"'
         self.assertEqual(self._save_value(ADMISSION_KEY, command), command)
+
+
+class TmuxBooleanTests(_Fixture):
+    """The Tmux tab shows the value the program goes by."""
+
+    def test_the_auto_triage_row_shows_what_the_loop_does(self):
+        cases = (
+            (None, True), ("true", True), ("false", False),
+            ("'true'", True), ("'false'", False), ('"False"', False),
+            ("no", False), ("maybe", True), ("0", True), ("''", True),
+            ("[false]", True),
+        )
+
+        async def shown():
+            app = SettingsApp()
+            async with app.run_test(size=(140, 45)) as pilot:
+                await pilot.pause()
+                for field in app.query_one("#tmux_content").query(CycleField):
+                    if field.field_key == "shadow_loop_auto_triage":
+                        return field.current_value
+            raise AssertionError("no shadow_loop_auto_triage row")
+
+        for value, on in cases:
+            with self.subTest(value):
+                self.cfg.write_text(
+                    "tmux:\n  default_session: x\n" + (
+                        "" if value is None
+                        else f"  shadow_loop_auto_triage: {value}\n"),
+                    encoding="utf-8")
+                runtime = shadow_loop_auto_triage_setting(
+                    load_project_tmux_config(self.root))
+                self.assertIs(runtime, on)
+                self.assertEqual(self._run(shown()), str(on).lower())
 
 
 if __name__ == "__main__":

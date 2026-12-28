@@ -39,6 +39,7 @@ sys.path.insert(0, str(REPO_ROOT / ".aitask-scripts" / "board"))
 from monitor import minimonitor_app as mm  # noqa: E402
 from monitor.prompt_patterns import agent_key_from_command  # noqa: E402
 from monitor import monitor_core as mc  # noqa: E402
+from monitor import concern_parser as _cp  # noqa: E402
 from monitor.concern_parser import (  # noqa: E402
     Concern,
     build_clipboard_payload, concern_marker_line, contains_block_evidence,
@@ -1199,13 +1200,14 @@ class ShadowFreshnessTests(unittest.TestCase):
         app._shadow_stale_banner_text = "PRIOR-WARNING"
         asyncio.run(app._maybe_offer_concerns())
         _assert_warning_still_standing(self, app)
-        # EXACTLY one lookup, and it is the block-age path's — which needs it.
-        # The read-recency cost gate still holds: were it to look too, this
-        # would be two calls. (Pre-t1573 these fixtures carried no block, so
+        # EXACTLY two lookups, both by block age, which needs them: the
+        # banner's and the announcing toast's. The read-recency cost gate still
+        # holds in both: were a failed read to look too, there would be more.
+        # (Pre-t1573 these fixtures carried no block, so
         # both paths skipped and the count was 0; a standing warning about a
         # pane with no feedback is no longer a reachable state, which is why
         # the block is now part of the fixture.)
-        self.assertEqual(app._lcw_calls, ["%1"])
+        self.assertEqual(app._lcw_calls, ["%1", "%1"])
 
     def test_auto_offer_notify_carries_stale_marker(self):
         app = self._fresh_app(1000.0, 1010.0, capture=_CLOSED_BLOCK)
@@ -1559,6 +1561,67 @@ class BlockAgeStalenessTests(_StalenessAppFixture):
         asyncio.run(app._maybe_offer_concerns())
         self.assertNotIn("STALE", app.spy_notify[0][0])
         self.assertNotIn("unknown", app.spy_notify[0][0])
+
+
+    # -- the toast reads for itself, once per announced block -----------------
+
+    def _announce_on_a_skipped_tick(self, app, change):
+        """Tick 1 stores a verdict about prose; the block arrives on tick 2,
+        which skips the throttled compare."""
+        asyncio.run(app._maybe_offer_concerns())
+        self.assertEqual(app.spy_notify, [])
+        self.assertEqual(len(app._opt_calls), 1)
+        change()
+        _stub_capture(self, _async_return(_ROUND2_BLOCK))
+        asyncio.run(app._maybe_offer_concerns())
+        self.assertEqual(len(app.spy_notify), 1)
+        return app.spy_notify[0][0]
+
+    def test_toast_does_not_call_a_newly_current_block_stale(self):
+        app = self._app("just prose", _R1_EPOCH, _R1_EPOCH + 100)
+        toast = self._announce_on_a_skipped_tick(
+            app, lambda: app._stamp.__setitem__(0, str(_R2_EPOCH - 5)))
+        self.assertNotIn("STALE", toast)
+        self.assertNotIn("unknown", toast)
+        # The stored verdict and the banner keep their own cycle.
+        self.assertIs(app._shadow_feedback_stale, True)
+        self.assertIs(app._shadow_stale_combined, True)
+
+    def test_toast_sees_a_block_go_stale_or_unknown(self):
+        def agent_moved_on(app):
+            app._lcw[0] = _R2_EPOCH + 300
+
+        def read_fails(app):
+            app._ok[0] = False
+
+        def stamp_is_malformed(app):
+            app._stamp[0] = "garbage"
+        for change, word in ((agent_moved_on, "STALE"),
+                             (read_fails, "freshness unknown"),
+                             (stamp_is_malformed, "freshness unknown")):
+            with self.subTest(change.__name__):
+                app = self._app("just prose", _R1_EPOCH, _R1_EPOCH - 10)
+                toast = self._announce_on_a_skipped_tick(
+                    app, lambda: change(app))
+                self.assertIn(word, toast)
+                self.assertIs(app._shadow_feedback_stale, False)
+
+    def test_an_unreadable_verdict_does_not_clear_a_standing_warning(self):
+        app = self._app("just prose", _R1_EPOCH, _R1_EPOCH + 100)
+        toast = self._announce_on_a_skipped_tick(
+            app, lambda: app._ok.__setitem__(0, False))
+        self.assertIs(app._shadow_stale_combined, True)
+        self.assertIn("STALE", toast)
+
+    def test_the_extra_read_happens_only_when_a_block_is_announced(self):
+        app = self._app(_ROUND2_BLOCK, _R2_EPOCH, _R2_EPOCH - 10)
+        reads = []
+        for _ in range(4):
+            asyncio.run(app._maybe_offer_concerns())
+            reads.append(len(app._opt_calls))
+        self.assertEqual(len(app.spy_notify), 1)
+        # Compare + announcement, skipped, compare, skipped.
+        self.assertEqual(reads, [2, 2, 3, 3])
 
 
 class StaleBannerTruthfulnessTests(_StalenessAppFixture):
@@ -5407,6 +5470,952 @@ class QueryPaneModeTests(unittest.TestCase):
         self.assertEqual(stub.calls, [[
             "display-message", "-p", "-t", "%5",
             "#{pane_id}\t#{pane_in_mode}\t#{pane_mode}"]])
+
+
+# ===========================================================================
+# Automatic triage (`>ct`) of a costly review
+# ===========================================================================
+
+_R1_AT = "2026-08-11T14:03:27Z"
+_R2_AT = "2026-08-11T14:09:41Z"
+_TRIAGE_LABEL = "Review: concern triage"
+
+
+def _review_text(round_no=1, at=_R1_AT, *, effort="medium",
+                 label="Review: plan challenge"):
+    """A labelled, complete, round-headed review as the shadow pane shows it."""
+    return (
+        f"some earlier pane output\n{label}\n===AITASK-CONCERNS===\n"
+        f"Round: {round_no} @ {at}\n"
+        "- [high | Step 7 guard] The guard double-commits the lock. "
+        "Improves: correctness(high). Worsens: nothing. "
+        f"Effort: {effort}. Disposition: blocking.\n"
+        "===END-CONCERNS===\n"
+    )
+
+
+def _iso(epoch):
+    import time as _time
+    return _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(epoch))
+
+
+class _TriageAppMixin(_LoopEventStoreMixin):
+    """An app whose shadow shows a costly review that is provably current.
+
+    ``mon.stamp`` is when the shadow last read the agent, ``mon.last_change``
+    when the agent last changed: both real inputs of the freshness verdict, read
+    through the production functions. ``mon.events`` lists, in order, what a
+    DELIVERY did (nothing is recorded while no delivery is reserved).
+    """
+
+    REVIEWED = mc.parse_reviewed_at_epoch(_R1_AT)
+
+    def _app(self, text=None, *, armed=True, auto=True, pending_work=False,
+             **kwargs):
+        app, mon, snap = _loop_app(self, stale=False, **kwargs)
+        self.shown = [_review_text() if text is None else text]
+        self.captures = 0
+
+        async def capture(*_args, **_kwargs):
+            self.captures += 1
+            return self.shown[0]
+        _stub_capture(self, capture)
+
+        mon.events = []
+        mon.stamp_ok = True
+        mon.stamp = str(self.REVIEWED - 5)
+        mon.last_change = self.REVIEWED - 60
+        mon.on_reading = None
+
+        def note(kind):
+            if app._review_loop.state == _rl.DELIVERING:
+                mon.events.append(kind)
+
+        async def get_pane_option(_pane_id, _option, timeout=2.0):
+            note("reading")
+            await asyncio.sleep(0)
+            if (mon.on_reading is not None
+                    and app._review_loop.state == _rl.DELIVERING):
+                mon.on_reading()
+            return (mon.stamp_ok, mon.stamp if mon.stamp_ok else "")
+
+        real_async, real_send = mon.tmux_run_async, mon.send_keys
+
+        async def tmux_run_async(args, timeout=5.0):
+            if args[0] == "capture-pane":
+                note("capture")
+            elif args[0] == "display-message":
+                note("identity" if args[-1] == mc.RUN_IDENTITY_FORMAT else
+                     "width" if "pane_width" in args[-1] else "mode")
+            return await real_async(args, timeout)
+
+        def send_keys(pane_id, keys, literal=False):
+            note("write" if literal else "key")
+            return real_send(pane_id, keys, literal)
+
+        mon.get_pane_option = get_pane_option
+        mon.get_last_change_wall = lambda _pane_id: mon.last_change
+        mon.tmux_run_async = tmux_run_async
+        mon.send_keys = send_keys
+        if armed:
+            app._review_loop.arm(pending_work=pending_work)
+            app._loop_auto_triage = auto
+            app._loop_baseline = (snap.content, snap.awaiting_input_kind,
+                                  "%1", None, (100, 30))
+        return app, mon, snap
+
+    def _agent_moves_on(self, mon):
+        """The agent changed after the shadow last read it."""
+        mon.last_change = self.REVIEWED + 600
+
+    def _agent_works(self, app, mon, snap):
+        """One tick of the agent working, then it waits for input again."""
+        self._agent_moves_on(mon)
+        snap.content += "\nmore agent output"
+        snap.awaiting_input = False
+        _tick(app, 1)
+        snap.awaiting_input = True
+
+    def _pick(self, app):
+        """Open the real picker flow; returns ``(modal, dismiss)``."""
+        asyncio.run(app.action_pick_concerns())
+        return app.spy_pushed[-1]
+
+    def _confirm_pick(self, app):
+        modal, dismiss = self._pick(app)
+        dismiss(_pick_result(forwarded=modal._concerns[:1]))
+
+    def _status(self, app):
+        return _rl.published_status(app._review_loop, app._loop_hold_reason)
+
+    def assert_nothing_sent(self, mon):
+        self.assertEqual(mon.sent, [])
+        self.assertEqual(mon.enter_dispatches, 0)
+
+    def assert_triaged_once(self, mon):
+        self.assertEqual(mon.sent, [("%5", ">ct", True), ("%5", "Enter", False)])
+
+
+class AutoTriageDeliveryTests(_TriageAppMixin, unittest.TestCase):
+    AGENTS = (
+        (_SHADOW_LIST_CLAUDE, _rlfx.CLAUDE_TYPED_RAW, _rlfx.CLAUDE_AT_REST_RAW),
+        (_SHADOW_LIST_CODEX, _rlfx.CODEX_TYPED_RAW, _rlfx.CODEX_AT_REST_RAW),
+        (_SHADOW_LIST_OPENCODE, _rlfx.OPENCODE_TYPED_RAW,
+         _rlfx.OPENCODE_AT_REST_AFTER_TURN_RAW),
+    )
+
+    def test_a_costly_review_gets_one_request_in_the_shadow_only(self):
+        for listing, typed, rest in self.AGENTS:
+            for width in (60, 44):
+                with self.subTest(listing=listing, width=width):
+                    app, mon, _ = self._app(async_list=listing,
+                                            typed_tail=typed, raw_tail=rest)
+                    mon.shadow_width = width
+                    _tick(app, 8)
+                    self.assert_triaged_once(mon)
+                    self.assertTrue(app._review_loop.armed)
+                    self.assertEqual(app._review_loop.rounds_fired, 0)
+                    self.assertEqual(self.recorded(), [])
+
+    def test_the_whole_cycle(self):
+        """Review, triage, agent works, recheck, next review, next triage."""
+        app, mon, snap = self._app()
+        _tick(app, 4)
+        self.assert_triaged_once(mon)
+        self.assertEqual(app._loop_banner_text,
+                         "\u27f3 triage sent \u2014 waiting for shadow")
+        self.assertEqual(self._status(app), _rl.LOOP_WAITING)
+        # The triaged block arrives: the banner moves on, nothing is sent.
+        self.shown[0] = _review_text(label=_TRIAGE_LABEL)
+        _tick(app, 3)
+        self.assertEqual(app._loop_banner_text, "\u27f3 auto-recheck ARMED")
+        self.assert_triaged_once(mon)
+        # The agent answers the picked concerns.
+        self._agent_works(app, mon, snap)
+        _tick(app, 4)
+        self.assertEqual(_literal_writes(mon), 2, mon.sent)
+        self.assertTrue(mon.sent[2][1].startswith("refetch and recheck round 2"))
+        self.assertEqual(app._review_loop.rounds_fired, 1)
+        # The shadow re-reads the agent, then shows round 2.
+        mon.stamp = str(self.REVIEWED + 700)
+        _tick(app, 4)
+        self.assertEqual(_literal_writes(mon), 2, "the old review is stale")
+        mon.last_change = self.REVIEWED + 300      # before round 2 was made
+        self.shown[0] = _review_text(2, _R2_AT)
+        _tick(app, 4)
+        self.assertEqual(mon.sent[4:],
+                         [("%5", ">ct", True), ("%5", "Enter", False)])
+
+    def test_when_nothing_is_sent(self):
+        def off(app, _mon):
+            app._loop_auto_triage = False
+
+        def read_stale(_app, mon):
+            mon.stamp = str(self.REVIEWED - 100)
+
+        def review_older_than_the_agents_output(_app, mon):
+            # The recheck window: the shadow has re-read, the old review stays.
+            mon.last_change = self.REVIEWED + 600
+            mon.stamp = str(self.REVIEWED + 700)
+
+        def agent_not_observed(_app, mon):
+            mon.last_change = None
+
+        def stamped(value):
+            def change(_app, mon):
+                mon.stamp = value
+            return change
+
+        def shown(text):
+            def change(_app, _mon):
+                self.shown[0] = text
+            return change
+
+        for name, change in (
+            ("setting off", off),
+            ("the shadow has not read the newest output", read_stale),
+            ("the review predates the output", review_older_than_the_agents_output),
+            ("the agent's last change is unknown", agent_not_observed),
+            ("the shadow never recorded a read", stamped("")),
+            ("the recorded read is not a number", stamped("nan")),
+            ("the recorded read is infinite", stamped("inf")),
+            ("a cheap review", shown(_review_text(effort="low"))),
+            ("a triage", shown(_review_text(label=_TRIAGE_LABEL))),
+            ("a review without its label", shown(_review_text(label="prose"))),
+            ("a review still being printed",
+             shown(_review_text().replace("===END-CONCERNS===\n", ""))),
+            ("an unreadable screen", shown(None)),
+        ):
+            with self.subTest(name):
+                app, mon, _ = self._app()
+                change(app, mon)
+                _tick(app, 6)
+                self.assert_nothing_sent(mon)
+                self.assertTrue(app._review_loop.armed)
+
+    def test_control_the_same_app_does_send(self):
+        app, mon, _ = self._app()
+        _tick(app, 6)
+        self.assert_triaged_once(mon)
+
+    def test_every_shared_guard_also_guards_a_triage(self):
+        """Nothing is entered, the loop lives, and the record says what kind of
+        request was held."""
+        appended = " plus my own words"
+
+        def in_mode(mon):
+            mon.pane_in_mode, mon.mode_name = "1", "copy-mode"
+
+        def mode_unreadable(mon):
+            mon.mode_rc = 1
+
+        def frozen(mon):
+            mon.frozen = "some-record"
+
+        def identity_unreadable(mon):
+            mon.identity_rc = 1
+
+        def user_adds_text(mon):
+            def typed():
+                if mon.composer_text and not mon.composer_text.endswith(appended):
+                    mon.composer_text += appended
+            mon.on_capture = typed
+
+        def dialog(mon):
+            mon.typed_tail = _rlfx.CLAUDE_DIALOG_RAW
+
+        for change, reason, writes in (
+            (in_mode, _rl.HOLD_SHADOW_IN_MODE, 0),
+            (mode_unreadable, _rl.HOLD_SHADOW_MODE_UNREADABLE, 0),
+            (frozen, _rl.HOLD_SHADOW_FROZEN, 0),
+            (identity_unreadable, _rl.HOLD_SHADOW_IDENTITY_UNREADABLE, 0),
+            (user_adds_text, _rl.HOLD_PRE_ENTER_COMPOSER_CHANGED, 1),
+            (dialog, _rl.HOLD_PRE_ENTER_DIALOG, 1),
+        ):
+            with self.subTest(reason):
+                app, mon, _ = self._app()
+                change(mon)
+                _tick(app, 3)
+                self.assertEqual(_literal_writes(mon), writes, mon.sent)
+                self.assertEqual(_enters(mon), 0)
+                self.assertEqual(app._loop_hold_reason, reason)
+                newest = self.recorded()[0]
+                self.assertEqual((newest["kind"], newest["reason"],
+                                  newest["delivery"]),
+                                 (mm.review_loop_log.KIND_HOLD, reason, "triage"))
+                self.assertTrue(app._review_loop.armed)
+
+    def test_a_draft_in_the_composer_is_never_written_over(self):
+        app, mon, _ = self._app(raw_tail=_rlfx.CLAUDE_TYPED_RAW)
+        _tick(app, 6)
+        self.assert_nothing_sent(mon)
+        self.assertTrue(app._review_loop.holding_for_shadow)
+
+    def test_a_replaced_shadow_run_gets_no_enter(self):
+        app, mon, _ = self._app()
+        mon.on_capture = lambda: (
+            setattr(mon, "run_pid", "9999") if mon.composer_text else None)
+        _tick(app, 3)
+        self.assertEqual(_literal_writes(mon), 1)
+        self.assertEqual(_enters(mon), 0)
+        self.assertFalse(app._review_loop.armed)
+        newest = self.recorded()[0]
+        self.assertEqual((newest["reason"], newest["delivery"]),
+                         (_rl.DISARM_SHADOW_RUN_CHANGED, "triage"))
+
+    def test_a_recheck_is_recorded_as_one(self):
+        app, mon, _ = self._app(pending_work=True)
+        self._agent_moves_on(mon)
+        mon.pane_in_mode = "1"
+        _tick(app, 6)
+        self.assertEqual(self.recorded()[0]["delivery"], "recheck")
+
+
+class AutoTriageScanCostTests(_TriageAppMixin, unittest.TestCase):
+    """A review stays on screen for many ticks; it is scanned for a triage only
+    while one may still be due."""
+
+    def _scans(self, *, auto, change):
+        app, mon, _ = self._app(auto=auto)
+        change(app, mon)
+        _tick(app, 4)
+        real, count = _cp._scan_items, [0]
+
+        def scan(*args, **kwargs):
+            count[0] += 1
+            return real(*args, **kwargs)
+        _cp._scan_items = scan
+        try:
+            _tick(app, 1)
+        finally:
+            _cp._scan_items = real
+        return count[0]
+
+    def test_a_review_that_needs_nothing_costs_nothing_extra(self):
+        def handled(app, _mon):
+            app._review_loop.mark_round_handled((1, _R1_AT))
+
+        def triaged(_app, _mon):
+            self.shown[0] = _review_text(label=_TRIAGE_LABEL)
+
+        def outdated(_app, mon):
+            self._agent_moves_on(mon)
+        for change in (handled, triaged, outdated):
+            with self.subTest(change.__name__):
+                self.assertEqual(self._scans(auto=True, change=change),
+                                 self._scans(auto=False, change=change))
+
+    def test_a_cheap_current_review_costs_one_scan(self):
+        def cheap(_app, _mon):
+            self.shown[0] = _review_text(effort="low")
+        self.assertEqual(self._scans(auto=True, change=cheap),
+                         self._scans(auto=False, change=cheap) + 1)
+
+
+class AutoTriageFreshnessTests(_TriageAppMixin, unittest.TestCase):
+    """The review must read as current once more, right before the delivery."""
+
+    def test_an_old_good_reading_is_not_enough(self):
+        """The stored verdict survives failed reads, so it can be out of date."""
+        app, mon, _ = self._app()
+        mon.stamp_ok = False                       # every read fails from here on
+        self.assertIs(app._shadow_read_recency.stale, False, "the old verdict")
+        _tick(app, 6)
+        self.assert_nothing_sent(mon)
+        self.assertEqual(app._loop_hold_reason, _rl.HOLD_TRIAGE_NOT_CURRENT)
+        self.assertEqual(self._status(app), _rl.LOOP_WAITING, "nothing to act on")
+        mon.stamp_ok = True
+        _tick(app, 2)
+        self.assert_triaged_once(mon)
+
+    def test_a_reading_without_a_real_time_is_not_enough(self):
+        for stamp in ("", "nan", "inf"):
+            with self.subTest(stamp):
+                app, mon, _ = self._app()
+
+                def lose_the_stamp(mon=mon, stamp=stamp):
+                    mon.stamp = stamp
+                mon.on_reading = lose_the_stamp
+                _tick(app, 3)
+                self.assert_nothing_sent(mon)
+                self.assertEqual(app._loop_hold_reason,
+                                 _rl.HOLD_TRIAGE_NOT_CURRENT)
+
+    def test_output_noticed_by_the_reading_itself_stops_it(self):
+        app, mon, _ = self._app()
+        mon.on_reading = lambda: self._agent_moves_on(mon)
+        _tick(app, 3)
+        self.assert_nothing_sent(mon)
+        self.assertEqual(self.reasons(), [_rl.HOLD_TRIAGE_NOT_CURRENT])
+
+    def test_the_reading_leaves_the_stored_verdict_alone(self):
+        app, mon, _ = self._app()
+        app._update_shadow_freshness = _async_return(None)
+        before = app._shadow_read_recency
+        mon.on_reading = lambda: self._agent_moves_on(mon)
+        _tick(app, 3)
+        self.assertEqual(self.reasons(), [_rl.HOLD_TRIAGE_NOT_CURRENT])
+        self.assertIs(app._shadow_read_recency, before)
+
+    def test_a_disarm_during_the_reading_supersedes_the_delivery(self):
+        """Also when the review went stale meanwhile: the disarm wins."""
+        for stale_too in (False, True):
+            with self.subTest(stale_too=stale_too):
+                app, mon, _ = self._app()
+
+                def disarm(app=app, mon=mon, stale_too=stale_too):
+                    app._review_loop.disarm()
+                    if stale_too:
+                        self._agent_moves_on(mon)
+                mon.on_reading = disarm
+                _tick(app, 3)
+                self.assert_nothing_sent(mon)
+                self.assertEqual(self.reasons()[0],
+                                 _rl.HOLD_DELIVERY_SUPERSEDED)
+                self.assertIsNone(app._loop_hold_reason)
+
+    def test_typing_during_the_reading_is_seen(self):
+        """The reading can take seconds. It runs before the capture that must
+        match the tick's, so a draft started meanwhile is never written into."""
+        app, mon, _ = self._app()
+        mon.on_reading = lambda: setattr(
+            mon, "raw_tails", [_rlfx.CLAUDE_TYPED_RAW])
+        _tick(app, 3)
+        self.assert_nothing_sent(mon)
+        self.assertEqual(self.reasons(), [_rl.HOLD_SHADOW_NOT_SETTLED])
+
+    def test_nothing_slow_comes_between_the_last_capture_and_the_write(self):
+        app, mon, _ = self._app()
+        _tick(app, 3)
+        self.assertEqual(mon.events[:mon.events.index("write") + 1],
+                         ["reading", "capture", "identity", "mode", "write"])
+
+    def test_a_recheck_makes_no_such_reading(self):
+        app, mon, _ = self._app(pending_work=True)
+        self._agent_moves_on(mon)
+        _tick(app, 5)
+        self.assertTrue(mon.sent[0][1].startswith("refetch and recheck"))
+        self.assertEqual(mon.events[:mon.events.index("write") + 1],
+                         ["capture", "identity", "mode", "write"])
+
+
+class AutoTriageArmingTests(_TriageAppMixin, unittest.TestCase):
+    """`L` reads the setting, and what is on screen then counts as seen."""
+
+    def _unarmed(self, text=None, *, config=None, **kwargs):
+        app, mon, snap = self._app(text, armed=False, **kwargs)
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        if config is not None:
+            path = Path(root.name) / "aitasks" / "metadata"
+            path.mkdir(parents=True)
+            (path / "project_config.yaml").write_text(config, encoding="utf-8")
+        app._project_root = Path(root.name)
+        return app, mon, snap
+
+    def _arm(self, app):
+        asyncio.run(app.action_toggle_review_loop())
+        self.assertTrue(app._review_loop.armed, app.spy_notify)
+
+    def test_the_setting(self):
+        for config, on in (
+            (None, True), ("", True), ("tmux:\n", True), ("tmux: {}\n", True),
+            ("tmux:\n  shadow_loop_auto_triage: true\n", True),
+            ("tmux:\n  shadow_loop_auto_triage: false\n", False),
+            ("tmux:\n  shadow_loop_auto_triage: maybe\n", True),
+            ("tmux:\n  shadow_loop_auto_triage: 'false'\n", False),
+            ('tmux:\n  shadow_loop_auto_triage: "False"\n', False),
+            ("tmux:\n  shadow_loop_auto_triage: 'true'\n", True),
+            ("tmux:\n  shadow_loop_auto_triage: 0\n", True),
+            ("tmux: [not, a, map]\n", True),
+        ):
+            with self.subTest(config):
+                app, _mon, _ = self._unarmed("no block", config=config)
+                self._arm(app)
+                self.assertIs(app._loop_auto_triage, on)
+
+    def test_a_change_applies_at_the_next_arming(self):
+        app, _mon, _ = self._unarmed(
+            "no block", config="tmux:\n  shadow_loop_auto_triage: false\n")
+        self._arm(app)
+        self.assertFalse(app._loop_auto_triage)
+        (app._project_root / "aitasks/metadata/project_config.yaml").write_text(
+            "tmux: {}\n", encoding="utf-8")
+        _tick(app, 1)
+        self.assertFalse(app._loop_auto_triage)
+        asyncio.run(app.action_toggle_review_loop())       # disarm
+        self._arm(app)
+        self.assertTrue(app._loop_auto_triage)
+
+    def test_a_quoted_false_sends_nothing(self):
+        for value, sent in (("'false'", 0), ("'true'", 1)):
+            with self.subTest(value):
+                app, mon, _ = self._unarmed(
+                    "no block",
+                    config=f"tmux:\n  shadow_loop_auto_triage: {value}\n")
+                self._arm(app)
+                self.shown[0] = _review_text()
+                _tick(app, 4)
+                self.assertEqual(_literal_writes(mon), sent, mon.sent)
+
+    def test_switched_off_the_loop_is_the_plain_recheck_loop(self):
+        def run(config):
+            app, mon, snap = self._unarmed("no block", config=config)
+            self._arm(app)
+            at_arm = self.captures
+            self.shown[0] = _review_text()
+            _tick(app, 4)
+            triaged = list(mon.sent)
+            self._agent_works(app, mon, snap)
+            _tick(app, 4)
+            return app, mon, at_arm, triaged
+        app, mon, at_arm, triaged = run(
+            "tmux:\n  shadow_loop_auto_triage: false\n")
+        self.assertEqual(at_arm, 0, "arming must not read the shadow's text")
+        self.assertEqual(triaged, [])
+        self.assertIsNone(app._loop_triage_since)
+        self.assertEqual(app._review_loop._handled_rounds, set())
+        self.assertNotIn("reading", mon.events)
+        self.assertEqual(_literal_writes(mon), 1, mon.sent)
+        self.assertTrue(mon.sent[0][1].startswith("refetch and recheck round 2"))
+        # The control: the same loop with the setting on.
+        app, mon, at_arm, triaged = run("tmux: {}\n")
+        self.assertEqual(at_arm, 1)
+        self.assertEqual(triaged, [("%5", ">ct", True), ("%5", "Enter", False)])
+        self.assertTrue(mon.sent[2][1].startswith("refetch and recheck round 2"))
+
+    def test_the_review_on_screen_when_arming_is_left_alone(self):
+        app, mon, _ = self._unarmed()
+        self._arm(app)
+        self.assertIsNone(app._loop_triage_since)
+        _tick(app, 5)
+        self.assert_nothing_sent(mon)
+        self.assertFalse(any(">ct" in m for m, _s in app.spy_notify),
+                         "the toast promises nothing either")
+        self.shown[0] = _review_text(2, _R2_AT)
+        _tick(app, 4)
+        self.assert_triaged_once(mon)
+
+    def test_a_review_that_completes_during_a_slow_arming_is_new(self):
+        for name, before in (("still printing", _review_text().replace(
+                                  "===END-CONCERNS===\n", "")),
+                             ("nothing there", "prose")):
+            with self.subTest(name):
+                app, mon, _ = self._unarmed(before)
+
+                async def resolve(_command, _pid, _pane_id):
+                    self.shown[0] = _review_text()
+                    return "claude"
+                app._resolve_shadow_agent_key = resolve
+                self._arm(app)
+                self.assertIsNone(app._loop_triage_since)
+                _tick(app, 4)
+                self.assert_triaged_once(mon)
+
+    def test_after_an_unreadable_screen_only_a_later_review_is_new(self):
+        import time as _time
+        now = _time.time()
+        clipped = _review_text().split("===AITASK-CONCERNS===\n")[1]
+        no_header = _review_text().replace(f"Round: 1 @ {_R1_AT}\n", "")
+        for name, screen in (("capture failed", None), ("clipped", clipped),
+                             ("no identity", no_header)):
+            with self.subTest(name):
+                app, mon, _ = self._unarmed()
+                self.shown[0] = screen
+                self._arm(app)
+                self.assertIsNotNone(app._loop_triage_since)
+                self.shown[0] = _review_text(1, _iso(now - 3600))
+                _tick(app, 4)
+                self.assert_nothing_sent(mon)
+                self.shown[0] = _review_text(2, _iso(now + 3600))
+                _tick(app, 4)
+                self.assert_triaged_once(mon)
+
+    def test_arming_stops_when_the_loop_changed_during_the_capture(self):
+        app, _mon, _ = self._unarmed()
+
+        async def capture(*_args, **_kwargs):
+            app._review_loop.arm(pending_work=False)       # someone else armed
+            return _review_text()
+        _stub_capture(self, capture)
+        before = len(app.spy_notify)
+        asyncio.run(app.action_toggle_review_loop())
+        self.assertEqual(len(app.spy_notify), before)
+        self.assertFalse(app._review_loop.round_handled((1, _R1_AT)))
+
+
+class AutoTriagePickerTests(_TriageAppMixin, unittest.TestCase):
+    """The user can take a review into their own hands at any moment."""
+
+    def _modal(self, app, is_open):
+        app._modal_open = lambda: is_open
+
+    def test_a_confirmed_pick_settles_the_round(self):
+        app, mon, _ = self._app()
+        self._confirm_pick(app)
+        _tick(app, 5)
+        self.assert_nothing_sent(mon)
+        self.shown[0] = _review_text(2, _R2_AT)
+        _tick(app, 4)
+        self.assert_triaged_once(mon)
+
+    def test_a_cancelled_pick_settles_nothing(self):
+        app, mon, _ = self._app()
+        _modal, dismiss = self._pick(app)
+        dismiss(None)
+        _tick(app, 4)
+        self.assert_triaged_once(mon)
+
+    def test_the_picked_round_is_the_one_shown_not_the_newest(self):
+        """A newer review can arrive while the picker is open."""
+        app, mon, _ = self._app()
+        modal, dismiss = self._pick(app)
+        self.shown[0] = _review_text(2, _R2_AT)
+        dismiss(_pick_result(forwarded=modal._concerns[:1]))
+        _tick(app, 4)
+        self.assert_triaged_once(mon)
+
+    def test_an_open_dialog_pauses_the_loop(self):
+        app, mon, _ = self._app()
+        self._modal(app, True)
+        _tick(app, 5)
+        self.assert_nothing_sent(mon)
+        self._modal(app, False)
+        _tick(app, 1)
+        self.assert_triaged_once(mon)
+
+    def test_the_dialog_check_reads_the_real_screen(self):
+        class WithScreen(mm.MiniMonitorApp):
+            shown_screen = None
+            screen = property(lambda self: self.shown_screen)
+        app = WithScreen.__new__(WithScreen)
+        self.assertFalse(app._modal_open())
+        app.shown_screen = mm.ConcernPickerModal.__new__(mm.ConcernPickerModal)
+        self.assertTrue(app._modal_open())
+        self.assertFalse(mm.MiniMonitorApp.__new__(mm.MiniMonitorApp)._modal_open())
+
+    def test_a_pick_before_the_write_withdraws_it(self):
+        for name, act in (("opened", lambda app: self._modal(app, True)),
+                          ("confirmed", self._confirm_pick_mid_loop)):
+            with self.subTest(name):
+                app, mon, _ = self._app()
+                mon.on_identity_query = lambda _m, a=act, p=app: a(p)
+                _tick(app, 3)
+                self.assert_nothing_sent(mon)
+                self.assertEqual(self.reasons()[0], _rl.HOLD_TRIAGE_WITHDRAWN)
+                self.assertTrue(app._review_loop.armed)
+
+    def _confirm_pick_mid_loop(self, app):
+        """What the dialog's callback does, from inside a running event loop."""
+        app._concern_pick_round = (1, _R1_AT)
+        app._concern_pick_task_id = None
+        app._on_concerns_picked(_pick_result())
+
+    def _during_the_drain(self, *acts):
+        """Run ``acts`` in the pause between the typed text and its Enter."""
+        fake, pending = mm._composer_drain, list(acts)
+
+        async def drain(seconds):
+            await fake(seconds)
+            while pending:
+                pending.pop(0)()
+        mm._composer_drain = drain
+
+    def test_a_pick_before_the_enter_withholds_it(self):
+        for name in ("opened", "confirmed"):
+            with self.subTest(name):
+                app, mon, _ = self._app()
+                self._during_the_drain(
+                    (lambda: self._modal(app, True)) if name == "opened"
+                    else (lambda: self._confirm_pick_mid_loop(app)))
+                _tick(app, 4)
+                self.assertEqual(mon.sent, [("%5", ">ct", True)])
+                self.assertEqual(mon.composer_text, ">ct", "never erased")
+                self.assertEqual(app._loop_hold_reason,
+                                 _rl.HOLD_PRE_ENTER_TRIAGE_WITHDRAWN)
+                self.assertEqual(self._status(app), _rl.LOOP_HOLDING)
+                self.assertEqual(
+                    app._loop_banner_text,
+                    _rl.loop_hold_banner(_rl.HOLD_PRE_ENTER_TRIAGE_WITHDRAWN))
+                self.assertTrue(any("left in the shadow composer" in m
+                                    for m, _s in app.spy_notify))
+
+    def test_a_pick_opened_and_cancelled_in_the_pause_changes_nothing(self):
+        app, mon, _ = self._app()
+        self._during_the_drain(lambda: self._modal(app, True),
+                               lambda: self._modal(app, False))
+        _tick(app, 3)
+        self.assert_triaged_once(mon)
+
+    def test_a_withdrawn_pick_never_hides_the_users_own_text(self):
+        """Another verdict about the composer keeps its own reason."""
+        app, mon, _ = self._app()
+
+        def both():
+            self._modal(app, True)
+            mon.composer_text += " my words"
+        self._during_the_drain(both)
+        _tick(app, 3)
+        self.assertEqual(_enters(mon), 0)
+        self.assertEqual(app._loop_hold_reason, _rl.HOLD_PRE_ENTER_COMPOSER_CHANGED)
+
+    def test_a_recheck_is_not_withdrawn_by_the_picker(self):
+        app, mon, _ = self._app(pending_work=True)
+        self._agent_moves_on(mon)
+        self._during_the_drain(lambda: self._modal(app, True))
+        _tick(app, 5)
+        self.assertEqual(_enters(mon), 1, mon.sent)
+
+
+class AutoTriageHoldTests(_TriageAppMixin, unittest.TestCase):
+    """A triage may never be tried again, so its hold needs its own ending."""
+
+    def _held(self):
+        app, mon, snap = self._app()
+        mon.pane_in_mode = "1"
+        _tick(app, 3)
+        self.assertEqual(app._loop_hold_reason, _rl.HOLD_SHADOW_IN_MODE)
+        self.assertEqual(self._status(app), _rl.LOOP_HOLDING)
+        return app, mon, snap
+
+    def assert_waiting(self, app):
+        self.assertIsNone(app._loop_hold_reason)
+        self.assertEqual(app._loop_banner_text, "\u27f3 auto-recheck ARMED")
+        self.assertEqual(self._status(app), _rl.LOOP_WAITING)
+
+    def test_it_ends_when_the_round_is_settled(self):
+        app, mon, _ = self._held()
+        self._confirm_pick(app)
+        _tick(app, 1)
+        self.assert_waiting(app)
+        self.assert_nothing_sent(mon)
+
+    def test_it_ends_when_the_user_triaged_by_hand(self):
+        app, _mon, _ = self._held()
+        self.shown[0] = _review_text(label=_TRIAGE_LABEL)
+        _tick(app, 1)
+        self.assert_waiting(app)
+
+    def test_it_ends_when_the_agent_moved_on(self):
+        app, mon, _ = self._held()
+        self._agent_moves_on(mon)
+        _tick(app, 2)
+        self.assert_waiting(app)
+
+    def test_it_ends_when_another_review_is_shown(self):
+        app, _mon, _ = self._held()
+        self.shown[0] = _review_text(2, _R2_AT, effort="low")
+        _tick(app, 1)
+        self.assert_waiting(app)
+
+    def test_it_ends_when_the_request_lands(self):
+        app, mon, _ = self._held()
+        mon.pane_in_mode = "0"
+        _tick(app, 1)
+        self.assert_triaged_once(mon)
+        self.assertIsNone(app._loop_hold_reason)
+
+    def test_an_unknown_reading_keeps_it(self):
+        def no_text(_mon):
+            self.shown[0] = None
+
+        def not_observed(mon):
+            mon.last_change = None
+        for change in (no_text, not_observed):
+            with self.subTest(change.__name__):
+                app, mon, _ = self._held()
+                change(mon)
+                _tick(app, 3)
+                self.assertEqual(app._loop_hold_reason, _rl.HOLD_SHADOW_IN_MODE)
+                self.assertEqual(self._status(app), _rl.LOOP_HOLDING)
+
+    def test_a_rechecks_hold_is_not_touched(self):
+        app, mon, _ = self._app(pending_work=True)
+        self._agent_moves_on(mon)
+        mon.pane_in_mode = "1"
+        _tick(app, 5)
+        self.assertEqual(app._loop_hold_reason, _rl.HOLD_SHADOW_IN_MODE)
+        self.assertIsNone(app._loop_hold_round)
+        self._confirm_pick(app)
+        _tick(app, 2)
+        self.assertEqual(app._loop_hold_reason, _rl.HOLD_SHADOW_IN_MODE)
+
+    def test_the_hold_follows_the_request_even_when_the_reason_repeats(self):
+        app, _mon, _ = self._app()
+        app._loop_hold(_rl.HOLD_SHADOW_IN_MODE)
+        self.assertIsNone(app._loop_hold_round)
+        app._loop_hold(_rl.HOLD_SHADOW_IN_MODE, triage_round=(1, _R1_AT))
+        self.assertEqual(app._loop_hold_round, (1, _R1_AT))
+        app._loop_hold(_rl.HOLD_SHADOW_IN_MODE)
+        self.assertIsNone(app._loop_hold_round)
+
+    def test_each_kind_of_request_is_recorded_once_per_reason(self):
+        """A recheck held in copy mode, then the user has the shadow review
+        again by hand, and the triage of that review is held the same way."""
+        app, mon, _ = self._app(pending_work=True)
+        self._agent_moves_on(mon)
+        mon.pane_in_mode = "1"
+        _tick(app, 5)
+
+        def held():
+            # The store lists the newest event first.
+            return [(e["reason"], e["delivery"])
+                    for e in reversed(self.recorded())]
+        recheck = (_rl.HOLD_SHADOW_IN_MODE, _rl.DELIVERY_RECHECK)
+        triage = (_rl.HOLD_SHADOW_IN_MODE, _rl.DELIVERY_TRIAGE)
+        self.assertEqual(held(), [recheck])
+        self.shown[0] = _review_text(2, "2026-08-11T14:19:41Z")
+        mon.stamp = str(self.REVIEWED + 900)
+        _tick(app, 6)
+        self.assertEqual(app._loop_hold_round, (2, "2026-08-11T14:19:41Z"))
+        self.assertEqual(held(), [recheck, triage])
+        self.assertEqual(self._status(app), _rl.LOOP_HOLDING)
+        self.assert_nothing_sent(mon)
+        toasts = [m for m, _s in app.spy_notify if "loop holding" in m]
+        self.assertEqual(len(toasts), 1, "the text on screen did not change")
+
+    def test_text_left_in_the_composer_stays_reported(self):
+        app, mon, _ = self._app()
+        fake = mm._composer_drain
+
+        async def drain(seconds):
+            await fake(seconds)
+            app._review_loop.mark_round_handled((1, _R1_AT))
+        mm._composer_drain = drain
+        _tick(app, 5)
+        self.assertEqual(mon.composer_text, ">ct")
+        self.assertTrue(app._review_loop.round_handled((1, _R1_AT)))
+        self.assertEqual(app._loop_hold_reason,
+                         _rl.HOLD_PRE_ENTER_TRIAGE_WITHDRAWN)
+        mon.composer_text = ""                             # the user cleared it
+        _tick(app, 1)
+        self.assert_waiting(app)
+
+    def test_arming_and_disarming_forget_it(self):
+        app, _mon, _ = self._held()
+        app._loop_auto_disarm(_rl.DISARM_SHADOW_GONE)
+        self.assertIsNone(app._loop_hold_round)
+
+
+class AutoTriageToastTests(_TriageAppMixin, unittest.TestCase):
+    """The new-concerns hint says when waiting pays off."""
+
+    def _hint(self, app, ticks=1):
+        _tick(app, ticks)
+        hints = [m for m, _s in app.spy_notify if "press 'c' to pick" in m]
+        self.assertEqual(len(hints), 1, app.spy_notify)
+        return hints[0]
+
+    def test_a_due_triage_is_announced(self):
+        app, _mon, _ = self._app()
+        hint = self._hint(app)
+        self.assertIn("Shadow raised 1 concern(s)", hint)
+        self.assertIn(">ct", hint)
+
+    def test_also_when_it_went_out_before_the_hint(self):
+        app, mon, _ = self._app("prose")
+        _tick(app, 3)                                      # the shadow is settled
+        self.shown[0] = _review_text()
+        hint = self._hint(app)
+        self.assert_triaged_once(mon)
+        self.assertIn(">ct", hint)
+
+    def test_otherwise_it_is_not(self):
+        def disarmed(app):
+            app._review_loop.disarm()
+
+        def settled(app):
+            app._review_loop.mark_round_handled((1, _R1_AT))
+
+        def off(app):
+            app._loop_auto_triage = False
+        for change in (disarmed, settled, off):
+            with self.subTest(change.__name__):
+                app, _mon, _ = self._app()
+                change(app)
+                self.assertNotIn(">ct", self._hint(app))
+
+    def test_nor_when_the_shadow_recorded_no_real_read(self):
+        for stamp in ("", "nan", "inf"):
+            with self.subTest(stamp):
+                app, mon, _ = self._app()
+                mon.stamp = stamp
+                self.assertNotIn(">ct", self._hint(app))
+
+    def _new_review_on(self, app, *, skipped, change, text=None):
+        """The shadow has settled on prose; ``change`` happens and a new review
+        appears, on a tick that skips or makes the throttled comparison."""
+        _tick(app, 3)
+        self.assertEqual(app.spy_notify, [])
+        change()
+        self.shown[0] = _review_text() if text is None else text
+        app._shadow_freshness_tick = 1 if skipped else 0
+        return self._hint(app)
+
+    def test_nor_after_the_reading_stopped_the_delivery(self):
+        def read_fails(mon):
+            mon.stamp_ok = False
+
+        def malformed(mon):
+            mon.stamp = "garbage"
+
+        def newly_stale(mon):
+            # After the read, not after the review: only the reading can tell.
+            mon.last_change = self.REVIEWED + 1
+        for change, word in ((read_fails, "freshness unknown"),
+                             (malformed, "freshness unknown"),
+                             (newly_stale, "STALE")):
+            for skipped in (True, False):
+                with self.subTest(change.__name__, skipped=skipped):
+                    app, mon, _ = self._app("prose")
+                    hint = self._new_review_on(
+                        app, skipped=skipped, change=lambda: change(mon))
+                    self.assertNotIn(">ct", hint)
+                    self.assertIn(word, hint)
+                    self.assert_nothing_sent(mon)
+                    if skipped or change is not newly_stale:
+                        self.assertIs(app._shadow_read_recency.stale, False,
+                                      "the stored verdict is the old one")
+                        self.assertEqual(app._loop_hold_reason,
+                                         _rl.HOLD_TRIAGE_NOT_CURRENT)
+
+    def test_a_review_that_answers_a_stale_verdict_is_announced_as_due(self):
+        """The agent worked, the shadow read it again and reviews: the stored
+        verdict still says stale on the tick that announces the review."""
+        app, mon, _ = self._app("prose")
+        self._agent_moves_on(mon)
+        hint = self._new_review_on(
+            app, skipped=True,
+            change=lambda: setattr(mon, "stamp", str(self.REVIEWED + 900)),
+            text=_review_text(2, "2026-08-11T14:19:41Z"))
+        self.assertIs(app._shadow_read_recency.stale, True)
+        self.assert_nothing_sent(mon)
+        self.assertIn(">ct", hint)
+        self.assertNotIn("STALE", hint)
+        _tick(app, 1)
+        self.assert_triaged_once(mon)
+
+    def test_not_when_the_loop_is_disarmed_during_the_reading(self):
+        app, mon, _ = self._app("prose")
+        mon.pane_in_mode = "1"                      # held, so nothing is sent
+        real = mon.get_pane_option
+
+        async def get_pane_option(*args, **kwargs):
+            answer = await real(*args, **kwargs)
+            if app._review_loop.state != _rl.DELIVERING:
+                app._review_loop.disarm()
+            return answer
+
+        def change():
+            mon.get_pane_option = get_pane_option
+        self.assertNotIn(
+            ">ct", self._new_review_on(app, skipped=True, change=change))
+
+    def test_a_triage_is_called_one(self):
+        app, _mon, _ = self._app(_review_text(label=_TRIAGE_LABEL))
+        hint = self._hint(app)
+        self.assertIn("Shadow triaged 1 concern(s)", hint)
+        self.assertNotIn(">ct", hint)
 
 
 class LoopEventStoreIsolationTests(unittest.TestCase):

@@ -603,6 +603,54 @@ class RecheckInjectionSmokeTests(unittest.TestCase):
             time.sleep(0.1)
         self.assertIn(prompt, cap.stdout, cap.stdout)
 
+    def test_a_triage_request_is_delivered_only_while_the_review_is_current(self):
+        """``>ct`` through the same real delivery, with the one reading that is
+        its own: the shadow's read stamp, a real option on the real pane."""
+        from monitor import review_loop as rl
+        from monitor.monitor_core import (
+            SHADOW_ANALYZED_AT_OPTION, capture_raw_tail, parse_reviewed_at_epoch)
+
+        at = "2026-08-12T10:00:00Z"
+        reviewed = parse_reviewed_at_epoch(at)
+        text = (f"{OPEN}\nRound: 1 @ {at}\n- [high | smoke] x.\n{CLOSE}\n")
+        app, monitor = self._delivery_app()
+        ctrl = app._review_loop
+        self.addCleanup(_tmux, "set-option", "-p", "-u", "-t", self.pane_id,
+                        SHADOW_ANALYZED_AT_OPTION)
+        _tmux("set-option", "-p", "-t", self.pane_id,
+              SHADOW_ANALYZED_AT_OPTION, str(reviewed))
+
+        def submitted():
+            """The stub echoes each submitted line into its scrollback."""
+            out = _tmux("capture-pane", "-p", "-S", "-", "-t", self.pane_id).stdout
+            return sum(1 for row in out.splitlines()
+                       if rl.TRIAGE_PROMPT in row and not row.startswith("❯"))
+
+        def deliver(last_change):
+            monitor.get_last_change_wall = lambda _pane: last_change
+            action = ctrl.tick(
+                agent_present=True, shadow_present=True, awaiting_input=False,
+                stale=False, work_signal=rl.NO_CHANGE, shadow_ready=True,
+                modal_open=False, now=0.0, triage_round=(1, at))
+            self.assertEqual(action, rl.ACTION_TRIAGE)
+            raw = asyncio.run(capture_raw_tail(monitor, self.pane_id))
+            return asyncio.run(app._fire_shadow_recheck(
+                self.pane_id, _snap(self.pane_id), "claude", raw, text,
+                ctrl.delivery_token, triage_round=ctrl.reserved_triage_round))
+
+        before = submitted()
+        self.assertEqual(deliver(reviewed + 600),
+                         ("not_ready", rl.HOLD_TRIAGE_NOT_CURRENT))
+        self.assertEqual(submitted(), before)
+        self.assertTrue(ctrl.abort_fire(ctrl.delivery_token))
+
+        self.assertEqual(deliver(reviewed - 600), ("sent", rl.TRIAGE_PROMPT))
+        for _ in range(30):
+            if submitted() == before + 1:
+                break
+            time.sleep(0.1)
+        self.assertEqual(submitted(), before + 1)
+
 
 # A pane that repaints whatever a file contains. Enough to put a REAL captured
 # agent frame on a REAL pane, which is all the followed-pane path reads.

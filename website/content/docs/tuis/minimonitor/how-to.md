@@ -159,18 +159,28 @@ Reviewing a plan with a shadow is a loop: the shadow raises concerns, the agent 
 1. Launch a shadow with **e** and let it review.
 2. Press **L**. A line above the list shows `⟳ auto-recheck ARMED`. If the loop cannot arm, the warning says why; one that says "try again" usually clears a moment later.
 3. Forward concerns as usual. Each time the followed agent has done new work and settled back at a prompt, minimonitor types a one-line recheck, naming the next round, into the shadow pane.
-4. Press **L** again to disarm.
+4. When a new review raises costly concerns, minimonitor also types `>ct` into the shadow for you. Wait for the answer before you pick with **c**: it lists the same concerns with cheaper alternatives. To send only rechecks, [turn the automatic `>ct` off](#turn-the-automatic-ct-off-or-on).
+5. Press **L** again to disarm.
 
 In the other minimonitors, the agent's card shows `∞` after `◆` while its loop is armed, so you can see from any window which agents have one. `∞!` means that loop is on hold: go to that agent and read the line in its own minimonitor.
 
 Minimonitor types only into the shadow pane. It never types into the followed agent, so forwarding concerns stays a clipboard step you confirm.
 
-When the line reads `holding`, the loop is still armed but has not submitted the recheck, because doing so now could go wrong. Act on what the line names:
+#### Turn the automatic `>ct` off or on
 
-- **shadow scrolled back**: scroll the shadow pane to the bottom or press **q** in it, and the recheck goes out by itself. Minimonitor never takes the shadow out of scroll-back for you.
-- **shadow frozen**: restore the shadow, and the next recheck goes out by itself.
-- **Enter withheld**: the recheck text is waiting in the shadow's input box. Submit it there, which makes it this round's recheck, or clear it, and the loop sends a fresh one once the shadow has settled.
-- **will retry**: when the line reads **shadow showed a dialog** or **shadow pane unreadable**, the recheck text may already be in the shadow's input box; if it is, submit or clear it there. Otherwise there is nothing to do; the loop checks again.
+If you would rather ask for a [cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage) yourself, open `ait settings`, go to the Tmux tab and set `shadow_loop_auto_triage` to `false`. The setting is read each time you press **L** to arm, so press it twice to apply a change to a loop that is already armed.
+
+The loop sends no `>ct` for a review that was already on the shadow's screen when you armed, or for one whose concerns you have confirmed in the picker. Leaving the picker with **Esc** settles nothing, so the `>ct` can still go out.
+
+#### When the loop is on hold
+
+When the line reads `holding`, the loop is still armed but has not submitted its request, a recheck or a `>ct`, because doing so now could go wrong. Act on what the line names:
+
+- **shadow scrolled back**: scroll the shadow pane to the bottom or press **q** in it, and the request goes out by itself. Minimonitor never takes the shadow out of scroll-back for you.
+- **shadow frozen**: restore the shadow, and the next request goes out by itself.
+- **Enter withheld**: the request text is waiting in the shadow's input box. Submit it there, or clear it, and the loop goes on once the shadow has settled.
+- **triage withdrawn**: you opened the concern picker while `>ct` was being typed, so it was not submitted. Clear it in the shadow's input box, or submit it if you still want the triage.
+- **will retry**: when the line reads **shadow showed a dialog** or **shadow pane unreadable**, the request text may already be in the shadow's input box; if it is, submit or clear it there. Otherwise there is nothing to do; the loop checks again.
 
 When the loop disarms itself, for example because the shadow pane has gone, the line clears and a warning names the reason. To read the reason after the warning has gone, run `ait minimonitor --loop-log` from any shell, or `ait minimonitor --loop-log 100` for more events, and include its lines when you report a problem. Every state and hold line, the disarm reasons and what the log records are in the [Auto-recheck loop]({{< relref "/docs/tuis/minimonitor/reference" >}}#auto-recheck-loop) reference.
 

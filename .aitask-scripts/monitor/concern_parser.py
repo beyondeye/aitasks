@@ -289,6 +289,15 @@ _TRIAGE_TAG = re.compile(r"^(?:rec|swap|drop|ask)\b", re.IGNORECASE)
 # label onto the fence's own row.
 _TRIAGE_LABEL = re.compile(r"(?:^|\W)Review:\s+concern triage\W*$")
 
+#: The label each review producer writes directly above its block, as listed in
+#: ``.claude/skills/aitask-shadow/concern-format.md``. The triage label is not
+#: one of them: a triage re-emits a block, it does not review.
+REVIEW_LABELS = (
+    "plan challenge", "plan assumptions", "error diagnosis", "implementation",
+)
+_REVIEW_LABEL = re.compile(
+    r"(?:^|\W)Review:\s+(" + "|".join(REVIEW_LABELS) + r")\W*$")
+
 _CLOSED_PRIORITY = r"(?P<priority>high|medium|low)"
 
 # `- [5 | high | label] body`: the id written as a field of its own, before the
@@ -712,6 +721,22 @@ def has_impact_vector(concern: Concern) -> bool:
         or concern.worsens is not None
         or bool(concern.effort)
     )
+
+
+def is_costly(concern: Concern) -> bool:
+    """True when a bare ``>ct`` on a fresh review would triage this concern.
+
+    The single code home of the rule in ``concern-triage.md`` step 3: ``Effort``
+    medium or higher, or ``Worsens: simplicity`` medium or higher. An effort or
+    simplicity magnitude that is missing or unspecified counts as costly, since
+    understating a cost is the unsafe direction. A stated price is not missing:
+    ``Worsens: nothing`` (``()``) and a ``Worsens:`` that names only other
+    dimensions both leave the decision to ``effort``.
+    """
+    if concern.effort != "low" or concern.worsens is None:
+        return True
+    return any(entry.dimension == "simplicity" and entry.magnitude != "low"
+               for entry in concern.worsens)
 
 
 def _norm_priority(raw: str) -> str:
@@ -1173,6 +1198,34 @@ def contains_any_concern_block(text: str) -> bool:
     return any(_parse_items(region) for region in _iter_block_regions(text))
 
 
+def _label_row(capture_text: str) -> str:
+    """The last non-blank text above the newest opening fence, on one row.
+
+    ``""`` when there is no fence, or nothing above it in the capture.
+    """
+    fence = capture_text.rfind(_OPEN)
+    if fence == -1:
+        return ""
+    above = capture_text[:fence].rstrip()
+    return above[above.rfind("\n") + 1:]
+
+
+def is_triage_block(capture_text: str) -> bool:
+    """True when the newest block carries the triage label (``>ct`` output)."""
+    return _TRIAGE_LABEL.search(_label_row(capture_text)) is not None
+
+
+def review_label(capture_text: str) -> str:
+    """The review producer's label on the newest block, one of
+    :data:`REVIEW_LABELS`, or ``""`` when none is recognised.
+
+    ``""`` is not "a triage": a clipped capture or a damaged row loses either
+    kind of label.
+    """
+    match = _REVIEW_LABEL.search(_label_row(capture_text))
+    return match.group(1) if match else ""
+
+
 def parse_concerns(capture_text: str) -> list[Concern]:
     """Parse the newest concern block (forgiving — EOF-tolerant).
 
@@ -1182,10 +1235,7 @@ def parse_concerns(capture_text: str) -> list[Concern]:
     region = _last_block_region(capture_text, require_close=False)
     if region is None:
         return []
-    above = capture_text[:capture_text.rfind(_OPEN)].rstrip()
-    last_line = above[above.rfind("\n") + 1:]
-    triage = _TRIAGE_LABEL.search(last_line) is not None
-    return _scan_items(region, triage=triage)[0]
+    return _scan_items(region, triage=is_triage_block(capture_text))[0]
 
 
 def unrecovered_markers(capture_text: str) -> list[str]:
@@ -1384,6 +1434,11 @@ def has_concern_block(text: str) -> bool:
     """
     region = _last_block_region(text, require_close=True)
     return bool(_parse_items(region)) if region is not None else False
+
+
+def is_complete_block(text: str) -> bool:
+    """True when the newest block has both fences, whatever is inside it."""
+    return _last_block_region(text, require_close=True) is not None
 
 
 def block_head_truncated(text: str) -> bool:
@@ -1655,6 +1710,25 @@ def round_identity(text: str) -> "tuple[int, str] | None":
     if meta is None or parse_reviewed_at_epoch(meta.reviewed_at) is None:
         return None
     return (meta.round, meta.reviewed_at)
+
+
+def costly_round(text: str) -> "tuple[int, str] | None":
+    """The newest block's identity when an automatic ``>ct`` has work to do.
+
+    Everything must be positively established, because the caller acts on the
+    answer by itself: a complete block, no row that failed to parse, a valid
+    identity, a recognised review label and at least one :func:`is_costly`
+    concern. The label is required rather than "no triage label": a triage whose
+    label was clipped or damaged passes every other check, and must not be
+    triaged again.
+    """
+    region = _last_block_region(text, require_close=True)
+    if region is None or not review_label(text):
+        return None
+    concerns, unparsed = _scan_items(region)
+    if unparsed or not any(is_costly(c) for c in concerns):
+        return None
+    return round_identity(text)
 
 
 class ConcernTally(NamedTuple):

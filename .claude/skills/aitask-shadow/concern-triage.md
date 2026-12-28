@@ -10,9 +10,11 @@ for a smaller change that gets most of the value, and re-emits the block so the
 user can forward the version they prefer from the same picker.
 
 **On request only.** Never run it unasked: not after a capture, not at the end of
-a review, not inside a recheck. It is not a review round: it finds no new
-concerns, writes no snapshot, emits no "Where this is heading" preamble, and does
-not advance the round count.
+a review, not inside a recheck. A `>ct` that arrives in your prompt is always a
+request. The user may have typed it, or minimonitor's auto-recheck loop typed it
+for the user who armed it; treat both the same and do not ask which it was. It is
+not a review round: it finds no new concerns, writes no snapshot, emits no "Where
+this is heading" preamble, and does not advance the round count.
 
 **Advisory-only:** you recommend and the user decides. Never drive the followed
 agent's pane. `>ct` writes nothing to the rejection store: the user settles rows

@@ -310,6 +310,7 @@ done
 echo "=== Test 2c: >ct triage rules present in the rendered procedure ==="
 TRIAGE_RULES=(
     '**On request only.** Never run it unasked'
+    'A `>ct` that arrives in your prompt is always a request.'
     'Consult the rejection store, before selecting anything'
     'Never read an error as "nothing was rejected"'
     'when unsure **keep the concern and say why**'
@@ -360,6 +361,7 @@ REMOVED_TRIAGE_TEXT=(
 OFFER_RULES=(
     '**Offer it after a costly round.**'
     '**never run it unasked.**'
+    'minimonitor may answer the offer by typing `>ct` for them'
     'so it does not compose with `>r`'
 )
 # Step 3 can end the triage early, so the shared-row rule must be stated before it.

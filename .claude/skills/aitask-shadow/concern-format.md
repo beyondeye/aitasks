@@ -114,16 +114,20 @@ round included — and carries no task or round number (the round is the
 `Round:` header's job). It is plain text with no markdown — no bold, backticks
 or brackets — because the Codex and OpenCode renderers rewrite markdown before
 tmux captures the pane, and it is never a `- [` line. No consumer displays these
-labels, and the parser reads none of the four: it locates the block by a
-substring search for the opening fence and reads what follows it, so the label
-stays outside the region even when a renderer reflows it onto the fence's own
-row.
+labels, and none of the four affects how the block is parsed: the parser locates
+the block by a substring search for the opening fence and reads what follows it,
+so the label stays outside the region even when a renderer reflows it onto the
+fence's own row. One consumer reads them: minimonitor's auto-recheck loop sends an
+automatic `>ct` only for a block that carries one of the four (`review_label`,
+list `REVIEW_LABELS` in `concern_parser.py`), because a triage whose own label was
+lost looks like a review in every other way. A review without its label therefore
+gets no automatic triage, and nothing else changes for it.
 
 The cost-benefit triage writes a fifth label, `Review: concern triage`, on the
 block it re-emits. It is not in the table because `concern-triage.md` is not a
 review producer (see "Triage blocks"). This is the one label `parse_concerns`
 looks at, and only as evidence that the block's leading numbers are ids (see
-"Concern ids"). A missing or damaged label costs at most a highlight.
+"Concern ids"). A missing or damaged triage label costs at most a highlight.
 
 ### Concern markers
 
@@ -758,6 +762,12 @@ differs is convention, and the procedure owns the full rules.
   followed agent, so it is not a round: same N, same timestamp. Block age stays
   truthful and the auto-recheck loop still derives the next N correctly, while
   the changed payload re-offers the picker.
+- **Never self-started.** The shadow runs a triage only when `>ct` arrives in its
+  prompt. The user types it, or minimonitor's auto-recheck loop types it for the
+  user who armed it: once per round identity, for a current review with at least
+  one costly concern (`costly_round` in `concern_parser.py`, the code home of the
+  procedure's "costly" rule). A labelled triage block settles its round, so it is
+  never triaged again by the loop.
 - **The other block rules come from the producer that emitted the original
   block.** The procedure re-reads that producer's rules list instead of carrying
   a fifth copy.
@@ -788,7 +798,8 @@ differs is convention, and the procedure owns the full rules.
   `is_metadata_only_block`, `has_invalid_round_header`, `has_concern_block`,
   `concern_block_signature`, `contains_any_concern_block`,
   `contains_block_evidence`, `block_head_truncated`, `unrecovered_markers`,
-  `block_region`, `needs_addressing`, `DISPOSITIONS`, `split_region_id`,
+  `block_region`, `needs_addressing`, `is_costly`, `costly_round`,
+  `review_label`, `is_triage_block`, `DISPOSITIONS`, `split_region_id`,
   `concern_already_recorded`, `build_clipboard_payload`).
   - `contains_block_evidence` vs `contains_any_concern_block` — **not
     interchangeable.** The first is the *runtime* applicability test for the

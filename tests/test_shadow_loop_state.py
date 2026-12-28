@@ -458,6 +458,21 @@ class OwnerSideTests(ca._LoopEventStoreMixin, unittest.TestCase):
                          ["waiting", "delivering", "fired"])
         self.assertEqual(len(app._loop_publisher.ticks), 3)
 
+    def test_a_triage_is_published_as_a_delivery_not_as_a_round(self):
+        case = ca.AutoTriageDeliveryTests("test_the_whole_cycle")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        app, _mon, _snap = case._app(armed=False)
+        app._loop_publisher = _Recorder()
+        app._loop_pair = ("%1", "%5")
+        app._review_loop.arm(pending_work=False)
+        app._loop_auto_triage = True
+        app._sync_loop_publication()
+        ca._tick(app, 4)
+        case.assert_triaged_once(_mon)
+        self.assertEqual(app._loop_publisher.statuses(),
+                         ["waiting", "delivering", "waiting"])
+
     def test_a_vetoed_delivery_is_published_as_holding(self):
         app, _mon, _snap = self._armed(typed_tail=ca._rlfx.CLAUDE_DIALOG_RAW)
         ca._tick(app, 3)

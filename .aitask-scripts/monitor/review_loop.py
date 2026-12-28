@@ -2,7 +2,9 @@
 
 When armed (minimonitor's ``L``), the loop injects a single-line "refetch and
 recheck round N" into the SHADOW pane after the followed agent settles at a
-prompt with output the shadow has not yet read. This module owns every
+prompt with output the shadow has not yet read. When a current review raises
+costly concerns it also injects ``>ct``, once per review round, unless the user
+turned that off. This module owns every
 decision; it performs no I/O (no tmux, no Textual, no subprocess) so the whole
 state machine is unit-testable like ``concern_parser``.
 
@@ -87,7 +89,16 @@ FIRED = "fired"
 # tick() actions.
 ACTION_NONE = "none"
 ACTION_FIRE = "fire"
+ACTION_TRIAGE = "triage"
 ACTION_AUTO_DISARM = "auto_disarm"
+
+# What a reserved delivery types into the shadow. Both kinds share one
+# reservation, so they can never be in flight together.
+DELIVERY_RECHECK = "recheck"
+DELIVERY_TRIAGE = "triage"
+
+#: The cost-benefit triage request, exactly as a user would type it.
+TRIAGE_PROMPT = ">ct"
 
 # classify_followed_change results.
 WORK = "work"
@@ -146,7 +157,7 @@ HOLD_SHADOW_IN_MODE = "shadow_in_mode"
 HOLD_SHADOW_MODE_UNREADABLE = "shadow_mode_unreadable"
 HOLD_PRE_ENTER_IN_MODE = "pre_enter_in_mode"
 HOLD_PRE_ENTER_MODE_UNREADABLE = "pre_enter_mode_unreadable"
-# The composer is BUSY but its payload is not provably the recheck prompt
+# The composer is BUSY but its payload is not provably the request we typed
 # (t2274): text was typed after ours, or the composer region is not readable
 # as measured. SHADOW_BUSY alone would have submitted the user's words too.
 # Holds, not disarms: a BUSY composer reads not-ready, so the loop holds
@@ -159,12 +170,26 @@ HOLD_PRE_ENTER_COMPOSER_UNPROVABLE = "pre_enter_composer_unprovable"
 # not an agent. Both hold with nothing written; every tick re-reads the run.
 HOLD_SHADOW_FROZEN = "shadow_frozen"
 HOLD_SHADOW_IDENTITY_UNREADABLE = "shadow_identity_unreadable"
+# A triage only. The review stopped being provably current, or the user opened
+# the picker or settled the round, between the decision and the write: nothing
+# was written. The third is the same withdrawal found after the write, with the
+# composer proved to hold exactly the request, so that text is still there.
+HOLD_TRIAGE_NOT_CURRENT = "triage_not_current"
+HOLD_TRIAGE_WITHDRAWN = "triage_withdrawn"
+HOLD_PRE_ENTER_TRIAGE_WITHDRAWN = "pre_enter_triage_withdrawn"
+
+#: Holds decided after the write: the request text may still be in the composer.
+HOLDS_WITH_TEXT = frozenset({
+    HOLD_PRE_ENTER_DIALOG, HOLD_PRE_ENTER_UNREADABLE, HOLD_PRE_ENTER_IN_MODE,
+    HOLD_PRE_ENTER_MODE_UNREADABLE, HOLD_PRE_ENTER_COMPOSER_CHANGED,
+    HOLD_PRE_ENTER_COMPOSER_UNPROVABLE, HOLD_PRE_ENTER_TRIAGE_WITHDRAWN,
+})
 
 #: The single source of user-facing prose for every reason code.
 #:
 #: Each message must be TRUE of its own condition and of no other -- that is
 #: the whole of t1606 Deliverable 3. The pre-t1606 code told a user whose shadow
-#: pane merely could not be READ that "recheck text left in the shadow composer
+#: pane merely could not be READ that "request text left in the shadow composer
 #: -- submit or clear it there manually", while the composer was empty; the two
 #: entries that still carry that wording are the only two where the text
 #: demonstrably IS still sitting there (a write that succeeded, followed by an
@@ -182,21 +207,21 @@ LOOP_REASON_MESSAGES: dict[str, str] = {
     DISARM_NO_MONITOR:
         "no tmux monitor",
     DISARM_PROMPT_WRITE_FAILED:
-        "could not write the recheck prompt to the shadow pane",
+        "could not write the request to the shadow pane",
     DISARM_ENTER_SEND_FAILED:
-        "recheck text left in the shadow composer — submit or clear it "
+        "request text left in the shadow composer — submit or clear it "
         "there manually",
     DISARM_SUBMIT_UNCONFIRMED:
-        "recheck text left in the shadow composer — submit or clear it "
+        "request text left in the shadow composer — submit or clear it "
         "there manually",
     DISARM_TEXT_NOT_IN_COMPOSER:
-        "the recheck prompt is not in the shadow composer — nothing was "
+        "the request is not in the shadow composer — nothing was "
         "submitted",
     DISARM_SHADOW_RUN_CHANGED:
         "the shadow pane's agent run changed before the Enter (frozen, "
-        "restarted or replaced) — the recheck was not submitted to it",
+        "restarted or replaced) — the request was not submitted to it",
     DISARM_ENTER_UNACKNOWLEDGED:
-        "could not confirm the Enter reached the shadow — the recheck may or "
+        "could not confirm the Enter reached the shadow — the request may or "
         "may not have been submitted; check its composer",
     HOLD_PRE_ENTER_DIALOG:
         "shadow showed a dialog before the Enter — nothing sent",
@@ -208,27 +233,34 @@ LOOP_REASON_MESSAGES: dict[str, str] = {
         "shadow not settled at delivery time",
     HOLD_SHADOW_IN_MODE:
         "the shadow pane is scrolled back (in a tmux mode) — scroll it to the "
-        "bottom or press q in it, and the recheck goes out; nothing written yet",
+        "bottom or press q in it, and the request goes out; nothing written yet",
     HOLD_SHADOW_MODE_UNREADABLE:
         "could not read the shadow pane's tmux mode — nothing written",
     HOLD_PRE_ENTER_IN_MODE:
         "the shadow pane was scrolled back (in a tmux mode) before the Enter — "
-        "recheck text left in the shadow composer; scroll it to the bottom or "
+        "request text left in the shadow composer; scroll it to the bottom or "
         "press q in it, then submit or clear it there",
     HOLD_PRE_ENTER_MODE_UNREADABLE:
         "could not read the shadow pane's tmux mode before the Enter — "
-        "recheck text left in the shadow composer; submit or clear it there",
+        "request text left in the shadow composer; submit or clear it there",
     HOLD_PRE_ENTER_COMPOSER_CHANGED:
-        "the shadow composer held more than the recheck prompt before the "
+        "the shadow composer held more than the request before the "
         "Enter (text typed there?) — nothing submitted; submit or clear it there",
     HOLD_PRE_ENTER_COMPOSER_UNPROVABLE:
-        "could not prove the shadow composer holds exactly the recheck "
-        "prompt — nothing submitted; check its composer",
+        "could not prove the shadow composer holds exactly the request "
+        "— nothing submitted; check its composer",
     HOLD_SHADOW_FROZEN:
-        "the shadow pane is frozen — restore it and the recheck goes out; "
+        "the shadow pane is frozen — restore it and the request goes out; "
         "nothing written",
     HOLD_SHADOW_IDENTITY_UNREADABLE:
         "could not read the shadow pane's agent run — nothing written",
+    HOLD_TRIAGE_NOT_CURRENT:
+        "the review is not provably current any more — no triage requested",
+    HOLD_TRIAGE_WITHDRAWN:
+        "you are picking the concerns yourself — no triage requested",
+    HOLD_PRE_ENTER_TRIAGE_WITHDRAWN:
+        "you started picking the concerns yourself before the Enter — "
+        "request text left in the shadow composer; submit or clear it there",
 }
 
 #: Short banner wording for the holds that get a visible banner, budgeted
@@ -257,6 +289,8 @@ LOOP_HOLD_BANNERS: dict[str, str] = {
     HOLD_SHADOW_FROZEN: "⟳ holding: shadow frozen — restore it to resume",
     HOLD_SHADOW_IDENTITY_UNREADABLE:
         "⟳ holding: shadow run unreadable — will retry",
+    HOLD_PRE_ENTER_TRIAGE_WITHDRAWN:
+        "⟳ holding: triage withdrawn, Enter withheld — check its composer",
 }
 
 
@@ -327,6 +361,16 @@ class ReviewLoopController:
         # can never resurrect state.
         self._generation = 0
         self._delivery_token: int | None = None
+        # What the live reservation delivers (DELIVERY_*), and for a triage the
+        # review round it is for. None when nothing is reserved.
+        self.delivery_kind: str | None = None
+        self._triage_round: "tuple[int, str] | None" = None
+        # Review rounds, by `concern_parser.round_identity`, that need no
+        # triage from this lifecycle: seen at arming, triaged, or settled by
+        # the user.
+        self._handled_rounds: "set[tuple[int, str]]" = set()
+        # The round of the last triage this lifecycle delivered.
+        self.last_triage_round: "tuple[int, str] | None" = None
         # Last observed non-None staleness, for the True->False EDGE that
         # consumes the work latch (a manual shadow refetch reviews any work
         # already observed). An edge rather than the level: the throttled
@@ -348,16 +392,22 @@ class ReviewLoopController:
 
     # -- lifecycle ---------------------------------------------------------
 
-    def arm(self, *, pending_work: bool) -> None:
+    def arm(self, *, pending_work: bool,
+            handled_round: "tuple[int, str] | None" = None) -> None:
         """Arm the loop.
 
         ``pending_work``: pass ``stale is True`` at the arm tick. An
         already-pending episode is covered by the explicit user action of
         arming; a fresh arm starts with the latch closed, so an arm-time
         selection-only redraw cannot produce a first redundant fire.
+
+        ``handled_round``: the review already on screen when the user armed.
+        It counts as seen, so only later rounds are triaged.
         """
         self._generation += 1
-        self._delivery_token = None
+        self._clear_reservation()
+        self._handled_rounds = set() if handled_round is None else {handled_round}
+        self.last_triage_round = None
         self.state = WAITING
         self.streak = 0
         self.rounds_fired = 0
@@ -377,7 +427,7 @@ class ReviewLoopController:
     def disarm(self) -> None:
         """Disarm and retire any outstanding delivery token."""
         self._generation += 1
-        self._delivery_token = None
+        self._clear_reservation()
         self.state = DISARMED
         self.streak = 0
         self.work_seen = False
@@ -398,18 +448,39 @@ class ReviewLoopController:
         """
         return self._generation
 
+    # -- triaged rounds ----------------------------------------------------
+
+    @property
+    def reserved_triage_round(self) -> "tuple[int, str] | None":
+        """The review the live reservation triages; ``None`` for a recheck."""
+        return self._triage_round
+
+    def round_handled(self, identity: "tuple[int, str]") -> bool:
+        return identity in self._handled_rounds
+
+    def mark_round_handled(self, identity: "tuple[int, str]") -> None:
+        """This round needs no triage (any more): the user settled it in the
+        picker, or its triage is already on screen. Forgotten at the next arm.
+        """
+        if self.armed:
+            self._handled_rounds.add(identity)
+
     # -- per-tick decision -------------------------------------------------
 
     def tick(self, *, agent_present, shadow_present, awaiting_input,
              stale, work_signal, shadow_ready, modal_open,
-             now: float) -> str:
+             now: float, triage_round: "tuple[int, str] | None" = None) -> str:
         """One refresh-tick decision. Returns an ``ACTION_*`` string.
 
-        ``ACTION_FIRE`` is a *reservation made synchronously here*: the
-        controller is in DELIVERING and :attr:`delivery_token` names the
-        reservation by the time this returns. The caller must route the
-        delivery outcome to :meth:`confirm_fire` / :meth:`abort_fire`, or
-        :meth:`disarm` on transport failure.
+        ``ACTION_FIRE`` and ``ACTION_TRIAGE`` are a *reservation made
+        synchronously here*: the controller is in DELIVERING and
+        :attr:`delivery_token` names the reservation by the time this returns.
+        The caller must route the delivery outcome to :meth:`confirm_fire` /
+        :meth:`confirm_triage` or :meth:`abort_fire`, or :meth:`disarm` on
+        transport failure.
+
+        ``triage_round``: the current review on screen when it is costly and
+        provably fresh, else ``None``. Each round is triaged at most once.
         """
         if self.state == DISARMED:
             return ACTION_NONE
@@ -495,12 +566,29 @@ class ReviewLoopController:
             return ACTION_NONE
         self.holding_for_shadow = False
         if trigger:
-            # Reserve delivery synchronously, before any caller await.
-            self._generation += 1
-            self._delivery_token = self._generation
-            self.state = DELIVERING
+            self._reserve(DELIVERY_RECHECK)
             return ACTION_FIRE
+        if triage_round is not None and not self.round_handled(triage_round):
+            if shadow_ready is not True:
+                self.holding_for_shadow = True
+                return ACTION_NONE
+            self._reserve(DELIVERY_TRIAGE, triage_round)
+            return ACTION_TRIAGE
         return ACTION_NONE
+
+    def _reserve(self, kind: str,
+                 triage_round: "tuple[int, str] | None" = None) -> None:
+        """Reserve the delivery synchronously, before any caller await."""
+        self._generation += 1
+        self._delivery_token = self._generation
+        self.delivery_kind = kind
+        self._triage_round = triage_round
+        self.state = DELIVERING
+
+    def _clear_reservation(self) -> None:
+        self._delivery_token = None
+        self.delivery_kind = None
+        self._triage_round = None
 
     # -- delivery outcome --------------------------------------------------
 
@@ -516,10 +604,11 @@ class ReviewLoopController:
                 and token == self._delivery_token)
 
     def confirm_fire(self, token, now: float) -> bool:
-        """Delivery landed: FIRED, cooldown stamped, work latch closed."""
-        if not self.delivery_valid(token):
+        """Recheck landed: FIRED, cooldown stamped, work latch closed."""
+        if (not self.delivery_valid(token)
+                or self.delivery_kind != DELIVERY_RECHECK):
             return False
-        self._delivery_token = None
+        self._clear_reservation()
         self.state = FIRED
         self.streak = 0
         self.fired_at = now
@@ -527,12 +616,31 @@ class ReviewLoopController:
         self.work_seen = False
         return True
 
+    def confirm_triage(self, token) -> bool:
+        """Triage landed: back to WAITING, this round is done.
+
+        Deliberately none of :meth:`confirm_fire`'s effects. A triage does not
+        make the shadow read the followed agent, so work already seen still
+        needs its recheck, with no cooldown and no wait for a fresh reading.
+        It is not a review round either.
+        """
+        if (not self.delivery_valid(token)
+                or self.delivery_kind != DELIVERY_TRIAGE):
+            return False
+        self._handled_rounds.add(self._triage_round)
+        self.last_triage_round = self._triage_round
+        self._clear_reservation()
+        self.state = WAITING
+        self.streak = 0
+        return True
+
     def abort_fire(self, token) -> bool:
         """Pre-send revalidation refused (shadow busy): back to WAITING with
-        the streak preserved — the next ready tick re-permits."""
+        the streak preserved — the next ready tick re-permits. Same for both
+        delivery kinds: an aborted triage leaves its round unhandled."""
         if not self.delivery_valid(token):
             return False
-        self._delivery_token = None
+        self._clear_reservation()
         self.state = WAITING
         return True
 
@@ -1270,7 +1378,10 @@ def shadow_prompt_ready(raw_text: str | None, agent: str,
 #                 the hints / warnings line). Typed input is never styled, so a
 #                 blank row typed into the composer followed by more text is NOT
 #                 mistaken for the gap before the footer. Content width W-3;
-#                 same wrap rule at W-3.
+#                 same wrap rule at W-3. Newer releases draw the composer
+#                 between two full-width `─` rules instead: the lower rule
+#                 stands in the place of the blank row, directly above the
+#                 footer.
 #   * opencode -- the contiguous `┃` run above the `╹▀` border: EXACTLY one blank
 #                 padding row, the text rows (`┃` + 2 spaces), exactly one blank
 #                 padding row, the status row; content width = border length - 5;
@@ -1290,6 +1401,10 @@ def shadow_prompt_ready(raw_text: str | None, agent: str,
 # space). At exactly the content width codex moves its cursor onto an empty
 # row, which no grammar can tell from a typed blank line, so such a codex
 # composer reads None (unprovable, fail closed).
+#
+# The ruled Codex composer was measured at both widths on 2026-12-28 (codex-cli
+# 0.179.0; CODEX_RULED_FIXTURES in the same file): only the frame changed, the
+# content width, the wrap width and the hyphen break are as above.
 
 @dataclass(frozen=True)
 class ComposerPayload:
@@ -1373,15 +1488,22 @@ def _codex_payload(plain_lines: list, raw_lines: list,
     if idx is None or _CODEX_OPTION_ROW_RE.match(lines[idx]):
         return None
     # The footer, positively identified from the bottom up; above it exactly
-    # one blank row, and above that only the composer's own rows.
+    # one row that closes the composer (blank, or the lower of the two rules),
+    # and above that only the composer's own rows.
     foot = len(lines)
     while (foot - 1 > idx and len(lines) - foot < _CODEX_FOOTER_MAX
            and lines[foot - 1].strip()
            and _codex_footer_row(lines[foot - 1], raw_lines[foot - 1])):
         foot -= 1
-    if foot == len(lines) or foot - 1 <= idx or lines[foot - 1].strip():
+    if foot == len(lines) or foot - 1 <= idx:
         return None
     gap = foot - 1
+    if lines[gap].strip():
+        # Ruled: both rules, at the pane's own width. A typed row cannot be
+        # one, it is indented.
+        rule = "─" * pane_width
+        if idx == 0 or not (lines[gap].rstrip() == rule == lines[idx - 1].rstrip()):
+            return None
     if any(not ln.strip() for ln in lines[idx + 1:gap]):
         return None                      # a blank row typed into the composer
     first = lines[idx].rstrip()[2:]

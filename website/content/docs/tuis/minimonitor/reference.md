@@ -145,9 +145,9 @@ While the [auto-recheck loop](#auto-recheck-loop) is armed for an agent, `∞` a
 | Mark | Meaning |
 |------|---------|
 | `∞·` | Armed: watching the agent, or waiting for the shadow to settle |
-| `∞→` | Sending a recheck to the shadow |
+| `∞→` | Sending a request, a recheck or a `>ct`, to the shadow |
 | `∞…` | A recheck was sent; waiting for the shadow to read the new output |
-| `∞!` | Armed, but the recheck is on hold. The minimonitor where the loop was armed says why |
+| `∞!` | Armed, but the request is on hold. The minimonitor where the loop was armed says why |
 | `∞?` | Armed, with a status this version does not know |
 | yellow `-` | Whether a loop is armed cannot be told |
 
@@ -236,10 +236,10 @@ This applies to a minimonitor started by hand too, including one in a window wit
 
 ### Auto-recheck loop
 
-`L` arms the loop for the followed agent. While armed, the loop types a one-line request starting `refetch and recheck round N:` into the shadow's input and submits it each time the followed agent has finished a round of work that the shadow has not read yet, so the shadow reviews the new output. The `round N` part is left out when the round is not known.
+`L` arms the loop for the followed agent. While armed, the loop types a one-line request starting `refetch and recheck round N:` into the shadow's input and submits it each time the followed agent has finished a round of work that the shadow has not read yet, so the shadow reviews the new output. The `round N` part is left out when the round is not known. It also asks for a [triage of a costly review](#automatic-triage), unless you turn that off.
 
 - **Agents.** The followed agent and its shadow must both be Claude Code, Codex CLI or OpenCode.
-- **When it fires.** The followed agent must be waiting for input with output the shadow has not read, on 3 consecutive refreshes. At least 45 seconds pass between two rechecks. The loop never fires while the [shadow concern picker](#shadow-concern-picker-in-minimonitor) is open.
+- **When it rechecks.** The followed agent must be waiting for input with output the shadow has not read, on 3 consecutive refreshes. At least 45 seconds pass between two rechecks. The loop never fires while the [shadow concern picker](#shadow-concern-picker-in-minimonitor) is open.
 - **Arming.** `Auto-recheck loop armed — press 'L' again to disarm` confirms it. When the loop cannot be armed, a message starting `Auto-recheck unavailable` says why, for example `Auto-recheck unavailable: no shadow pane — press 'e' to launch one`. For a followed agent the loop does not support, the message names the supported agents: `Auto-recheck unavailable for '<agent>' — the recheck loop supports claude, codex, opencode`. `L` again disarms it with `Auto-recheck loop disarmed`.
 
 While armed, a line above the list shows the loop's state. A minimonitor that lists this agent shows a short form of the state on the agent's [card](#list-cards):
@@ -247,30 +247,44 @@ While armed, a line above the list shows the loop's state. A minimonitor that li
 | Line | Meaning |
 |------|---------|
 | `⟳ auto-recheck ARMED` | Watching the followed agent |
-| `⟳ waiting for shadow to settle` | A recheck is due, but the shadow is still busy |
-| `⟳ auto-recheck: delivering…` | Sending the recheck |
+| `⟳ waiting for shadow to settle` | A request is due, but the shadow is still busy |
+| `⟳ auto-recheck: delivering…` | Sending the request |
 | `⟳ recheck #N sent — waiting for shadow` | Sent; waiting for the shadow to read the new output before the next round |
+| `⟳ triage sent — waiting for shadow` | `>ct` was sent, and the review it is for is still the newest block |
 
-When the loop holds a recheck, the line shows one of these, and a notification `Auto-recheck loop holding: <message>` gives the full reason:
+When the loop holds a request, the line shows one of these, and a notification `Auto-recheck loop holding: <message>` gives the full reason:
 
 | Line | Meaning |
 |------|---------|
-| `⟳ holding: shadow scrolled back — scroll it down or press q there` | The shadow pane is in tmux scroll-back. Nothing was typed. Scroll to the bottom or press `q` in it and the recheck goes out |
+| `⟳ holding: shadow scrolled back — scroll it down or press q there` | The shadow pane is in tmux scroll-back. Nothing was typed. Scroll to the bottom or press `q` in it and the request goes out |
 | `⟳ holding: shadow pane mode unreadable — will retry` | Whether the shadow pane is scrolled back could not be read. Nothing was typed. The loop tries again on a later refresh |
 | `⟳ holding: shadow frozen — restore it to resume` | The shadow is frozen. Nothing was typed |
 | `⟳ holding: shadow run unreadable — will retry` | Which agent process runs in the shadow pane could not be confirmed. Nothing was typed. The loop tries again on a later refresh |
-| `⟳ holding: shadow showed a dialog — will retry` | The text was typed, but the shadow showed a dialog before the Enter, which the Enter would have answered. No Enter was sent. If the text is still in the shadow's input, submit or clear it there: the loop sends no new recheck while the shadow's input holds text |
+| `⟳ holding: shadow showed a dialog — will retry` | The text was typed, but the shadow showed a dialog before the Enter, which the Enter would have answered. No Enter was sent. If the text is still in the shadow's input, submit or clear it there: the loop sends nothing new while the shadow's input holds text |
 | `⟳ holding: shadow pane unreadable — will retry` | The text was typed, but the shadow pane could not be read before the Enter. No Enter was sent. If the text is still in the shadow's input, submit or clear it there, as for the dialog hold |
 | `⟳ holding: Enter withheld (shadow in tmux mode) — check its composer` | The shadow pane was scrolled back between the text and the Enter. The text waits in the shadow's input: submit or clear it there |
 | `⟳ holding: Enter withheld (shadow mode unreadable) — check its composer` | Whether the pane was scrolled back could not be read before the Enter. Submit or clear the text in the shadow |
-| `⟳ holding: Enter withheld (shadow composer changed) — check its composer` | The shadow's input held more than the recheck text, for instance text you typed there. Nothing was submitted |
-| `⟳ holding: Enter withheld (composer unprovable) — check its composer` | Minimonitor could not confirm the shadow's input holds exactly the recheck text. Nothing was submitted |
+| `⟳ holding: Enter withheld (shadow composer changed) — check its composer` | The shadow's input held more than the request text, for instance text you typed there. Nothing was submitted |
+| `⟳ holding: Enter withheld (composer unprovable) — check its composer` | Minimonitor could not confirm the shadow's input holds exactly the request text. Nothing was submitted |
+| `⟳ holding: triage withdrawn, Enter withheld — check its composer` | You opened the concern picker, or confirmed it, after `>ct` was typed. It waits in the shadow's input: clear it, or submit it if you still want the triage |
 
-The loop disarms itself, with `Auto-recheck loop disarmed: <message>`, when the followed agent's pane or the shadow pane is gone, when the shadow's agent has no readiness detection, when the recheck text could not be written or submitted, when the text is not in the shadow's input, when the shadow's agent process changed before the Enter, or when it cannot confirm the Enter reached the shadow. When the Enter could not be sent, or every Enter left the text where it was, the message reads `recheck text left in the shadow composer — submit or clear it there manually`: the text waits in the shadow's input, so submit or clear it there. When the Enter's arrival could not be confirmed, the message says the recheck may or may not have been submitted; check the shadow's input. A message ending `(not recorded)` means the event could not be written to the loop log.
+A hold on a `>ct` ends by itself when the review it is for is settled: you confirmed the picker for it, a triage of it is on the screen, a newer review replaced it, or the followed agent has moved on. When the text may still be in the shadow's input, the line also stays until that input is empty or the shadow is working.
+
+The loop disarms itself, with `Auto-recheck loop disarmed: <message>`, when the followed agent's pane or the shadow pane is gone, when the shadow's agent has no readiness detection, when the request text could not be written or submitted, when the text is not in the shadow's input, when the shadow's agent process changed before the Enter, or when it cannot confirm the Enter reached the shadow. When the Enter could not be sent, or every Enter left the text where it was, the message reads `request text left in the shadow composer — submit or clear it there manually`: the text waits in the shadow's input, so submit or clear it there. When the Enter's arrival could not be confirmed, the message says the request may or may not have been submitted; check the shadow's input. A message ending `(not recorded)` means the event could not be written to the loop log.
+
+#### Automatic triage
+
+When the shadow finishes a review with at least one costly concern, the armed loop types `>ct` into the shadow and submits it, so a [cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage) is ready when you pick. When that `>ct` is on its way or already sent, the toast that announces the concerns ends `or wait: the loop asks for a cheaper triage (>ct)`.
+
+- **Setting.** `tmux.shadow_loop_auto_triage` in `project_config.yaml`, or the Tmux tab of [`ait settings`]({{< relref "/docs/tuis/settings" >}}). The default is `true`; `false` leaves only the rechecks. It is read each time the loop is armed.
+- **Which reviews.** Each review once, identified by its round header. The review must be complete, with its review label and round header readable. The shadow must have read the followed agent's latest output, and the review must have been made after the agent last changed. Which concerns are costly is defined under [Cost-benefit triage]({{< relref "/docs/skills/aitask-shadow" >}}#cost-benefit-triage).
+- **Reviews left alone.** A review that was on the shadow's screen when you armed the loop, one whose picker you confirmed, and one that is already triaged. If the shadow's screen could not be read when you armed, only a review made after that counts as new.
+- **Your own actions win.** The loop sends nothing while the picker is open. Opening it, or confirming it, also stops a `>ct` that is on its way.
+- **Rounds.** A triage is not a review round: `#N` stays as it is, and the 45-second pause between rechecks does not start with it.
 
 #### The loop log
 
-Each disarm the loop makes by itself, and each new hold reason, is recorded in `~/.config/aitasks/review_loop_events/`, or the directory named by `AITASKS_REVIEW_LOOP_LOG_DIR`, one file per minimonitor. Disarming with `L` is not recorded. The 20 newest files are kept. Each line is a JSON record of the event: its time, kind, reason code, the followed and shadow agents, the shadow pane, session, window, loop state, rounds sent, project root and the delivery's pane-mode and Enter readings. `--loop-log` prints each as the time, `HOLD` or `DISARM`, the message, then those fields.
+Each disarm the loop makes by itself, and each hold, is recorded in `~/.config/aitasks/review_loop_events/`, or the directory named by `AITASKS_REVIEW_LOOP_LOG_DIR`, one file per minimonitor. While a hold lasts, the same reason for the same kind of request is recorded once. Disarming with `L` is not recorded. The 20 newest files are kept. Each line is a JSON record of the event: its time, kind, reason code, the followed and shadow agents, the shadow pane, session, window, loop state, rounds sent, project root, the kind of request (`recheck` or `triage`) and the delivery's pane-mode and Enter readings. `--loop-log` prints each as the time, `HOLD` or `DISARM`, the message, then those fields.
 
 `ait minimonitor --loop-log [N] [--dir DIR]` prints the newest N events (default 20) and exits, from any shell. It prints `(no review-loop events recorded)` when there are none.
 

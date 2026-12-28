@@ -34,14 +34,20 @@ from concern_parser import (  # noqa: E402
     concern_marker_line,
     contains_any_concern_block,
     contains_block_evidence,
+    costly_round,
     has_concern_block,
     has_invalid_round_header,
+    is_complete_block,
+    is_costly,
     is_metadata_only_block,
+    is_triage_block,
     needs_addressing,
     parse_block_meta,
     parse_concerns,
     parse_reviewed_at_epoch,
     read_raw_concerns,
+    REVIEW_LABELS,
+    review_label,
     split_region_id,
     unrecovered_markers,
 )
@@ -3154,13 +3160,144 @@ def _states_review_label_rule(text: str, label: str) -> bool:
             and not any(lab in flat for lab in foreign))
 
 
+class TestCostlyRule(unittest.TestCase):
+    """``is_costly`` is the code home of the rule in ``concern-triage.md``."""
+
+    @staticmethod
+    def _one(trailer):
+        concerns = parse_concerns(block(f"- [high | parser] A body. {trailer}"))
+        assert len(concerns) == 1, concerns
+        return concerns[0]
+
+    def test_the_rule(self):
+        for trailer, costly in (
+            ("Improves: correctness(high). Worsens: nothing. Effort: low. "
+             "Disposition: blocking.", False),
+            ("Improves: correctness(high). Worsens: nothing. Effort: medium. "
+             "Disposition: blocking.", True),
+            ("Improves: correctness(high). Worsens: nothing. Effort: high. "
+             "Disposition: blocking.", True),
+            ("Improves: correctness(high). Worsens: nothing. Effort: huge. "
+             "Disposition: blocking.", True),
+            ("Improves: correctness(high). Worsens: nothing. "
+             "Disposition: blocking.", True),
+            ("Improves: correctness(high). Worsens: simplicity(low). "
+             "Effort: low. Disposition: blocking.", False),
+            ("Improves: correctness(high). Worsens: simplicity(medium). "
+             "Effort: low. Disposition: blocking.", True),
+            ("Improves: correctness(high). Worsens: simplicity(high). "
+             "Effort: low. Disposition: blocking.", True),
+            ("Improves: correctness(high). Worsens: simplicity. "
+             "Effort: low. Disposition: blocking.", True),
+            # Only other dimensions: a stated price, so effort decides.
+            ("Improves: correctness(high). Worsens: performance(high). "
+             "Effort: low. Disposition: blocking.", False),
+            ("Improves: correctness(high). Worsens: performance(low), "
+             "simplicity(medium). Effort: low. Disposition: blocking.", True),
+            # No price stated at all.
+            ("Improves: correctness(high). Effort: low. Disposition: blocking.",
+             True),
+            ("", True),
+        ):
+            with self.subTest(trailer):
+                self.assertIs(is_costly(self._one(trailer)), costly)
+
+
+class TestCostlyRound(unittest.TestCase):
+    """The loop acts on this answer by itself, so doubt means ``None``."""
+
+    LABEL = "Review: plan challenge"
+    HEADER = "Round: 2 @ 2026-08-11T14:03:27Z"
+    COSTLY = ("- [high | Step 7] A body. Improves: correctness(high). "
+              "Worsens: simplicity(medium). Effort: medium. Disposition: blocking.")
+    CHEAP = ("- [low | verification] Another body. Improves: verification(low). "
+             "Worsens: nothing. Effort: low. Disposition: follow-up.")
+    IDENTITY = (2, "2026-08-11T14:03:27Z")
+
+    def _text(self, *lines, label=None, above="prose\n\n"):
+        label = self.LABEL if label is None else label
+        return above + label + "\n" + block(*lines)
+
+    def test_a_costly_review_from_each_producer(self):
+        for label in _PRODUCER_REVIEW_LABELS.values():
+            with self.subTest(label):
+                text = self._text(self.HEADER, self.CHEAP, self.COSTLY, label=label)
+                self.assertEqual(costly_round(text), self.IDENTITY)
+                self.assertEqual("Review: " + review_label(text), label)
+
+    def test_the_labels_are_exactly_the_producers_own(self):
+        self.assertEqual(sorted("Review: " + lab for lab in REVIEW_LABELS),
+                         sorted(_PRODUCER_REVIEW_LABELS.values()))
+
+    def test_a_label_reflowed_or_styled_is_still_read(self):
+        body = block(self.HEADER, self.COSTLY)
+        for above in (self.LABEL + " ", "**" + self.LABEL + "**\n",
+                      "● " + self.LABEL + "\n\n"):
+            with self.subTest(above):
+                self.assertEqual(costly_round("prose\n" + above + body),
+                                 self.IDENTITY)
+
+    def test_a_cheap_review_needs_nothing(self):
+        self.assertIsNone(costly_round(self._text(self.HEADER, self.CHEAP)))
+
+    def test_a_triage_is_never_triaged_again(self):
+        text = self._text(self.HEADER, self.COSTLY, label="Review: concern triage")
+        self.assertTrue(is_triage_block(text))
+        self.assertEqual(review_label(text), "")
+        self.assertIsNone(costly_round(text))
+
+    def test_without_a_recognised_label_it_could_be_a_triage(self):
+        body = block(self.HEADER, self.COSTLY)
+        for what, text in (
+            ("clipped exactly at the fence", body),
+            ("no label", "prose\n" + body),
+            ("damaged label", "Review: concern tri\n" + body),
+            ("an unknown producer", "Review: something else\n" + body),
+            ("label further up", self.LABEL + "\nmore prose\n" + body),
+        ):
+            with self.subTest(what):
+                self.assertTrue(has_concern_block(text), "the block itself is fine")
+                self.assertFalse(is_triage_block(text))
+                self.assertIsNone(costly_round(text))
+
+    def test_a_block_that_is_not_fully_readable(self):
+        good = self._text(self.HEADER, self.COSTLY)
+        self.assertEqual(costly_round(good), self.IDENTITY)
+        for what, text in (
+            ("empty", ""),
+            ("unclosed", good.replace(CLOSE, "")),
+            ("opening fence clipped", good.split(OPEN)[1]),
+            ("a malformed row", self._text(self.HEADER, self.COSTLY,
+                                           "- [medium | parser never closes")),
+            ("no header", self._text(self.COSTLY)),
+            ("invalid header", self._text("Round: 0 @ 2026-08-11T14:03:27Z",
+                                          self.COSTLY)),
+            ("clean round", self._text(self.HEADER)),
+        ):
+            with self.subTest(what):
+                self.assertIsNone(costly_round(text))
+
+    def test_only_the_newest_block_counts(self):
+        older = self._text(self.HEADER, self.COSTLY)
+        newer = self._text("Round: 3 @ 2026-08-11T14:12:05Z", self.CHEAP)
+        self.assertIsNone(costly_round(older + "\n" + newer))
+        self.assertEqual(costly_round(newer + "\n" + older), self.IDENTITY)
+
+    def test_complete_means_both_fences(self):
+        self.assertTrue(is_complete_block(block(self.HEADER)))
+        self.assertTrue(is_complete_block(block(self.COSTLY)))
+        self.assertFalse(is_complete_block(block(self.HEADER).replace(CLOSE, "")))
+        self.assertFalse(is_complete_block("no block"))
+
+
 class TestReviewLabelLineIsInert(unittest.TestCase):
     """A review label above the opening fence changes no parser result (t2072).
 
-    Every consumer locates the block by a substring search for the opening
-    fence, so the label must be invisible to all of them — on its own line, and
-    reflowed onto the fence's row as a markdown renderer joining a paragraph's
-    soft breaks would leave it.
+    ``costly_round`` is the one consumer that reads it, on purpose. Every other
+    consumer locates the block by a substring search for the opening fence, so
+    the label must be invisible to all of them — on its own line, and reflowed
+    onto the fence's row as a markdown renderer joining a paragraph's soft
+    breaks would leave it.
     """
 
     ITEMS = (
