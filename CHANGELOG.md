@@ -1,5 +1,94 @@
 # Changelog
 
+## v0.46.0
+
+### Features
+
+- **File claims and `ait claims`** (t1343_1): Each running task can now declare the files it plans to edit. `ait claims scan` compares those lists and shows which running tasks intend to touch the same files. Claims are advisory and never block an edit.
+- **Plans record their file list** (t1343_2): Plans now carry a `## Files to change` list. The workflow records it as proposed, marks it approved when you approve the plan, and removes it on abort or archival. Planning also checks for overlap with sibling tasks.
+- **File overlap mark in minimonitor** (t1343_3): Agent cards show `⇄`, `⇄⇄` or `⇄⇄⇄` with the other task's number when two running tasks list the same files, and a dim `?` when that is unknown. Press `O` for the shared files and the tasks involved.
+- **One overlap scan for all minimonitors** (t1343_5): The shared status server compares the file claims once and sends the result to every minimonitor, instead of each one scanning by itself.
+- **Children inherit the integration branch (preview)** (t2510_3): A child of a parent that declares an integration branch now takes that branch as its base and output, and works either in the parent's integration worktree or in its own. The integration-branch workflow is off unless `AIT_INTEGRATION_PREVIEW=1` is set.
+- **Child merges in the integration worktree (preview)** (t2510_4): A child with its own branch merges into its parent's integration branch inside the integration worktree, where it is verified and cleaned up. Your main checkout is not touched.
+- **Landing an integration branch (preview)** (t2510_5): Archiving the last child no longer archives a parent that has an integration branch. `/aitask-pick <parent>` then asks for approval, verifies the branch together with its target, lands it once and archives the parent. An interrupted landing can be resumed from any session.
+- **`ait gates run --fresh-attempt`** (t2510_12): Runs every machine gate at most once, ignoring earlier passes and spent retry budgets, and ends with one verdict line. Unknown or conflicting `ait gates run` options are now refused instead of ignored.
+- **Saved plain-words descriptions** (t2524_1): Added a per-task store for plain-words task descriptions, which knows when a description is out of date because the task or its plan changed.
+- **The shadow saves its `>t` description** (t2524_2): `>t` now shows the saved description of a task instead of writing it again each time, and says when it is out of date. The new `>tr` writes it afresh.
+- **Plain-words description in the board and trails** (t2524_3): The board's task details and the trail details show the saved description, with a mark when it is out of date.
+- **Plain-words key in minimonitor** (t2524_4): Press `w` in the minimonitor to read the followed agent's saved task description without scrolling through the shadow pane.
+- **Priorities with reasons** (t2525_1): A task can now record why it has its priority, in words and as reason kinds, and when you confirmed it. Set these with `ait update --priority-reasons`, `--priority-explanation` and `--priority-verified-at`.
+- **Priority questions in sitrep** (t2525_2): Sitrep now assesses the follow-up tasks that finished agents leave behind and keeps a priority question for each. Go through them with `>i`, or with `i` in the sitrep TUI. A stored assessment is redone when the facts behind it have changed.
+- **`/aitask-priority`** (t2525_5): A new skill that explains tasks in simple words, looks at the project around them, recommends a priority with reasons, and saves the one you confirm.
+- **`ait who-edits`** (t2554_3): Shows which agent sessions have been changing a file, next to the plans that list it, its git state and possible merge overlaps. Edits are recorded by an opt-in Claude Code hook, which is off until you turn it on in `ait setup`.
+- **Codex edits in `ait who-edits`** (t2554_5): Edits that Codex makes with `apply_patch` can be recorded too, through its own opt-in hook that you accept once in Codex. OpenCode is not supported.
+- **Processing status of a frozen agent** (t2584_1): Sitrep can now tell "may be dropped" apart from "finished processing" for a frozen agent, by looking at its harvest, review, triage and open decisions.
+- **Frozen tab in the sitrep TUI** (t2584_2): A new **Frozen** tab lists every frozen agent of the repository with what it still needs. Its details name one next step at a time, start it with `Enter`, and offer a guided drop once the agent is finished.
+- **Processing status in the drop dialogs** (t2584_3): The drop confirmations in `ait frozenagent`, the monitor and the minimonitor, the `h` result and the `F` details now open at once and show both whether the agent may be dropped and whether it is finished.
+- **Claude Opus 5.6 and Sonnet 5.6** (t2598): Registered both models and made them the defaults in place of 5.5. Projects that use the older models are offered the switch on `ait upgrade`.
+- **Concern counts and loop state shared by all minimonitors** (t2602): Every minimonitor now shows the same shadow concern count and freshness. `∞` on an agent's row shows that its auto-recheck loop is armed, whichever minimonitor armed it.
+- **Automatic triage in the review loop** (t2651): When a review raises a costly concern, the armed `L` loop now sends `>ct` to the shadow by itself, so cheaper alternatives are ready when you pick. Set `tmux.shadow_loop_auto_triage` to `false` to turn it off.
+
+### Bug Fixes
+
+- **Notes and gate runs lost during `ait update`** (t2170): `ait update` now holds the task's note and gate locks while it writes, so a note or gate run recorded at the same moment is kept.
+- **Repick-context tests under load** (t2457): The tests no longer fail on a busy machine or when a sandbox briefly creates `/tmp/.git`.
+- **Archive bundles in two formats** (t2517_1): When the same tasks are archived in both a `.tar.zst` and a `.tar.gz` bundle, the archive commands now merge the two instead of losing one. Archive writers take turns, and a new bundle replaces the old one in a single step.
+- **Archived tasks counted once** (t2517_2): Statistics, codebrowser history, trails and sitrep now read twin archive bundles by the same rule, and count each archived task once.
+- **Stale review mark in sitrep focus** (t2544): An old review session can no longer overwrite the finished mark of a newer review of the same agent, and an oversized number is refused instead of crashing.
+- **Clipped messages in the sitrep TUI** (t2548): The sitrep TUI now measures its real pane size, so messages and the footer are no longer cut off. The board overview page now explains the six views and what you can do in each.
+- **Headless trail previews** (t2549): `/aitask-trail` without a task id now stops with guidance in a headless run instead of waiting for an answer, and a preview ends after it is printed. The test runner no longer deletes the temporary directory of a run in another sandbox.
+- **Web merge cleanup test** (t2569): The test no longer copies cached Python files into the temporary directory.
+- **Library code reaching into the TUIs** (t2577): Removed the remaining imports from shared code into the monitor, guarded against new ones, and gave the "gone" state in the frozen agents dialog its missing colour.
+- **Re-entry drift tests** (t2580): Two tests find the post-implementation step of the workflow again, and now fail clearly when they cannot.
+- **Frozen viewer polls after shutdown** (t2600): The frozen agent viewer's timers no longer run after its window has been torn down, which made a test fail now and then.
+- **Simultaneous notes and gate runs** (t2605): `ait note` and the gate commands now hold both of a task's locks when they add a record, so neither can drop the other's.
+- **Multi-session monitor tests** (t2609): The multi-session monitor and minimonitor tests run to the end again.
+- **Profiling tool self-test** (t2610): The live-stacks self-test accepts the current refusal message and passes again.
+- **Skill verifier tests in the live checkout** (t2615): The tests now run in a scratch checkout, so they no longer create or delete files in the live skill directories.
+- **Session hook in paths with spaces** (t2621): The Claude Code session hook that `ait setup` installs now works in a project whose path contains a space. Projects that already have the hook keep the old command; if their path has a space, put quotes around `$CLAUDE_PROJECT_DIR` in `.claude/settings.json`.
+- **Concern severity taken from the wrong row** (t2624): An unreadable row in a shadow review no longer changes the severity of the concern above it, which could hide a blocking concern from the minimonitor count.
+- **tmux guard hook in paths with spaces** (t2631): This repository's guard against commands on the live tmux server now also runs in a checkout whose path contains a space.
+- **Commit check misread templates** (t2633): The check for commits without a path list now recognises code blocks that start behind a template tag.
+- **Skill render tests in the live checkout** (t2634): Four more test suites now keep their fixtures out of the live skill directories.
+- **Skill rerender test moved live skills** (t2635): The test no longer renames the live OpenCode skills directory while it runs.
+- **Frozen drop test** (t2636): The live test now waits for the launched command before it checks its process id.
+- **Trail command test** (t2637): The test no longer depends on where `trail` sits in the list of commands that skip the update check.
+- **Disproved premises in a refreshed trail** (t2638): When a trail refresh finds that a premise no longer holds, it now keeps that finding in the trail's text instead of dropping it.
+- **Interrupt test in background runs** (t2639): The test passes again when the suite is started as a background job.
+- **Worktree cleanup deleted other checkouts** (t2642): Removing a task's worktree no longer deletes a different checkout that happens to sit at `aiwork/<task_name>`, and reports why it was kept.
+- **Unguarded `cd` in tests** (t2644): Guarded the remaining directory changes in test scripts, so the check that looks for them passes again.
+- **Claims lost their approval during review** (t2652): Adding the closing notes to a plan no longer turns its approved file claims back into proposed ones.
+- **Codex question forms not detected** (t2656): The monitor and minimonitor now flag every open Codex question form at once, including the form with an "Other" field, which went unnoticed for about five minutes.
+- **`ait setup` stopped on a broken `opencode.json`** (t2657): Setup now names the file and the problem, leaves the file as it was, and goes on.
+
+### Improvements
+
+- **Frozen sitrep badge computed once** (t2352): The sitrep badge of frozen agents now comes from the shared status server, instead of each monitor working it out by itself.
+- **Follow-ups in trails** (t2525_8): `/aitask-trail` now places an automatically created follow-up before new work only when a later task needs it. The others go to a final side-work wave, and a refresh applies the same rule to the whole trail.
+- **Edit capture for Claude Code and Codex in one place** (t2554_7): `ait setup` asks about recording edits for each agent separately, right after the Codex setup. Both default to No.
+- **Fresh concern count colour** (t2586): A fresh concern count in the minimonitor now has the same colour as the agent's name, so it no longer looks like part of the shadow's status.
+- **Numbered shadow concerns** (t2608): Every shadow review now numbers its concerns, and the picker highlights the same number next to the checkbox, so you can match an explanation to its row.
+- **Plain replies to Codex multi-select questions** (t2649): Questions with several answers now take replies such as `1,3`, `all` or `none` in Codex instead of JSON. Questions with one or two options are shown as a pick-list.
+
+### Documentation
+
+- **Frozen viewer lifecycle** (t2462_4): Documented how frozen viewers are opened and closed, what `q` does in a viewer, and the `F` dialog of the monitor and minimonitor.
+- **Guided frozen-agent workflow** (t2584_4): Documented how to take a frozen agent from finding it to dropping it, and how "may be dropped" differs from "finished".
+
+### Performance
+
+- **Frozen agent actions no longer block the monitors** (t2556): Dropping a frozen agent, or opening and closing viewers from the `F` dialog, no longer freezes the monitor or minimonitor while tmux is slow to answer.
+
+### Style Changes
+
+- **Sitrep TUI header** (t2583): The title, the status line and the situation pane are now easy to tell apart, and problems come first in the status line.
+- **Next-sibling dialog spacing** (t2589): The narrow next-sibling dialog in the minimonitor has a blank row above its buttons.
+
+### Tests
+
+- **`ait who-edits` field trial** (t2554_4): Tried the command with several agents working in one checkout. The result led to support for Codex.
+- **Live edit-hook trials isolated** (t2611): Live test runs can no longer reach your real `~/.claude.json`.
+
 ## v0.45.0
 
 ### Features
