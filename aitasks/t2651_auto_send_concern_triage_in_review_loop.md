@@ -95,3 +95,5 @@ The usual flow is: the user types `>pc` or `>i3`, sees that some concerns ask fo
 > **✅ gate:plan_approved** run=2026-12-28T14:05:51Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T15:20:45Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-28T16:46:42Z status=pass attempt=1 type=human
