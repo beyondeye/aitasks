@@ -136,3 +136,39 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-27 12:37)
+- **Requested by user:** verify, and address if valid, that the W6, W8 and W10 negative controls in `tests/test_merge_lock_broker.sh` take any difference from the saved state as proof of damage, even when the state could not be read.
+- **Changes made:** confirmed and fixed here. `tree_state` now returns non-zero when HEAD, the index or the diff cannot be read; its output is unchanged for a readable tree, a detached HEAD included. A new helper, `tree_change`, answers `same`, `changed` or `unreadable`, and the three controls require `changed`. With a missing directory, or one that is not a repository, the old comparison gave `lost` and the new one gives `unreadable`. Suite result: 572/572.
+- **Files affected:** `tests/test_merge_lock_broker.sh`
+
+### Change Request 2 (2026-12-27 13:09)
+- **Requested by user:** verify, and address if valid, that (1) a failed baseline capture still reaches the W6, W8 and W10 controls, because only an empty baseline was rejected, and (2) a fatal `git symbolic-ref` error is ignored like a detached HEAD.
+- **Changes made:** both confirmed and fixed in `tree_state`. It finishes every read before it prints, accepts only exit 1 from `symbolic-ref` as a detached HEAD, and otherwise prints one `unreadable:<random>` line. The failure is in the value because callers drop the status; it is random so that the "unchanged" assertions cannot pass on two failed reads. `tree_change` answers `unreadable` when either side carries the marker. Checked with an invalid `GIT_INDEX_FILE` and an injected exit 128, on the baseline and on the second read.
+- **Files affected:** `tests/test_merge_lock_broker.sh`
+
+### Change Request 3 (2026-12-27 22:04)
+- **Requested by user:** verify, and address if valid, that the random `unreadable` marker can collide, while the comment says two failed reads never compare equal.
+- **Changes made:** valid (a very small chance, but the comment overclaimed). The marker is now the path of a new `mktemp` file in the suite's own temp directory, so it is unique for the whole run. This also covers the older direct equality assertions. `tree_change` also answers `unreadable` when the second capture is empty.
+- **Files affected:** `tests/test_merge_lock_broker.sh`
+
+### Change Request 4 (2026-12-27 22:11)
+- **Requested by user:** verify, and address if valid, that a failed `mktemp` leaves the marker empty, so two failed captures compare equal in the older equality assertions.
+- **Changes made:** confirmed for the helper on its own, and fixed: a random marker is printed when `mktemp` fails, so the value is never empty. It could not have hidden a failure in the suite, because every repository the suite builds is under the same `$TMP`. No follow-up task is needed.
+- **Files affected:** `tests/test_merge_lock_broker.sh`
+
+### Late addition (2026-12-28 11:26)
+- **Reason:** t2554_5 landed `tests/test_codex_edit_capture_setup.sh` while this task was in review and is now archived. The file had one reported `cd` and no `enter_scratch_cwd` call, so the lint stayed at 90/92 on `main` after the first commit (83f2af065).
+- **Changes made:** the same two edits as in the other suites: a trailing `\` after `&&` in `merge`, and the scratch start directory after `PROJECT_DIR`. The suite gives 137/137 before and after, and the lint 92/92.
+- **Files affected:** `tests/test_codex_edit_capture_setup.sh`
+
+## Final Implementation Notes
+- **Actual work done:** Every `cd` the lint reported now has an accepted form, and the suites that lacked it start with `enter_scratch_cwd`. Commit 83f2af065 covers the 15 planned files, d9010130b one more. The scanner (`tests/lib/cd_guard_scan.py`) and the lint are unchanged. The lint passes 92/92 on a clean clone of `main` at d9010130b.
+- **Deviations from plan:** Two additions. (1) The review asked for a stricter `tree_state` in `tests/test_merge_lock_broker.sh`, plus a new `tree_change` helper for the W6, W8 and W10 controls (Change Requests 1 to 4). (2) `tests/test_codex_edit_capture_setup.sh` landed with the same problem while this task was in review, so it was fixed too (Late addition).
+- **Files added during implementation:** `tests/test_codex_edit_capture_setup.sh`
+- **Issues encountered:** Other sessions had uncommitted edits in this checkout, one of them in `tests/test_who_edits.sh`. The commit contents were therefore tested in a private clone: all 15 suites gave their baseline counts. `test_task_workflow_integration.sh` needs `aitasks/metadata/` and fails in a bare clone without it, with or without this change; with the metadata copied in it passes 497/497. By commit time the other session's edit to `tests/test_who_edits.sh` had landed, so that file held only this task's lines, and the suite passed 64/64 with both changes.
+- **Key decisions:** A failed read must not give the answer an assertion expects. So `rebase_in_progress` answers inside its group, `ce` and `bg_ensure` exit on a failed `cd`, and `tree_state` puts its failure in the captured value, because callers drop the exit status. The failure marker is a new `mktemp` path, with a random fallback, so two failed reads do not compare equal. `set -e` does not protect a `( set -e; … ) || …` group, so the fixture `cd` lines carry their own guard.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
