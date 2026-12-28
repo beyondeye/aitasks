@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798467253444-29a54a87
+priority_reasons: [correctness_risk, user_facing]
+priority_explanation: "A saved explanation can wrongly say that a task is still waiting. Rare so far: none of the 10 saved before 2026-12-28 mentions another task's progress. A small fix may be enough."
+priority_verified_at: 2026-12-28 16:14
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-28 15:16
-updated_at: 2026-12-28 15:16
+updated_at: 2026-12-28 16:14
 ---
 
 ## Origin
