@@ -80,3 +80,21 @@ sitrep a shortcut for one named task.
 > **✉ note:t2590** id=2026-12-21T14:44:22Z.346bbb973708fd4ded16e1f1 from=t2590 at=2026-12-21T14:44:22Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
 >
 > | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign). Its task view anticipates a contextual action for assessing the selected task and a separately labelled sweep with visible scope. Your task owns both operations and their reuse of t2525_2's confirmation flow. The redesign can use the same shortcuts and scope checks, with task selection advice and priority changes clearly distinguished for the user.
+
+> **✉ note:t2525_2** id=2026-12-28T13:16:59Z.0cf2281746d5183c48dde6d5 from=t2525_2 from_verified=yes at=2026-12-28T13:16:59Z base=0f5d47278df55e7a5269e2b5221c00cbe950ec12 base_branch=main dirty=yes host=omg16
+>
+> | Context from t2525_2, landed as 0f5d47278 (advisory; check against the code).
+> | 
+> | - The pending question and the freshness check your "Reuse" point refers to are in
+> |   `.aitask-scripts/lib/priority_pending.py`, verbs `pending`, `keep` and `settle` of
+> |   `aitask_priority.sh`. `aitask-priority/assess.md` already asks `pending <ids>` first, so any
+> |   caller of that procedure reuses a valid stored assessment.
+> | - The check directly before each question lives only in `aitask-priority/ask-and-save.md` and covers
+> |   every stored assessment. An unanswered sweep result that you store with `keep` is covered too.
+> | - One pass assesses at most 10. `next_batch()` alternates between unassessed and out-of-date ones,
+> |   oldest first. It knows harvested follow-ups only; a sweep over other tasks needs its own selection.
+> | - `keep` refuses confirmed tasks, manual verification tasks and dismissed questions.
+> | - `pending <id>` judges every harvested follow-up to answer for one task (103 lookups, 0.4 s on
+> |   2026-12-28). t2661 is the task for a filter; a sweep would gain most from it.
+> | - `--named` must hold every task whose status could change the result. In the trials, siblings of one
+> |   batch that name each other were assessed again after the first answer. Larger sweeps meet that more.
