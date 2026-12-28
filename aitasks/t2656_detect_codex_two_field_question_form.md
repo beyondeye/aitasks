@@ -82,3 +82,5 @@ Capture both fields in a narrow and a wide pane, then accept those footers in `c
 > **✅ gate:plan_approved** run=2026-12-28T15:56:34Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T16:35:34Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-28T20:43:31Z status=pass attempt=1 type=human
