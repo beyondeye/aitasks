@@ -153,3 +153,35 @@ This case runs the real `setup_code_agents` under `set -e` with `opencode.json` 
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 16:10)
+- **Requested by user:** (1) `ait_atomic_resolve` can overwrite an unrelated file when `opencode.json` links through a symlinked directory followed by `..`; fix it or refuse, with a sentinel test. (2) An atomic replace silently splits a hard-linked `opencode.json`; refuse with a warning, with a test.
+- **Changes made:** both confirmed by reproduction. (1) Fixed in the shared library: all four `cd` calls in `lib/atomic_write.sh` are now `cd -P`. This also covers a destination path that itself holds `<link>/..`, and the no-follow writer. (2) `merge_opencode_settings` refuses a file with more than one link and leaves it unchanged.
+- **Files affected:** `.aitask-scripts/lib/atomic_write.sh`, `.aitask-scripts/aitask_setup.sh`, `tests/test_atomic_write_sh.sh`, `tests/test_opencode_setup.sh`
+
+### Change Request 2 (2026-12-28 16:45)
+- **Requested by user:** (1) `$( )` strips trailing newlines, so a name or directory that ends in one resolves to its newline-free sibling, which is overwritten; add an identity check and a sentinel test. (2) The hard-link check could not tell a failed `find` from "one link".
+- **Changes made:** both confirmed by reproduction. (1) `_ait_atomic_same_file` in `lib/atomic_write.sh` refuses when the given path and the resolved one are not the same file. Reproduction showed three more routes than reported: the no-follow writer, a dangling link whose sibling exists, and a missing-looking directory; all are covered. The check runs up to three times, because another writer's rename between its two lookups looks like a mismatch (6000 concurrent writes: no false refusal). (2) The link count now comes from `os.fstat` on the file the merge has open.
+- **Files affected:** `.aitask-scripts/lib/atomic_write.sh`, `.aitask-scripts/aitask_setup.sh`, `tests/test_atomic_write_sh.sh`, `tests/test_opencode_setup.sh`
+
+### Change Request 3 (2026-12-28 18:50)
+- **Requested by user:** (1) the identity check accepts two paths that both do not exist, so a new name ending in a newline is still created without it (follow-up). (2) The newline test helper replaced a missing original file with the expected text (follow-up).
+- **Changes made:** both confirmed. (2) fixed: the helper asserts that the named file exists and holds its text; only the dangling-link case names none. (1) not changed here: `HEAD` behaves the same, nothing is overwritten, and the OpenCode merge needs an existing file. Recorded under "Upstream defects identified".
+- **Files affected:** `tests/test_atomic_write_sh.sh`
+
+## Final Implementation Notes
+- **Actual work done:** `merge_opencode_settings` returns non-zero on every failure, names the file and the reason, and leaves `opencode.json` unchanged; `setup_opencode` goes on after a failed merge. It refuses input that is not a plain JSON object, `NaN` / `Infinity` / overflowing numbers, invalid UTF-8, nesting that is too deep, a read-only file and a hard-linked file, and it writes through the atomic writer. After review, the shared `lib/atomic_write.sh` was fixed as well: it follows `<symlink>/..` the way the kernel does, and refuses when the resolved path is not the file that was named.
+- **Deviations from plan:** the plan did not touch `lib/atomic_write.sh`. Review showed that writing through it could overwrite an unrelated file, for every caller and not only this one, so it was fixed there. The hard-link refusal was also added in review.
+- **Files added during implementation:** `.aitask-scripts/lib/atomic_write.sh`, `tests/test_atomic_write_sh.sh`
+- **Issues encountered:** (1) An intermediate run of `tests/test_aitasks_home.sh` failed its H34 case, then passed on a rerun. The matching cause was reproduced on the library from `HEAD`: the native-rename probe answers wrongly in 4 to 6 % of calls when 8 loops run at once, and never without `pipefail` (first defect below). (2) `tests/test_opencode_models_merge.sh` and `tests/test_opencode_models_collision.sh` fail now and then. Run in pairs, `HEAD` and this change failed equally often (merge 3 of 30 each, collision 8 of 30 each), so this change is not the cause. The merge logs show the "Could not tell whether ... is in a git work tree" refusal; why the check sees a `.git` entry was not found, and 48 later runs all passed. (3) `tests/test_atomic_task_file_writes.sh` hung once, waiting for an answer on stdin (last defect below).
+- **Key decisions:** a hard-linked file is refused, not written in place, because an in-place write can cut the file short. The link count comes from `os.fstat` on the open file, so a failed lookup cannot pass for "one link". The identity check runs up to three times, because another writer's rename between its two lookups looks like a mismatch; 6000 concurrent writes gave no false refusal.
+- **Verification:** `test_opencode_setup.sh` 204 passed, `test_atomic_write_sh.sh` 114 passed, `test_codex_edit_capture_setup.sh`, `test_edit_capture_setup.sh`, `test_registry_cas.sh`, `test_plan_externalize.sh` and `test_atomic_task_file_writes.sh` passed. Each guard was removed in a scratch copy, and the tests failed every time.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/atomic_write.sh:303 — ait_atomic_nofollow_native pipes "mv --help" into "grep -q"; under pipefail an early close by grep makes the probe fail now and then under load, so the writer takes the portable fallback at random`
+  - `.aitask-scripts/lib/atomic_write.sh:67 — a new file or a dangling link whose name ends in a newline is created without the newline, because the identity check accepts two paths that both do not exist`
+  - `tests/test_atomic_task_file_writes.sh:603 — calls "aitask_projects.sh remove" without --force and without redirecting stdin, so the test waits forever when stdin is an open pipe or socket`
+  - `.aitask-scripts/aitask_setup.sh:3994 — merge_claude_settings ends the whole setup on a malformed .claude/settings.local.json (function owned by t2645)`
+  - `.aitask-scripts/aitask_setup.sh:4055 — merge_claude_hooks silently splits a hard-linked .claude/settings.json (function owned by t2622)`
