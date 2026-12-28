@@ -70,3 +70,7 @@ Add the conventional directory only when it is not registered for another branch
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2642/risk_evaluated_2026-12-28T11:16:40Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T11:17:27Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_6e78ad3af8d9e1fa
