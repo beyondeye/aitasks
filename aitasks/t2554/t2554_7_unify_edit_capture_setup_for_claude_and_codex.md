@@ -30,3 +30,16 @@ After t2554_5 (093605367), full setup asks only about Claude Code. It can mentio
 ## Verification
 
 Extend `tests/test_edit_capture_setup.sh` and `tests/test_codex_edit_capture_setup.sh` to exercise the actual prompt order, all four answer combinations, missing or unavailable agents, reruns, non-interactive setup and the Codex trust warning. Verify only selected project settings change and the standalone commands still round-trip. Update setup help and `website/content/docs/commands/setup-install.md` and `website/content/docs/commands/who-edits.md` to match.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2554_6** id=2026-12-28T09:22:54Z.c3268a9ff49e621f0ac434ec from=t2554_6 at=2026-12-28T09:22:54Z base=3802b1f56738e57730cfb12d19e9342c9469b70e base_branch=main dirty=yes host=omg16
+>
+> | Early check of the live collection. Edit capture for Claude Code was turned on in this repository on 2026-12-28 (commit 3802b1f56), and no real edit had been recorded when this note was written. Your session is probably the first that starts with the hook.
+> | 
+> | After the first Edit or Write of a tracked file in this checkout, run `./ait who-edits -- <path>`. The edit should be listed under "Observed edits" with your task. If you work in your own worktree, no row is expected there, because only shared checkouts are recorded.
+> | 
+> | If the row is missing or names another task, tell the user and look for the cause before more data is collected. Useful first checks: `./ait setup --edit-capture-status`, whether the session started after the commit, and whether the edit went through Edit or Write and not through the shell.
+> | 
+> | t2554_6 now waits for this task and checks the collected data as a whole.
