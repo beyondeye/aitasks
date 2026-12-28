@@ -15,7 +15,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: manual_verification
 created_at: 2026-12-18 12:53
-updated_at: 2026-12-28 18:27
+updated_at: 2026-12-28 18:39
 ---
 
 ## Manual Verification Task
@@ -44,20 +44,20 @@ archived; Defer is allowed but creates a carry-over task.
 
 ## Verification Checklist
 
-- [ ] [t1343_1] `~/.aitask/venv/bin/python -m pytest tests/test_file_claims.py`, `bash tests/test_claims_cli.sh` and `bash tests/test_gate_codex_approvals.sh` pass. `shellcheck -S warning .aitask-scripts/aitask_claims.sh` prints nothing.
-- [ ] [t1343_1] On the real repository, `./ait claims scan` takes about 1 s and prints one `TASK:` line per task being worked on and one `SCAN:ok` line at the end. Many tasks read `unknown`, and the last field of each such line gives the reason.
-- [ ] [t1343_2] `bash tests/test_claims_workflow.sh`, `bash tests/test_task_commit_scoped.sh`, `bash tests/test_archive_folded.sh`, `bash tests/test_skill_render_task_workflow.sh` and `./.aitask-scripts/aitask_skill_verify.sh` pass. `shellcheck -S error .aitask-scripts/aitask_*.sh` prints nothing.
-- [ ] [t1343_5] `~/.aitask/venv/bin/python -m pytest tests/test_claims_overlap.py tests/test_monitor_overlaps.py` passes.
-- [ ] [t1343_3] `~/.aitask/venv/bin/python -m pytest tests/test_minimonitor_claims_mark.py tests/test_minimonitor_row_budget.py` passes. The second module checks that a list card at width 40 keeps at least 12 cells of the agent name when the mark stands beside the name.
-- [ ] [t1343_2, t1343_3] In `website/`: `python3 check_links.py --build` reports no broken link.
-- [ ] [t1343_2] By hand: commit a plan that has a `## Files to change` list through `./.aitask-scripts/aitask_task_commit.sh`. `./ait claims show <id>` then lists the files as `proposed`, and after the plan is approved as `approved`.
-- [ ] [t1343_3] Scratch project, both plans approved with `a.py`: the pinned card ends in a yellow `⇄ t12`, the list card of the other agent in `⇄ t11`, and the bar shows `2⇄`. `O` (capital) opens "t11 file overlaps", which names t12 and `a.py`.
-- [ ] [t2652] Continue: add a `## Final Implementation Notes` section at the end of the plan of 12. Both `⇄` marks stay, also after 30 s.
-- [ ] [t1343_3] Continue: replace `a.py` with `b.py` in the plan of 12 and do not approve it. Both cards change to a dim `?`, the counter leaves the bar, and `O` says "Unknown", names t12 as a task without a fully approved list and shows `a.py` under "Possible overlaps".
-- [ ] [t1343_3] Continue: approve the revised plan of 12. Both cards show no mark at all, which means "confirmed clear", and `./ait claims scan` reads `clear` for both.
-- [ ] [t1343_2] Continue: `./ait claims add 12 a.py` leaves the plan file unchanged. `./ait claims path a.py` lists 12 as `proposed` and 11 as `approved`, and both cards change back to `?`.
-- [ ] [t1343_5] Repeat the overlap, unapproved and approved steps with `AITASKS_MONITOR_SERVER=0` set for the minimonitor, so that it scans for itself. The marks are the same as with the shared server.
-- [ ] [t1343_5] On the real repository: run `ait monitor --restart-server` once, then open a new minimonitor beside a running agent. Its cards agree with `./ait claims scan`: `overlap` shows arrows and the task named there, `clear` shows nothing, `unknown` shows `?`.
+- [x] [t1343_1] `~/.aitask/venv/bin/python -m pytest tests/test_file_claims.py`, `bash tests/test_claims_cli.sh` and `bash tests/test_gate_codex_approvals.sh` pass. `shellcheck -S warning .aitask-scripts/aitask_claims.sh` prints nothing. — PASS 2026-12-28 18:36 auto: pytest 174 passed, test_claims_cli 38/38, test_gate_codex_approvals 319/319, shellcheck -S warning silent
+- [x] [t1343_1] On the real repository, `./ait claims scan` takes about 1 s and prints one `TASK:` line per task being worked on and one `SCAN:ok` line at the end. Many tasks read `unknown`, and the last field of each such line gives the reason. — PASS 2026-12-28 18:36 auto: scan took 0.87 s, 11 TASK lines, one SCAN:ok at the end, all 11 unknown with a reason in the last field
+- [x] [t1343_2] `bash tests/test_claims_workflow.sh`, `bash tests/test_task_commit_scoped.sh`, `bash tests/test_archive_folded.sh`, `bash tests/test_skill_render_task_workflow.sh` and `./.aitask-scripts/aitask_skill_verify.sh` pass. `shellcheck -S error .aitask-scripts/aitask_*.sh` prints nothing. — PASS 2026-12-28 18:39 auto: claims_workflow 100/100, task_commit_scoped 80/80, archive_folded 12/12, render_task_workflow 417/417, skill_verify OK, shellcheck -S error silent
+- [x] [t1343_5] `~/.aitask/venv/bin/python -m pytest tests/test_claims_overlap.py tests/test_monitor_overlaps.py` passes. — PASS 2026-12-28 18:36 auto: test_claims_overlap 55 passed, test_monitor_overlaps 52 passed
+- [x] [t1343_3] `~/.aitask/venv/bin/python -m pytest tests/test_minimonitor_claims_mark.py tests/test_minimonitor_row_budget.py` passes. The second module checks that a list card at width 40 keeps at least 12 cells of the agent name when the mark stands beside the name. — PASS 2026-12-28 18:36 auto: both modules: 83 passed
+- [x] [t1343_2, t1343_3] In `website/`: `python3 check_links.py --build` reports no broken link. — PASS 2026-12-28 18:36 auto: check_links.py --build: SWEEP PASSED
+- [x] [t1343_2] By hand: commit a plan that has a `## Files to change` list through `./.aitask-scripts/aitask_task_commit.sh`. `./ait claims show <id>` then lists the files as `proposed`, and after the plan is approved as `approved`. — PASS 2026-12-28 18:36 auto: scratch project: 3 files proposed after the commit helper, approved after declare --approved
+- [x] [t1343_3] Scratch project, both plans approved with `a.py`: the pinned card ends in a yellow `⇄ t12`, the list card of the other agent in `⇄ t11`, and the bar shows `2⇄`. `O` (capital) opens "t11 file overlaps", which names t12 and `a.py`. — PASS 2026-12-28 18:36 auto: real minimonitor on a private tmux server: pinned card t12 arrow, list card t11 arrow, bar 2 arrows, all yellow; O names t12 and a.py
+- [x] [t2652] Continue: add a `## Final Implementation Notes` section at the end of the plan of 12. Both `⇄` marks stay, also after 30 s. — PASS 2026-12-28 18:36 auto: closing notes added to plan 12: both marks and the bar counter stayed in 24 samples over 50 s
+- [x] [t1343_3] Continue: replace `a.py` with `b.py` in the plan of 12 and do not approve it. Both cards change to a dim `?`, the counter leaves the bar, and `O` says "Unknown", names t12 as a task without a fully approved list and shows `a.py` under "Possible overlaps". — PASS 2026-12-28 18:36 auto: both cards dim ? after 17 s, counter gone, O says Unknown, names t12 and lists a.py under Possible overlaps
+- [x] [t1343_3] Continue: approve the revised plan of 12. Both cards show no mark at all, which means "confirmed clear", and `./ait claims scan` reads `clear` for both. — PASS 2026-12-28 18:36 auto: both marks gone after 15 s, scan reads clear for 11 and 12
+- [x] [t1343_2] Continue: `./ait claims add 12 a.py` leaves the plan file unchanged. `./ait claims path a.py` lists 12 as `proposed` and 11 as `approved`, and both cards change back to `?`. — PASS 2026-12-28 18:36 auto: plan 12 byte-identical, path a.py: 11 approved, 12 proposed; both cards back to ? after 7 s
+- [x] [t1343_5] Repeat the overlap, unapproved and approved steps with `AITASKS_MONITOR_SERVER=0` set for the minimonitor, so that it scans for itself. The marks are the same as with the shared server. — PASS 2026-12-28 18:36 auto: second minimonitor with AITASKS_MONITOR_SERVER=0: same marks in the overlap, unapproved and approved steps
+- [x] [t1343_5] On the real repository: run `ait monitor --restart-server` once, then open a new minimonitor beside a running agent. Its cards agree with `./ait claims scan`: `overlap` shows arrows and the task named there, `clear` shows nothing, `unknown` shows `?`. — PASS 2026-12-28 18:39 auto: all cards ? and all scan tasks unknown, they agree; no overlap or clear task existed. First restart was won by the animeless copy of 0.45.0, a second one by this checkout
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
