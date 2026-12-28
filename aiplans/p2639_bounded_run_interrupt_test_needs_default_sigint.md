@@ -88,3 +88,12 @@ Then follow Step 9 (Post-Implementation) for gates, archival and cleanup.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Final Implementation Notes
+- **Actual work done:** `test_keyboard_interrupt_kills_the_child` installs its own `interrupt` function as the SIGINT handler, asserts that this exact handler is back after `run_bounded`, and restores the previous handler in its `finally`. `bounded_run.py` did not change.
+- **Deviations from plan:** None. The file has 36 tests, not 33: t1343_5 added three while this task was in planning.
+- **Files added during implementation:** None
+- **Issues encountered:** The first plan installed `signal.default_int_handler`. Plan review pointed out that a shield which always resets SIGINT to the default would pass that version, and an in-memory trial confirmed it.
+- **Key decisions:** A handler that is neither the inherited one nor the default makes the test independent of the starting state and tells a real restore from a reset. Verified with SIGINT default and ignored at start: 36 of 36 pass in both; the "never restores" and "always resets to the default" shields fail in both with "the SIGINT shield was not restored"; the previous handler is back after the test.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
