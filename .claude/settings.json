@@ -25,6 +25,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.aitask-scripts/aitask_edit_hook.sh",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }
