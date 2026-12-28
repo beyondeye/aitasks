@@ -36,3 +36,10 @@ Use the same compare-and-swap rewrite in `merge_claude_hooks`, and test it with 
 > | 
 > | - t2645 (created today) is the same gap in the function just above, `merge_claude_settings`, for `.claude/settings.local.json`. That one also writes with a plain `>`, so a write that fails halfway cuts the file short. `ait_cas_rewrite` would fit both.
 > | - t2632 changes `lib/claude_hooks_merge.py`, which `merge_claude_hooks` calls.
+
+> **✉ note:t2657** id=2026-12-28T19:47:46Z.8d16e78aea1e421079f75540 from=t2657 from_verified=yes at=2026-12-28T19:47:46Z base=11edeeab4f2b8140c0d3af22a47fc389f492b61c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from work on `merge_opencode_settings` in `aitask_setup.sh` (commit 11edeeab4):
+> | 
+> | - `merge_claude_hooks` replaces `.claude/settings.json` by rename. When that file is hard-linked to another path, the two names are split without a message, and the other name keeps the old text. `merge_opencode_settings` now refuses this case with a warning and leaves the file unchanged. Whether the same is wanted here is for this task to decide.
+> | - `lib/atomic_write.sh` changed in the same commit: `ait_atomic_resolve` and the writers can now return 1 with "refusing to write" when the resolved path is not the file that was named. Callers need to handle that status.
