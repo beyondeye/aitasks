@@ -1,14 +1,18 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798487911332-42ef6bd4
+priority_reasons: [edge_case, enables_planned]
+priority_explanation: "No text is lost: an edit made during the seconds of a final merge is committed under the merge's message, as ordinary task updates and archiving do today. No task uses such a merge yet. Must be done before the mode is switched on (t2510_9), which still waits for four other tasks (2026-12-28)."
+priority_verified_at: 2026-12-28 21:58
 effort: medium
-depends: [2510_5]
+depends: [t2510_5]
 issue_type: bug
 status: Ready
 labels: [task-workflow, git]
 anchor: 600
 followup_kind: review_finding
 created_at: 2026-12-28 17:43
-updated_at: 2026-12-28 17:43
+updated_at: 2026-12-28 21:58
 ---
 
 ## Context
