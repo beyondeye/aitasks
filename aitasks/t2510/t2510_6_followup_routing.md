@@ -71,3 +71,22 @@ one slice of it. The rules every slice must respect:
 
 - New `tests/test_integration_followup_routing.sh`: each default by kind; each of the three routes creates the right shape (child number is the next free one, never in-between; `depends` as specified); an undeclared task and a closed gate give `NONE` and today's behaviour at every site.
 - `bash tests/test_followup_kind_roundtrip.sh`, `bash tests/test_skill_render_task_workflow.sh`, `./.aitask-scripts/aitask_skill_verify.sh`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_5** id=2026-12-28T15:43:07Z.1bd9818b318689b30c5f5547 from=t2510_5 from_verified=yes at=2026-12-28T15:43:07Z base=8c17d1b7412ddd3eb899d9cf0805abb545f5815c base_branch=main dirty=yes host=omg16
+>
+> | Child ID reuse: please cover this as part of your child-numbering requirement ("the next free one, never in-between"). The user asked for this deferral at the final review of t2510_5; t2510_5 does not change child numbering.
+> | 
+> | What happens
+> | - `get_next_child_number` in `.aitask-scripts/aitask_create.sh` reads active children, loose archived children and the single legacy bundle in `$ARCHIVE_FILE` (`old.tar.zst` / `old.tar.gz`). It does not read the numbered bundles that `ait zip-old` writes. After bundling, a new child can get the number of an archived one.
+> | - `archived_children` in `.aitask-scripts/aitask_integration.sh` (t2510_5) does read the numbered bundles, but removes duplicates by child id (`sort -u`). The second child with the same id therefore changes nothing in the `CHILDREN:` line of `final-status`.
+> | - Reproduced in review: approve, `ait zip-old`, create a new child, which gets the used id, and archive it. The earlier approval and the `VERIFY_KEY` stayed valid, although the set of children had changed. (The key also contains the integration commit, so a new child that lands a commit still changes it.)
+> | 
+> | What was asked for
+> | 1. Allocate child numbers with the bundles in view, reusing the archive utilities. `archived_children` shows the reads: `archive_path_for_id` for the numbered bundle and `_archive_list_checked` for its listing. An unreadable bundle should be an error, never a lower number.
+> | 2. Refuse ambiguous archived identities: two different archived children with one id must not count as one child. The same child can be seen both loose and bundled while `ait zip-old` runs, which is why that function reads loose, bundled, loose. That case is not ambiguous.
+> | 3. A regression for the complete sequence: archive a child, approve, `ait zip-old`, create and archive another child. Its id must be new, and the old approval must no longer land (`CHILDREN_CHANGED`).
+> | 
+> | `tests/test_integration_final_merge.sh` has the fixtures (`ready_family`, `approve`, `mk_child`, group `children`). Line numbers are left out because t2510_5 is about to be committed.
