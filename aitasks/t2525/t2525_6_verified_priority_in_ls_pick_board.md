@@ -3,12 +3,13 @@ priority: medium-high
 effort: high
 depends: [t2525_1, t2525_8]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [aitask_ls, aitask_board, aitask_pick, task_metadata]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 created_at: 2026-12-24 07:59
-updated_at: 2026-12-24 07:59
+updated_at: 2026-12-28 17:15
 ---
 
 ## Goal
