@@ -7,13 +7,14 @@ priority_verified_at: 2026-12-28 13:25
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [codex_questions, codexcli, codeagent, shadow]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 followup_kind: upstream_defect
 created_at: 2026-12-28 13:06
-updated_at: 2026-12-28 13:25
+updated_at: 2026-12-28 13:26
 ---
 
 ## Origin
