@@ -11,6 +11,9 @@
 #   | existing_mode_preserved           | drop the chmod in ait_atomic_tmp        |
 #   | new_file_mode_* (both umasks)     | hardcode 0644 instead of 0666 & ~umask  |
 #   | symlink_followed_not_replaced     | drop ait_atomic_resolve                 |
+#   | dotdot_after_dirlink              | drop -P from any one `cd`               |
+#   | trailing_newline                  | drop either _ait_atomic_same_file call, |
+#   |                                   | its -e test, or the no-follow name test |
 #   | retarget_between_stage_and_commit | resolve inside tmp/commit (i.e. twice)  |
 #   | directory_destination_rejected    | drop the [[ -d "$dest" ]] guards        |
 #   | render_failure_*                  | drop the discard in ait_atomic_render   |
@@ -121,6 +124,73 @@ d="$WORK/cycle"; mkdir -p "$d"
 ln -s b.md "$d/a.md"; ln -s a.md "$d/b.md"
 rc=0; ait_atomic_resolve "$d/a.md" >/dev/null 2>&1 || rc=$?
 assert_eq "a symlink cycle fails instead of looping" "1" "$rc"
+
+# --- `..` after a symlinked directory ---------------------------------------
+# via/.. is elsewhere/actual, not the directory that holds `via`. A file with the
+# same name sits there as a sentinel. One route per `cd` in the library.
+echo "--- \`..\` after a symlinked directory ---"
+d="$WORK/dotdot"; mkdir -p "$d/elsewhere/actual/subdir"
+ln -s elsewhere/actual/subdir "$d/via"
+ln -s via/../config.json "$d/rel.json"
+ln -s "$d/via/../config.json" "$d/abs.json"
+# dotdot <label> <writer> <dest>
+dotdot() {
+    echo real >"$d/elsewhere/actual/config.json"
+    echo sentinel >"$d/config.json"
+    "$2" "$3" "new"
+    assert_eq "$1: the file that a reader opens is replaced" "new" "$(cat "$d/elsewhere/actual/config.json")"
+    assert_eq "$1: the unrelated file is untouched" "sentinel" "$(cat "$d/config.json")"
+}
+dotdot "relative link" ait_atomic_write_text "$d/rel.json"
+dotdot "absolute link" ait_atomic_write_text "$d/abs.json"
+dotdot "path without a file link" ait_atomic_write_text "$d/via/../config.json"
+dotdot "no-follow writer" ait_atomic_write_text_nofollow "$d/via/../config.json"
+
+# --- names that end in a newline --------------------------------------------
+# `$( )` strips the newline, so each path here would resolve to its sentinel
+# sibling without it. The writer must refuse and touch neither file.
+echo "--- names that end in a newline ---"
+nl=$'\n'
+d="$WORK/newline"; mkdir -p "$d/dir$nl" "$d/dir" "$d/alone$nl"
+ln -s "x$nl" "$d/to_name"
+ln -s "dir$nl/c" "$d/through_dir"
+ln -s "dir$nl" "$d/dirlink"
+ln -s "gone$nl" "$d/dangling"
+# newline <label> <writer> <dest> <file it names, or - for none> <sentinel sibling>
+newline() {
+    local rc=0 err
+    echo real >"$d/x$nl"; echo real >"$d/dir$nl/c"; echo real >"$d/alone$nl/c"
+    echo sentinel >"$d/x"; echo sentinel >"$d/dir/c"; echo sentinel >"$d/gone"
+    err="$("$2" "$3" "new" 2>&1)" || rc=$?
+    assert_eq "$1: refused" "1" "$rc"
+    assert_contains "$1: says so" "refusing to write" "$err"
+    if [[ "$4" != - ]]; then
+        assert_eq "$1: the named file is untouched" "yes real" \
+            "$([ -f "$4" ] && echo yes || echo no) $(cat "$4" 2>/dev/null || true)"
+    fi
+    assert_eq "$1: the sibling is untouched" "sentinel" "$(cat "$5")"
+}
+W=ait_atomic_write_text N=ait_atomic_write_text_nofollow
+newline "link to a name" $W "$d/to_name" "$d/x$nl" "$d/x"
+newline "link through a directory" $W "$d/through_dir" "$d/dir$nl/c" "$d/dir/c"
+newline "dangling link" $W "$d/dangling" - "$d/gone"
+assert_eq "and its target is not created" "no" "$([ -e "$d/gone$nl" ] && echo yes || echo no)"
+newline "a name" $W "$d/x$nl" "$d/x$nl" "$d/x"
+newline "a directory" $W "$d/dir$nl/c" "$d/dir$nl/c" "$d/dir/c"
+newline "a linked directory" $W "$d/dirlink/c" "$d/dir$nl/c" "$d/dir/c"
+newline "a directory without a sibling" $W "$d/alone$nl/c" "$d/alone$nl/c" "$d/dir/c"
+assert_eq "and none is created for it" "no" "$([ -e "$d/alone" ] && echo yes || echo no)"
+newline "no-follow: a name" $N "$d/x$nl" "$d/x$nl" "$d/x"
+newline "no-follow: a directory" $N "$d/dir$nl/c" "$d/dir$nl/c" "$d/dir/c"
+newline "no-follow: a linked directory" $N "$d/dirlink/c" "$d/dir$nl/c" "$d/dir/c"
+assert_eq "no temporary file is left" "" "$(find "$d" -name '.*.??????')"
+# A new file, a dangling link and a missing directory still work.
+ln -s fresh_target "$d/fresh_link"
+$W "$d/fresh" "new"; $W "$d/fresh_link" "new"; $W "$d/made/up/file" "new"
+assert_eq "ordinary new files are still written" "new new new" \
+    "$(cat "$d/fresh") $(cat "$d/fresh_target") $(cat "$d/made/up/file")"
+(cd "$d" && $W bare "new" && $N bare2 "new")
+assert_eq "so are bare names" "new new" "$(cat "$d/bare") $(cat "$d/bare2")"
 
 # --- retarget race (resolve-once) -------------------------------------------
 echo "--- retarget between stage and commit ---"

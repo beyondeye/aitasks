@@ -58,6 +58,21 @@
 if [[ -z "${_AIT_ATOMIC_WRITE_LOADED:-}" ]]; then
 _AIT_ATOMIC_WRITE_LOADED=1
 
+# --- _ait_atomic_same_file <path> <resolved> -------------------------------
+# 0 when both name one file, or neither exists yet; otherwise 1, with a message.
+# `$( )` strips trailing newlines, so a name or a directory that ends in one
+# resolves to its newline-free sibling, which the rename would overwrite.
+# Retried because the two lookups are not one step: another writer's rename
+# between them looks like a mismatch, but not three times in a row.
+_ait_atomic_same_file() {
+    for _ in 1 2 3; do
+        [[ "$1" -ef "$2" ]] && return 0
+        [[ ! -e "$1" && ! -e "$2" ]] && return 0
+    done
+    echo "atomic_write: refusing to write: $1 resolves to a different file, $2" >&2
+    return 1
+}
+
 # --- ait_atomic_resolve <path> ---------------------------------------------
 # Print the fully resolved path: `pwd -P` on the directory (which collapses the
 # aitasks/ -> .aitask-data/aitasks/ directory symlink), then follow a FILE
@@ -67,9 +82,18 @@ _AIT_ATOMIC_WRITE_LOADED=1
 # This matters twice over: `> "$dest"` follows a file symlink whereas `mv`
 # REPLACES the link, orphaning the backing file; and staging "beside the
 # destination" is only same-filesystem if the destination is the resolved one.
+#
+# Every `cd` here is `cd -P`: a plain `cd` drops `<dir>/..` as text before it
+# looks at <dir>. For a symlinked <dir> that is a different directory from the one
+# the kernel opens, and the rename would overwrite an unrelated file there.
 ait_atomic_resolve() {
     local p="$1" d b t hops=0
-    d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || { printf '%s\n' "$p"; return 0; }
+    d="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P)" || {
+        # Only for a directory that does not exist yet.
+        _ait_atomic_same_file "$p" "" || return 1
+        printf '%s\n' "$p"
+        return 0
+    }
     b="$(basename "$p")"
     while [[ -L "$d/$b" ]]; do
         hops=$((hops + 1))
@@ -79,11 +103,12 @@ ait_atomic_resolve() {
         fi
         t="$(readlink "$d/$b")" || return 1
         case "$t" in
-            /*) d="$(cd "$(dirname "$t")" 2>/dev/null && pwd -P)" || return 1 ;;
-            *)  d="$(cd "$d/$(dirname "$t")" 2>/dev/null && pwd -P)" || return 1 ;;
+            /*) d="$(cd -P "$(dirname "$t")" 2>/dev/null && pwd -P)" || return 1 ;;
+            *)  d="$(cd -P "$d/$(dirname "$t")" 2>/dev/null && pwd -P)" || return 1 ;;
         esac
         b="$(basename "$t")"
     done
+    _ait_atomic_same_file "$p" "$d/$b" || return 1
     printf '%s\n' "$d/$b"
 }
 
@@ -232,8 +257,17 @@ _ait_atomic_nofollow_publish() {
     # running it between the check and the rename would put that work back
     # inside the window the check exists to close.
     ait_atomic_nofollow_native && native=1
-    dir="$(cd "$(dirname "$dest")" 2>/dev/null && pwd -P)" || return 1
+    dir="$(cd -P "$(dirname "$dest")" 2>/dev/null && pwd -P)" || return 1
     base="$(basename "$dest")"
+    # The last component is never dereferenced, so it is compared as text and
+    # only its directory as a file.
+    local given="."
+    [[ "$dest" != */* ]] || given="${dest%/*}/"
+    _ait_atomic_same_file "$given" "$dir" || return 1
+    if [[ "$dest" == *$'\n' ]]; then
+        echo "atomic_write: refusing to write: the file name ends in a newline: $dest" >&2
+        return 1
+    fi
     dest="$dir/$base"
     tmp="$(mktemp "$dir/.$base.XXXXXX")" || return 1
     mode=""

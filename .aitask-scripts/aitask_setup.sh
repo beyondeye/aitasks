@@ -5738,6 +5738,9 @@ setup_codex_cli() {
 }
 
 # --- Merge OpenCode opencode.json (add aitask-specific settings) ---
+# Returns non-zero whenever nothing was merged (no python, a file that is not a
+# plain JSON object, a hard-linked file, a failed write); opencode.json is then unchanged. For a file
+# that cannot be read, "cannot read <file>: <reason>" says which one and why.
 merge_opencode_settings() {
     local seed_file="$1"
     local dest_file="$2"
@@ -5751,17 +5754,40 @@ merge_opencode_settings() {
     else
         warn "python3 not found. Cannot merge OpenCode settings automatically."
         warn "Please manually merge $seed_file into $dest_file"
-        return
+        return 1
     fi
 
     local merged=""
     merged="$("$python_cmd" -c "
-import json, sys
+import json, math, os, sys
 
-with open(sys.argv[1]) as f:
-    existing = json.load(f)
-with open(sys.argv[2]) as f:
-    seed = json.load(f)
+# json accepts both of these and would write them back as invalid JSON.
+def bad_constant(text):
+    raise ValueError(f'{text} is not valid JSON')
+
+def finite(text):
+    value = float(text)
+    if math.isinf(value):
+        raise ValueError(f'the number {text} is too large')
+    return value
+
+def load(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            # The update is a rename, which leaves the other names on the old text.
+            if path == sys.argv[1] and os.fstat(f.fileno()).st_nlink > 1:
+                sys.exit(f'  cannot update {os.path.basename(path)}: it is hard-linked to another path, and the update would split them. Replace it with a copy or a symlink')
+            data = json.load(f, parse_constant=bad_constant, parse_float=finite)
+        if not isinstance(data, dict):
+            raise ValueError('not a JSON object')
+    except RecursionError:
+        sys.exit(f'  cannot read {os.path.basename(path)}: nested too deeply')
+    except (OSError, ValueError) as e:
+        sys.exit(f'  cannot read {os.path.basename(path)}: {e}')
+    return data
+
+existing = load(sys.argv[1])
+seed = load(sys.argv[2])
 
 def deep_merge(base, overlay):
     result = dict(base)
@@ -5777,15 +5803,32 @@ def deep_merge(base, overlay):
                     result[key].append(item)
     return result
 
-merged = deep_merge(existing, seed)
-print(json.dumps(merged, indent=2))
-" "$dest_file" "$seed_file")"
+try:
+    print(json.dumps(deep_merge(existing, seed), indent=2))
+except RecursionError:
+    sys.exit(f'  cannot merge {os.path.basename(sys.argv[1])} with {os.path.basename(sys.argv[2])}: nested too deeply')
+" "$dest_file" "$seed_file")" || {
+        warn "  Could not merge aitask settings into opencode.json — file left unchanged"
+        warn "  The merge reads plain JSON only (no comments). Fix the file named above and re-run 'ait setup', or add the settings from aitasks/metadata/opencode_config.seed.json by hand."
+        return 1
+    }
 
     if [[ -n "$merged" ]]; then
-        echo "$merged" > "$dest_file"
+        # The atomic rename below would replace a read-only file, so refuse it.
+        if [[ ! -w "$dest_file" ]]; then
+            warn "  opencode.json is not writable — aitask settings not merged"
+            return 1
+        fi
+        # shellcheck source=lib/atomic_write.sh
+        source "$SETUP_LIB_DIR/atomic_write.sh"
+        if ! ait_atomic_write_text "$dest_file" "$merged"; then
+            warn "  Could not write opencode.json — left unchanged, aitask settings not merged"
+            return 1
+        fi
         info "  Merged aitask settings into opencode.json"
     else
         warn "  Merge produced empty output — existing config unchanged"
+        return 1
     fi
 }
 
@@ -5875,7 +5918,9 @@ setup_opencode() {
             info "  Created opencode.json from seed"
         else
             info "  Existing opencode.json found — merging aitask settings..."
-            merge_opencode_settings "$seed_config" "$dest_config"
+            # A failed merge leaves the file unchanged and warns; the rest of
+            # setup does not depend on it.
+            merge_opencode_settings "$seed_config" "$dest_config" || true
         fi
     fi
 }

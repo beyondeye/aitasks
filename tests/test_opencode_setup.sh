@@ -287,8 +287,28 @@ echo "=== Test 7: JSON deep merge ==="
 if ! command -v python3 &>/dev/null; then
     echo "SKIP: python3 not available"
 else
-    SEED_JSON="$TEST_DIR/seed.json"
-    DEST_JSON="$TEST_DIR/dest.json"
+    eval "$(extract_fn "$REPO_DIR/.aitask-scripts/aitask_setup.sh" "merge_opencode_settings")"
+    info() { echo "INFO: $*"; }
+    # shellcheck disable=SC2034  # both are read by the extracted function
+    VENV_DIR="$TEST_DIR/no_venv" SETUP_LIB_DIR="$REPO_DIR/.aitask-scripts/lib"
+    MERGE_DIR="$TEST_DIR/merge"
+    DEST_JSON="$MERGE_DIR/opencode.json"
+    SEED_JSON="$TEST_DIR/opencode_config.seed.json"
+    mkdir -p "$MERGE_DIR"
+
+    # run_merge [VAR=value...] - the real function, on the two files as they are
+    run_merge() {
+        MERGE_RC=0
+        # shellcheck disable=SC2163  # the arguments are VAR=value pairs
+        MERGE_OUT="$( [[ $# -eq 0 ]] || export "$@"
+            merge_opencode_settings "$SEED_JSON" "$DEST_JSON" 2>&1 )" || MERGE_RC=$?
+    }
+    # merged_value <python expression on d>
+    merged_value() {
+        python3 -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print(ascii(eval(sys.argv[2])))' "$DEST_JSON" "$1"
+    }
 
     cat > "$SEED_JSON" <<'EOF'
 {"permission":{"bash":{"git add *":"allow","./ait git *":"allow"}},"newkey":"newvalue"}
@@ -296,28 +316,8 @@ EOF
     cat > "$DEST_JSON" <<'EOF'
 {"permission":{"bash":{"custom *":"allow","git add *":"allow"}},"existing":"preserved"}
 EOF
-
-    python3 -c "
-import json, sys
-with open(sys.argv[1]) as f: existing = json.load(f)
-with open(sys.argv[2]) as f: seed = json.load(f)
-def deep_merge(base, overlay):
-    result = dict(base)
-    for key, value in overlay.items():
-        if key not in result:
-            result[key] = value
-        elif isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = deep_merge(result[key], value)
-        elif isinstance(result[key], list) and isinstance(value, list):
-            existing_items = [str(item) for item in result[key]]
-            for item in value:
-                if str(item) not in existing_items:
-                    result[key].append(item)
-    return result
-merged = deep_merge(existing, seed)
-print(json.dumps(merged, indent=2))
-" "$DEST_JSON" "$SEED_JSON" > "$TEST_DIR/merged.json"
-    cp "$TEST_DIR/merged.json" "$DEST_JSON"
+    run_merge
+    assert_eq "The merge succeeds" "0" "$MERGE_RC"
 
     merged="$(cat "$DEST_JSON")"
     assert_contains "Existing key preserved" '"existing": "preserved"' "$merged"
@@ -326,6 +326,133 @@ print(json.dumps(merged, indent=2))
     assert_contains "Seed bash perm merged" '"./ait git *": "allow"' "$merged"
     git_add_count=$(echo "$merged" | grep -c '"git add')
     assert_eq "No duplicate git add" "1" "$git_add_count"
+
+    printf '{"n": [1.5, 1e5, 12345678901234567890123]}' > "$DEST_JSON"
+    run_merge
+    assert_eq "Ordinary numbers keep their value" \
+        "0 [1.5, 100000.0, 12345678901234567890123]" "$MERGE_RC $(merged_value 'd["n"]')"
+
+    # ASCII as Python's default encoding, without an extra locale installed.
+    ASCII_ENV=(LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0)
+    plain_seed="$(cat "$SEED_JSON")"
+    printf '{"a": "caf\303\251"}' > "$DEST_JSON"
+    printf '{"b": "caf\303\251"}' > "$SEED_JSON"
+    run_merge "${ASCII_ENV[@]}"
+    assert_eq "UTF-8 is read whatever the locale, in both files" \
+        "0 ('caf\\xe9', 'caf\\xe9')" "$MERGE_RC $(merged_value '(d["a"], d["b"])')"
+    printf '%s\n' "$plain_seed" > "$SEED_JSON"
+
+    echo '{}' > "$MERGE_DIR/real.json"
+    ln -sf real.json "$DEST_JSON"
+    run_merge
+    assert_eq "A symlinked file is merged through its link" "0 real.json newvalue" \
+        "$MERGE_RC $(readlink "$DEST_JSON") $(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["newkey"])' "$MERGE_DIR/real.json")"
+    rm "$DEST_JSON" "$MERGE_DIR/real.json"
+
+    # via/.. is elsewhere/actual, so the config that is read is the one there. The
+    # file of the same name beside opencode.json must not be the one written.
+    mkdir -p "$MERGE_DIR/elsewhere/actual/subdir"
+    ln -s elsewhere/actual/subdir "$MERGE_DIR/via"
+    for target in via/../config.json "$MERGE_DIR/via/../config.json"; do
+        echo '{"existing": "preserved"}' > "$MERGE_DIR/elsewhere/actual/config.json"
+        echo sentinel > "$MERGE_DIR/config.json"
+        ln -sf "$target" "$DEST_JSON"
+        run_merge
+        assert_eq "link to ${target#"$MERGE_DIR"}: the linked config is merged" \
+            "0 preserved newvalue" "$MERGE_RC $(merged_value 'd["existing"] + " " + d["newkey"]' | tr -d "'")"
+        assert_eq "link to ${target#"$MERGE_DIR"}: the unrelated file is untouched" \
+            "sentinel" "$(cat "$MERGE_DIR/config.json")"
+    done
+    rm -r "$MERGE_DIR"
+    mkdir "$MERGE_DIR"
+
+    # `$( )` strips the newline, so this link would resolve to config.json.
+    echo '{"existing": "preserved"}' > "$MERGE_DIR/config.json"$'\n'
+    echo sentinel > "$MERGE_DIR/config.json"
+    ln -s config.json$'\n' "$DEST_JSON"
+    run_merge
+    assert_eq "link to a name that ends in a newline: refused, the sibling is untouched" \
+        "1 sentinel" "$MERGE_RC $(cat "$MERGE_DIR/config.json")"
+    assert_contains "link to a name that ends in a newline: says so" "Could not write opencode.json" "$MERGE_OUT"
+    rm -r "$MERGE_DIR"
+    mkdir "$MERGE_DIR"
+
+    echo ""
+    echo "=== Test 8: a failed merge leaves the file alone ==="
+
+    # refused <label> <diagnostic> [VAR=value...] - the merge of the files as they
+    # are fails, says why, and changes nothing. The diagnostic is the whole reason
+    # line: the bare file name also occurs in the advice.
+    refused() {
+        local label="$1" diagnostic="$2" before
+        shift 2
+        before="$(cksum < "$DEST_JSON")"
+        run_merge "$@"
+        assert_eq "$label: fails and changes nothing" "1 $before" "$MERGE_RC $(cksum < "$DEST_JSON")"
+        assert_contains "$label: says why" "$diagnostic" "$MERGE_OUT"
+        assert_not_contains "$label: no traceback" "Traceback" "$MERGE_OUT"
+        assert_eq "$label: no temporary file is left" "opencode.json" "$(ls -A "$MERGE_DIR")"
+    }
+    # unreadable <dest|seed> <label> <content for printf %b> <reason> [VAR=value...]
+    unreadable() {
+        local which="$1" label="$2" content="$3" reason="$4" bad good
+        shift 4
+        printf '{"existing": "preserved"}' > "$DEST_JSON"
+        printf '%s\n' "$plain_seed" > "$SEED_JSON"
+        if [[ "$which" == dest ]]; then
+            bad="$DEST_JSON" good="$SEED_JSON"
+        else
+            bad="$SEED_JSON" good="$DEST_JSON"
+        fi
+        printf '%b' "$content" > "$bad"
+        refused "$which: $label" "cannot read $(basename "$bad"): $reason" "$@"
+        assert_not_contains "$which: $label: the other file is not blamed" \
+            "cannot read $(basename "$good")" "$MERGE_OUT"
+        assert_contains "$which: $label: says that the file is unchanged" "file left unchanged" "$MERGE_OUT"
+        assert_contains "$which: $label: says what to do" "re-run 'ait setup'" "$MERGE_OUT"
+    }
+
+    for which in dest seed; do
+        unreadable "$which" "malformed" '{' "Expecting property name"
+        unreadable "$which" "NaN" '{"a": NaN}' "NaN is not valid JSON"
+        unreadable "$which" "too large a number" '{"a": 1e400}' "the number 1e400 is too large"
+        unreadable "$which" "not UTF-8" '{"a": "\0377"}' "'utf-8' codec can't decode byte 0xff"
+        unreadable "$which" "not UTF-8, ASCII locale" '{"a": "\0377"}' \
+            "'utf-8' codec can't decode byte 0xff" "${ASCII_ENV[@]}"
+    done
+    unreadable dest "empty" '' "Expecting value"
+    unreadable dest "a list" '[]' "not a JSON object"
+    unreadable dest "null" 'null' "not a JSON object"
+    unreadable dest "a comment" '{"a": 1} // note' "Extra data"
+    unreadable dest "-Infinity" '{"a": -Infinity}' "-Infinity is not valid JSON"
+    unreadable dest "too large a negative number" '{"a": -1e400}' "the number -1e400 is too large"
+    unreadable dest "nested too deeply" "$(printf '%01000000d' 0 | tr 0 '[')" "nested too deeply"
+
+    # Both files load, and the merge itself is too deep. An older Python gives up
+    # while loading, which is as good.
+    python3 -c 'print("{\"a\":" * 5000 + "1" + "}" * 5000)' > "$DEST_JSON"
+    cp "$DEST_JSON" "$SEED_JSON"
+    refused "both nested" "nested too deeply"
+
+    printf '%s\n' "$plain_seed" > "$SEED_JSON"
+    echo '{"existing": "preserved"}' > "$DEST_JSON"
+    chmod a-w "$DEST_JSON"
+    if [[ ! -w "$DEST_JSON" ]]; then
+        refused "read-only file" "opencode.json is not writable"
+    fi
+    chmod u+w "$DEST_JSON"
+    ln "$DEST_JSON" "$TEST_DIR/other_name.json"
+    refused "hard-linked file" "cannot update opencode.json: it is hard-linked to another path"
+    assert_eq "hard-linked file: both names still share one file" "same" \
+        "$([[ "$DEST_JSON" -ef "$TEST_DIR/other_name.json" ]] && echo same)"
+    rm "$TEST_DIR/other_name.json"
+    run_merge
+    assert_eq "with one name left it is merged" "0" "$MERGE_RC"
+    chmod a-w "$MERGE_DIR"
+    if [[ ! -w "$MERGE_DIR" ]]; then
+        refused "read-only directory" "Could not write opencode.json"
+    fi
+    chmod u+w "$MERGE_DIR"
 fi
 
 echo ""

@@ -497,6 +497,13 @@ AGENTS="codex"
 assert_contains_re "both questions come before OpenCode's" \
     'Enable edit capture for Claude Code\?.*Enable edit capture for Codex\?.*Install OpenCode skills and config\?' "$FLAT"
 assert_eq "a broken opencode.json does not cost them" "installed installed" "$(both)"
+assert_eq "nor does it end the setup" "0" "$RC"
+assert_contains "what comes after OpenCode's setup still runs" "setup goes on" "$OUT"
+assert_contains "the broken file is named, with the reason" \
+    "cannot read opencode.json: Expecting property name" "$OUT"
+assert_contains "and said to be unchanged" "file left unchanged" "$OUT"
+assert_not_contains "without a traceback" "Traceback" "$OUT"
+assert_eq "it is unchanged" "{" "$(cat "$P/opencode.json")"
 rm -r "$META/opencode_skills" "$META/opencode_config.seed.json" "$P/opencode.json"
 
 echo "=== Codex hooks are switched off ==="
