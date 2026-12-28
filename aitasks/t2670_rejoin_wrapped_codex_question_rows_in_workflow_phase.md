@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798494284269-59a56905
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "Only the stage label can be wrong; the pane is still marked as waiting. It needs a Codex pane under about 70 columns and a run that did not record the review request. The fast profile records it, and then the label is right (checked 2026-12-28)."
+priority_verified_at: 2026-12-28 23:44
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2281
 followup_kind: upstream_defect
 created_at: 2026-12-28 22:59
-updated_at: 2026-12-28 22:59
+updated_at: 2026-12-28 23:44
 ---
 
 ## Origin
