@@ -414,8 +414,9 @@ Then Step 9 (Post-Implementation) of the task workflow: commit, archive, push of
   - `.claude/skills/aitask-sitrep/SKILL.md.j2:643 — the ">a" step 5 rule for items recovered from an interrupted review also matches follow-up items the harvest itself wrote`
   - `.claude/skills/aitask-sitrep/SKILL.md.j2:754 — the explanation of "found=0" is wrong for identity files`
   - `.aitask-scripts/lib/priority_assess.py:679 — "context" lists a task that is marked Done but not archived yet nowhere, neither as IN_FLIGHT nor as RECENT, so an assessment can miss that a blocker just finished`
-- **Follow-up after landing:** `pending <id>` judges every follow-up to answer for one task; see Change
-  Request 3. A task for it, and a note to t2525_4.
+- **Follow-up tasks created:** t2658 (plain-words freshness), t2659 (`>n` direction tier), t2660 (the two
+  rules for recognising earlier items), t2661 (`pending <id>` without a full survey, see Change
+  Request 3). The user chose no task for the `context` defect. Notes sent to t2525_4, t2590, t2584_4.
 - **Notes for sibling tasks:** Use `priority_pending.survey()` or `pending --summary` for any count or
   list of these follow-ups; never derive eligibility again. The three counts mean different things and
   are never added up. t2525_3 adds its preference line to `render`/`parse` of the stored passage.
