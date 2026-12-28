@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2281
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-27 22:16
-updated_at: 2026-12-27 22:17
+updated_at: 2026-12-28 11:56
 ---
 
 ## Goal
@@ -67,3 +68,8 @@ The user has to hand-type JSON into a one-line field, and must also tell `next`,
 ## Related
 
 - t2366 (question ids that look like JSON) and t2557 (answer length limit) change the same files but fix different defects. They are not part of this task.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T09:56:21Z status=pass attempt=1 type=human
