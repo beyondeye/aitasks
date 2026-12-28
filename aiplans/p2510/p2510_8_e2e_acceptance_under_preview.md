@@ -61,11 +61,13 @@ one slice of it. The rules every slice must respect:
 3. Final merge: refused while a child is pending; refused with a dirty root and the parent stays in flight; then the full path — sync, verify, `final-land`, `integration_landed`, cleanup, archive — and `main` holds every child's commit only now.
 4. Assert throughout: the main checkout's branch never changes; nothing reaches the target before the final merge; the parent is archived only after it.
 5. One acceptance-criterion-to-assertion table in the plan's Final Implementation Notes.
+6. **Session death during a landing** (deferred from t2510_5 by the user on 2026-12-28; the gap stays open only while the preview gate exists). Force it with files and signals, never with sleeps: stop the landing's git process while it writes (for example with a slow smudge filter), kill the session process and `final-land`, let another task take over the dead merge reservation, merge and release it. Then try to create a child, and let the old git process finish. Assert whether a child was admitted beside a completed landing, and whether both merges are intact. If the gap shows, pin it as a **known gap**; do not hide it. Read first: the inherited writer lock in t2542_1, if its experiments have run, and t2629, which has the same pattern in the gate ledger. Neither is a dependency.
 
 ## Verification
 
 - `bash tests/test_integration_e2e.sh` passes; `bash tests/run_shell_test.sh tests/test_integration_e2e.sh` reports no leftovers.
 - Negative controls: with the preview variable unset the same script's declared parent behaves as an ordinary parent (auto-archived with its last child).
+- **Acceptance criterion — session death during a landing:** the test of implementation step 6 exists, is deterministic, and states its result (gap shown or closed). The result is in the plan's Final Implementation Notes and was sent to t2510_9 with `./ait note`.
 
 ## Step 9 (Post-Implementation)
 
