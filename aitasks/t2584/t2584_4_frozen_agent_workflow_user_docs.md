@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: [t2584_3, t2584_2]
 issue_type: documentation
@@ -10,11 +12,11 @@ active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-plan_approved_at: 2026-12-28 13:00
 assigned_to: dario-e@beyond-eye.com
 anchor: 2584
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-21 22:52
-updated_at: 2026-12-28 15:26
+updated_at: 2026-12-28 16:12
 ---
 
 ## Context
@@ -102,3 +104,5 @@ edits by another session. Check `git status --short <file>` before editing.
 > Note: deferred
 
 > **✅ gate:plan_approved** run=2026-12-28T14:12:24Z status=pass attempt=2 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T14:24:14Z status=pass attempt=1 type=human
