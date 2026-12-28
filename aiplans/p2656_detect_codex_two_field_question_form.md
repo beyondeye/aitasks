@@ -147,3 +147,36 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28)
+- **Requested by user:** three concerns. (1) The cut footer accepts any text after a whole `enter to submit` and does not need the rows below it. (2) Selections with three digits cut the submit hint to `enter` and the error to `Answe`. (3) The document says the footer has one to four rows, but the error adds a fifth.
+- **Changes made:** (1) Confirmed: 12 captures still matched without their last row. After a whole submit hint, the remaining hints must now follow whole, or a one-row footer must still show its decline or cancel hint. Eleven of the 12 are rejected. The twelfth (`... | f6 to decline`, 80 columns, `esc to cancel` missing) cannot be told from a cut one-row footer. (2) Confirmed with captures of 100-option forms at 26 to 60 columns; both prefixes are accepted with the existing corroborating hints. A form with less than `enter` left stays unsupported and is documented. (3) Fixed.
+- **Files affected:** `.aitask-scripts/lib/agent_prompt_patterns.py`, `tests/codex_mcp_form_fixtures.py`, `tests/test_prompt_detection.py`, `aidocs/codeagents/codex_questions.md`
+- **Concern resolutions:** (2) fixed in "Monitor recognition"; (3) fixed in the same section.
+
+### Change Request 2 (2026-12-28)
+- **Requested by user:** confirm whether a one-field form with `option 100/100` selected is missed at 35 columns, then decide on the clipping rules.
+- **Changes made:** Confirmed with real captures at 33 to 37 columns: only 35 is missed. The decline hint fits on the first row there and is cut away with it, leaving `enter to submi` above `esc to cancel`. One exact alternative accepts that pair, with two negative controls and a captured fixture.
+- **Files affected:** `.aitask-scripts/lib/agent_prompt_patterns.py`, `tests/codex_mcp_form_fixtures.py`, `tests/test_prompt_detection.py`, `aidocs/codeagents/codex_questions.md`
+- **Concern resolutions:** fixed; the rule is stated in "Monitor recognition".
+
+### Change Request 3 (2026-12-28)
+- **Requested by user:** restrict the `enter to submi` exception to option counts with three digits on both sides.
+- **Changes made:** Confirmed: the captured 31-column `option 1/5` form without its decline row was accepted. The exception now requires three digits on both sides. Negative controls cover `1/5` and `99/100`.
+- **Files affected:** `.aitask-scripts/lib/agent_prompt_patterns.py`, `tests/test_prompt_detection.py`, `aidocs/codeagents/codex_questions.md`
+- **Concern resolutions:** fixed; the rule is stated in "Monitor recognition".
+
+## Final Implementation Notes
+
+- **Actual work done:** `codex_mcp_form` is built from named fragments and recognises the packed footer of one-field and two-field forms, the refused-submit error, and the cut first row of short panes. Fixtures hold 50 captured screens. The monitor, workflow phase, shadow approval and pane probe tests cover the two-field form; no consumer code changed.
+- **Deviations from plan:** One case was added after the plan was approved. In a tall pane under 48 columns the error row is cut with no `option N/M` prefix, and the approved pattern missed it (found live at 26, 30, 36, 40 and 44 columns). It is accepted under a numbered option only, starting with `Answer required fields` and followed by the complete submit footer. Six negative controls cover it.
+  The review rounds tightened the cut footer and added three-digit option counts (see "Post-Review Changes").
+- **Files added during implementation:** None beyond the plan.
+- **Issues encountered:** The width limit in the plan ("below 26 columns every hint is cut") was not measured. Captures at 18 to 25 columns show the longer two-field hints are cut under 26 columns for the option list and under 24 for the text field.
+- **Key decisions:** The kind name is unchanged, so no consumer needed an edit. The shared 6-row detection window was not widened, because it serves every pattern of every agent.
+- **Verification:** The old pattern matches none of the captured fixtures, and the new one matches all. Live probes in real Codex 0.179.0 panes read `waiting_codex_mcp_form` while each form was open and `active` after it closed. Every mutant of the regex guards fails a negative control. At row widths of 500 and 1000 columns the worst match time equals the old pattern's (about 5 and 19 ms, on synthetic input). The full Python suite passed (16,513 tests plus the serial part); it started before the last regex edits, so the eight test modules that use the detector were rerun on the final code.
+- **Documentation review:** `aidocs/codeagents/codex_questions.md`: level ok; claims ok; reader not run (not a beginner page); prose has one finding, em dashes used as routine connectors in older sections, left as they are because this task did not touch those passages.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/workflow_phase.py:530 — in the non-Claude branch of `phase_from_screen`, Codex question lines are read without rejoining wrapped rows, so in panes under about 70 columns the Step 8 review question wraps inside its anchor text and the phase falls back to the ledger`
