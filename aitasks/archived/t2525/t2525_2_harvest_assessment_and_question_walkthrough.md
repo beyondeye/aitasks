@@ -226,3 +226,7 @@ through the pending priority questions:
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2525_2/risk_evaluated_2026-12-28T13:17:15Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T13:18:03Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_9ed30c4ed28932bb
