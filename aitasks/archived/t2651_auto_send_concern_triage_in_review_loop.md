@@ -110,3 +110,7 @@ The usual flow is: the user types `>pc` or `>i3`, sees that some concerns ask fo
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2651/risk_evaluated_2026-12-28T17:00:49Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T17:01:24Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_47dcbee201d3b5dc
