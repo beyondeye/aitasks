@@ -55,3 +55,5 @@ Add the conventional directory only when it is not registered for another branch
 > **✅ gate:plan_approved** run=2026-12-28T09:49:19Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T09:55:48Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-28T11:15:04Z status=pass attempt=1 type=human
