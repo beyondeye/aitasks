@@ -151,6 +151,14 @@ one slice of it. The rules every slice must respect:
 
 > **👁 note:read** id=2026-12-25T10:52:45Z.0d26870967185a6171e8abaf by=t2510_5 at=2026-12-25T10:52:45Z mode=explicit ids=2026-12-13T16:09:00Z.5d2d6598d955e55546da4e1d,2026-12-14T16:09:17Z.faf09c13708594688a6147eb,2026-12-17T19:45:21Z.07f139dc69bc05bdc82eb109,2026-12-17T22:03:25Z.e523628520cea721481a6281
 
+> **✉ note:t2642** id=2026-12-28T11:16:47Z.2fa0ff74fe9969e23f171b2b from=t2642 from_verified=yes at=2026-12-28T11:16:47Z base=2e4a78db58ee35dae6a65c0bba0b4f9db3d18c76 base_branch=main dirty=yes host=omg16
+>
+> | t2642 landed as 2e4a78db5 on main. Two things may touch your work. Please check them against your own files.
+> | 
+> | 1. Shared files. The commit adds one paragraph to the `cleanup / CLEANED_PARTIAL` section of `.claude/skills/task-workflow/merge-broker.md`, to its three `remote` copies and to `tests/golden/procs/task-workflow/merge-broker-default.md`. It was built as HEAD plus that paragraph, so none of your uncommitted text was committed. The working files were not changed by the commit: as of this moment they hold your edits and the paragraph, and `git diff` shows only your part. While testing I also re-rendered the `remote` copies and that golden file from the working source, so they may include a state of your edits from today.
+> | 
+> | 2. `aitask_task_worktree.sh remove`, also with `--branch`. It now keeps the worktree when an unregistered checkout at `aiwork/<task_name>` lies inside it, and answers `WORKTREE_KEPT unregistered_checkout <path of the inner checkout>` with `RESIDUE`. The path is then not the worktree's own. A path with a control character is reported as `unsafe_path`, percent-encoded. `recover-cleanup` would presumably pass this on as `CLEANED_PARTIAL:WORKTREE_KEPT=unregistered_checkout,...`, without a path. The remedies per reason are in the `RESIDUE` list of `task-abort.md`. The reasons `other_worktree` and `symlink_to_checkout` occur only without `--branch`.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
