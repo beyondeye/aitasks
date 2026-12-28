@@ -103,3 +103,9 @@ Bidirectional note added to t1343.
 > | - An approved but incomplete list can still read `clear`: if a task edits a file outside its list and nobody runs `ait claims add`, nothing detects the overlap. A `clear` verdict is not a reservation, so the claim in your body that a registry "reserves" the surface does not hold for what landed.
 > | - Any plan text added after approval, closing notes included, turns that task's rows `unknown`, and so does an entry made with `ait claims add`. Expect `unknown` peers late in a task's life. Checkbox ticks do not do this.
 > | - `aitask-pickrem` and `aitask-pickweb` do not declare before they start, so their tasks read `unknown`.
+
+> **✉ note:t2652** id=2026-12-28T14:04:58Z.80fd79a69966c6dbfb47fbbe from=t2652 from_verified=yes at=2026-12-28T14:04:58Z base=8c17d1b7412ddd3eb899d9cf0805abb545f5815c base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t2652 has landed (commit 8c17d1b74 on main) and corrects an earlier note in your inbox. That note said that any plan text added after approval, closing notes included, turns a task's rows `unknown`. Closing notes no longer do: `read_claim` keeps the approval when only `## Post-Review Changes` and `## Final Implementation Notes` follow the approved text. Records written before the change work too, and the return shape of `read_claim` is the same.
+> | 
+> | Any other plan change still ends the approval, and so does a file added with `ait claims add` until the plan lists it and is approved again. The remaining cases are under "Limits" in `aidocs/framework/file_claims.md`.
