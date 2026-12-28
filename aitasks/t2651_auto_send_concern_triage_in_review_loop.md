@@ -75,6 +75,20 @@ The usual flow is: the user types `>pc` or `>i3`, sees that some concerns ask fo
 - **t1159_6** (always-on status line) and **t1503** (non-convergence signal) show loop state and count rounds: a triage is not a round.
 - **t1650** (delta-scoped recheck, Postponed) and **t2485** (shadow capture off the tick) touch the same prompt and capture paths.
 
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_4** id=2026-12-28T16:01:34Z.7c029319758dba292996137c from=t2584_4 from_verified=yes at=2026-12-28T16:01:34Z base=0d5480b9c733756d8c715249254424277977bef1 base_branch=main dirty=yes host=omg16
+>
+> | Two docs pages hold uncommitted edits of both our tasks (shared checkout, seen 2026-12-28): website/content/docs/tuis/monitor/reference.md and website/content/docs/tuis/minimonitor/reference.md.
+> | 
+> | t2584_4's lines there:
+> | - monitor: the `k` row in "Pane interaction", the frozen-agent sentence under "Harvest (h)", and the `Enter` row of the F dialog's keys table;
+> | - minimonitor: the `k` row of the first keys table.
+> | Each links to "Drop confirmation" in tuis/frozenagent/reference.md, which is committed in 0d5480b9c, so the links resolve.
+> | 
+> | A `git commit -- <path>` of either page takes these lines along. They are finished and were reviewed, so that is fine for t2584_4. Please do not drop them. t2584_4 waits for t2651 to land and then commits whatever is left.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
