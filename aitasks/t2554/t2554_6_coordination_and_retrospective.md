@@ -1,14 +1,14 @@
 ---
 priority: medium-high
 effort: medium
-depends: [t2554_1, t2554_2, t2554_3, t2554_4, t2554_5]
+depends: [t2554_1, t2554_2, t2554_3, t2554_4, t2554_5, t2554_7]
 issue_type: test
 status: Ready
 labels: [testing, documentation, task_workflow, concurrency]
 gates: [risk_evaluated]
 anchor: 1343
 created_at: 2026-12-16 17:02
-updated_at: 2026-12-16 17:02
+updated_at: 2026-12-28 11:22
 ---
 
 ## Context
@@ -36,6 +36,20 @@ Use t1343's read-only interface, the actual admission preflight in `.claude/skil
 3. Verify any available minimonitor and admission evidence through their existing contracts. Cross-link missing owner work without declaring it delivered. Only add a narrow read-only shadow signal if pilot feedback shows a practical need. Keep its parser and tests in step and never convert a hint into permission.
 4. Publish sample sizes per tool and operation, confirmed file coverage, declared precision and coverage, missed edit causes, false assignments, unknowns, p50/p95 overhead and the user response. Treat 99% as a hypothesis. Keep unsupported, untested and dedicated cases separate.
 5. Finish configuration, removal and coordination docs including the same-file commit hazard, comment examples and uncertainty. Reuse t1344 for finer merge questions. Recommend new lifecycle, storage or coverage work only with measured evidence and no existing owner. Leave historical annotations and broader comment cleanup separate.
+
+## Check of the live collection
+
+Edit capture for Claude Code has been on in this repository since 2026-12-28 (commit 3802b1f56). It covers Claude Code sessions started after that. Codex capture is off here until t2653 is done. If it was turned on since, include it and state the date.
+
+Do this check before writing the final report:
+
+1. **Enough data first.** Start after about a week of normal use, with at least 10 sessions, 100 recorded edits and one file edited by two sessions. These numbers are a starting proposal. If the data falls short, report the actual counts and say what cannot be concluded.
+2. **Completeness.** Compare the stored records with the finished Edit and Write calls in Claude Code's own local session logs, for sessions that started with the hook. A record keeps only the latest edit per session and file, so compare on that basis. Give every missing edit a cause, and separate the expected ones (outside the repository, a task's own worktree, a session without the hook) from real losses.
+3. **Names.** Check a sample of recorded edits against the task that the session was really working on, including sessions that switched tasks. One wrong name is a failure. Count edits listed without a task separately, by reason.
+4. **Cost and errors.** Report hook errors and refused or damaged records, and the time that the hook adds in normal work (p50 and p95).
+5. **Privacy.** Read the logs locally. Publish only counts, timings and causes. Put no file content, prompts or session ids into the repository.
+
+Keep these results apart from the scripted and scratch-project runs. A collection fault found here gets its own task.
 
 ## Destination checks
 
