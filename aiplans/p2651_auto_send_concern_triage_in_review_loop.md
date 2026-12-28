@@ -332,3 +332,107 @@ cycle is unchanged. The followed agent's pane is never written.
 
 Step 9 of the task workflow: review, commit as `feature: … (t2651)`, then gates
 and archival.
+
+## Pre-phase result (measure_ct_composer)
+
+Measured on 2026-12-28 with claude 2.1.354, codex-cli 0.179.0 (started with
+`-c tui.alternate_screen=never`, as the framework starts it) and opencode
+1.18.34, tmux 3.8a, at 60 and 44 columns, on a private tmux server that was
+closed afterwards.
+
+- Claude Code and OpenCode: `>ct` typed and not submitted reads BUSY and is
+  proved at both widths.
+- Codex: no text at all could be proved, a recheck prompt included. This release
+  draws the composer between two full-width rules, so the blank row that
+  `_codex_payload` expected below the composer is gone. Every automatic recheck
+  to a Codex shadow was held as `pre_enter_composer_unprovable`.
+- The user chose to fix this here. 38 Codex captures were recorded (the older
+  set's variants plus `triage`). Only the frame changed: content width, wrap
+  width and hyphen breaks are the same.
+
+## Change requests from the review
+
+Three concerns, each reproduced with a failing test before it was fixed:
+
+1. **A triage could go out without evidence that the shadow had read the agent.**
+   `compute_shadow_staleness` answers `False` for a shadow with no recorded read and
+   for a `nan` or `inf` stamp. `monitor_core.evidenced_read` turns such a `False` into
+   unknown. The tick filter, which also decides the toast, and the reading at
+   delivery use it. The banner and the recheck keep the plain answer.
+2. **The settings screen and the loop read a quoted `"false"` differently.** Both now
+   use `agent_launch_utils.tmux_bool_setting`: a quoted word counts as that word,
+   any other value that is not a boolean is the default.
+3. **A triage held for the same reason as an earlier recheck was not logged.** The
+   event log now records a hold per reason and kind of request. The toast is not
+   repeated, because its text would be the same.
+
+A second round raised one more, handled the same way:
+
+4. **The new-concerns toast used the stored read verdict.** That verdict is refreshed
+   every other tick and outlives failed reads, so the toast could promise a triage
+   that the delivery had just refused, or call a current review stale and leave the
+   hint out. Minimonitor now measures read recency once for each block it announces
+   (`_measure_recency`), as the full monitor does. The freshness note and the `>ct`
+   hint both use it. It is not stored: the banner, the tick and the delivery check
+   are unchanged. This applies to every announced block, also with the loop off, at
+   the cost of one tmux option read per block.
+
+A third round, on cost:
+
+5. **A settled review was scanned three more times on every tick.** Measured: five
+   `_scan_items` calls per tick against two with the setting off, under 1 ms in all.
+   `_loop_triage_round` now asks the cheap questions (round handled, review current)
+   before `costly_round`, and `costly_round` scans the block once. A settled or
+   outdated review costs the same as with the setting off, a cheap current one costs
+   one scan more. Old and new `costly_round` gave the same answer on 405,884 real and
+   randomly damaged captures. The offer path's own two scans were there before.
+
+## Final Implementation Notes
+
+- **Actual work done:** All eight steps of the plan. The armed loop sends `>ct`
+  once per costly, labelled, provably current review; `L` is unchanged;
+  `tmux.shadow_loop_auto_triage` (default on, read at each arming) turns it off.
+  Docs, skill text and goldens are updated.
+- **Deviations from plan:**
+  - Added with the user's agreement: `_codex_payload` also reads the composer
+    drawn between two rules of exactly the pane's width. The older layout still
+    works. The captures are `CODEX_RULED_FIXTURES` in
+    `tests/shadow_recheck_fixtures.py`, a separate dict because tests count the
+    names in `FIXTURES`.
+  - The withdrawal check before an Enter applies only to a triage delivery whose
+    composer is proved to hold exactly the request outside a tmux mode. Every
+    other reading keeps its own reason.
+  - `tests/test_skill_render_aitask_shadow.sh` pins the two new skill sentences.
+- **Files added during implementation:** `.aitask-scripts/lib/agent_launch_utils.py`,
+  `tests/test_settings_project_config_value_types.py` (second change request)
+- **Issues encountered:** Three of the first app tests failed because of their own
+  setup (an agent that changes while it is waiting is not proof of work, and a
+  `None` screen was replaced by the default review). One negative control was
+  missed at first: a disarm during the fresh reading is also caught by the next
+  token check. The test now also makes the review stale, which pins the order.
+  The last full Python run had one failure out of 16,589,
+  `tests/test_sitrep_tui_frozen_tab.py::AvailabilityTests::test_the_agent_is_absent`:
+  the sitrep footer was half redrawn when the test timed out. This task does not
+  change that screen, and the test passed in 10 repeats and in both earlier runs.
+  The cause was not established.
+- **Key decisions:**
+  - `costly_round` answers `None` on any doubt, because the loop acts on it
+    without the user.
+  - A triage hold remembers its round, and a tick ends the hold when that round is
+    settled, replaced or stale. A recheck's hold needs no such rule.
+  - 46 negative controls were run in scratch copies, each removing one condition
+    (freshness, label, arm-time baseline, setting gate, order of the fresh
+    reading, both withdrawal checks, hold retirement, controller effects, both
+    Codex frame rules, the change requests). Every one makes at least one
+    test fail.
+- **Documentation review:** `minimonitor/_index.md` and `workflows/shadow-agent.md`:
+  level, prose and claims ok. `minimonitor/how-to.md`, `minimonitor/reference.md`,
+  `monitor/reference.md`, `skills/aitask-shadow.md` and
+  `aidocs/framework/shadow_agent.md`: level and claims ok, prose with one finding
+  each, that only the passages this task changed were checked; left as it is, the
+  rest is unchanged by this task. Reader test not run on any page (none is at
+  beginner level).
+- **Upstream defects identified:**
+  - `.aitask-scripts/monitor/monitor_core.py:5347 — load_project_tmux_config returns None for an empty "tmux:" section in project_config.yaml, and callers such as the shadow launch call .get on it`
+  - `.aitask-scripts/monitor/monitor_core.py:5527 — spawn_shadow reads tmux.shadow_same_window with bool(), so a quoted "false" opens the shadow in the same window while the settings screen shows false`
+  - `.aitask-scripts/lib/agent_launch_utils.py:4480 — load_tmux_defaults reads tmux.prefer_tmux with bool(), so a quoted "false" turns it on while the settings screen shows false`
