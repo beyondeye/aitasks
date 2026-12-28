@@ -14,8 +14,9 @@ premise_baseline: fb33bd70abc398344eda24eb323c776f80e5d9f7 @ 2026-12-28 09:01
 file_references: [.aitask-scripts/lib/file_claims.py]
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 09:01
-updated_at: 2026-12-28 09:03
+updated_at: 2026-12-28 12:59
 ---
 
 ## Problem
@@ -77,3 +78,8 @@ These say that closing notes end the approval: `aidocs/framework/file_claims.md`
 - t2554_5 has uncommitted edits in `lib/edit_observations.py` and `aidocs/framework/file_claims.md` on 2026-12-28. Check `git status` before editing them.
 - t1343_6 refines the warning levels on the same data, and t1719's inbox tells it to expect `unknown` peers late in a task's life. Tell both with `./ait note` when this lands.
 - t2650 sends its measurements here. They show whether the cause is gone in practice.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T10:59:26Z status=pass attempt=1 type=human
