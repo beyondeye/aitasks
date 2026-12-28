@@ -10,7 +10,7 @@ file_references: [.aitask-scripts/lib/file_claims.py]
 premise_baseline: fb33bd70abc398344eda24eb323c776f80e5d9f7 @ 2026-12-28 09:01
 anchor: 1343
 created_at: 2026-12-28 09:01
-updated_at: 2026-12-28 09:01
+updated_at: 2026-12-28 09:02
 ---
 
 ## Problem
@@ -65,7 +65,7 @@ A claim stays approved when the plan is the approved plan, checkboxes aside, fol
 
 ## Docs to update
 
-These say that closing notes end the approval: `aidocs/framework/file_claims.md` ("Reading" and "Limits"), `website/content/docs/commands/claims.md`, and the minimonitor pages `how-to.md` and `reference.md`. State that `ait claims add` still turns the mark to `?`. The comments in `.aitask-scripts/monitor/claims_dialog.py` list the causes of `approval_unverified`.
+These say that closing notes end the approval: `aidocs/framework/file_claims.md` ("Reading" and "Limits"), `website/content/docs/commands/claims.md`, and the minimonitor pages `how-to.md` and `reference.md`. Keep what they say about `ait claims add`: arrows stay, and an empty mark becomes `?`. The comments in `.aitask-scripts/monitor/claims_dialog.py` list the causes of `approval_unverified`.
 
 ## Coordination
 
