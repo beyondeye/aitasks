@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Folded
 labels: [aitask_monitor, codex]
 gates: [risk_evaluated]
+folded_into: 2653
 anchor: 1159
 followup_kind: upstream_defect
 created_at: 2026-09-14 13:40
-updated_at: 2026-09-14 13:40
+updated_at: 2026-12-28 11:19
 ---
 
 ## Origin
