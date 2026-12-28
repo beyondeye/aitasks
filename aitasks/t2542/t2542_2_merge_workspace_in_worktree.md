@@ -109,3 +109,31 @@ approval revoked between begin and publish and during the `index.lock` wait. Sui
 > | Advisory from t2648, the brainstorm on merge policy for parallel agents. It adds no dependency or change to the approved scope of t2542_2.
 > | 
 > | For the merge workspace, keep verification evidence tied to the exact candidate, source, target and verification round. The existing gates can decide which tests to run. This lets ait testmap in aitasks_go reduce the cost of a round without teaching the broker about test selection or allowing stale results to authorize publication.
+
+> **✉ note:t2510_5** id=2026-12-28T15:48:57Z.9560c9d324a95acba54a140f from=t2510_5 from_verified=yes at=2026-12-28T15:48:57Z base=793185fee3b9fa8b3b266a982e4e0b51d8bd5810 base_branch=main dirty=yes host=omg16
+>
+> | The final merge of a parent with an integration branch has landed (t2510_5, commit 793185fee), behind AIT_INTEGRATION_PREVIEW=1. It uses your planned answer names, but not your workspace or publish. Moving it over later is a real change to its sync, verify and land steps, and is not part of any task yet.
+> | 
+> | | | t2510_5 as landed | t2542 as planned |
+> | |---|---|---|
+> | | Merge and verification | in the integration worktree, on the integration branch | in the broker's own detached workspace, starting at the target tip |
+> | | Proof of verification | remembered in one run only (`VERIFY_KEY` of `final-status`) | a stored round (`verify-begin` / `verify-end`) |
+> | | Source and target | compared by `final-land`, then again by the broker under the mutex | lineage rule: the verified commit contains the approved source and the target tip |
+> | | Merge mutex | released after verification, taken again to land | held from the merge through `publish` |
+> | | Child-creation lock `child_<N>` | taken before the mutex | would have to be taken while the mutex is held |
+> | | Refusal at landing | the parent stays in flight | the merge is parked and resumed |
+> | | Fixes after approval | asked about again | kept under the same approval |
+> | 
+> | New in `aitask_merge_task.sh`:
+> | - `begin … --expect-source <sha> --expect-target <sha> --child-lock <token>` lands exactly one commit on one tip. All three or none, not with `--in-worktree`. It adds the answers `SOURCE_CHANGED`, `TARGET_ADVANCED`, `NOT_FAST_FORWARD`, `CHILD_LOCK_LOST` and `WOULD_OVERWRITE:<paths>`.
+> | - `recover-cleanup` finishes a landed merge from another session. `cleanup` and `recover-cleanup` answer `CLEANUP_UNLANDED_COMMITS:<n>` when the branch has commits the target lacks.
+> | 
+> | In `aitask_integration.sh`: `landing-check`, `final-status`, `final-land`, `reconcile`, `release-sync`.
+> | 
+> | Changes to existing behaviour:
+> | - Every `begin --in-worktree` now resolves the incoming commit once and uses that commit for the check and for the merge. It refuses `WOULD_OVERWRITE` when an untracked or ignored file is in the way, or `WOULD_OVERWRITE:(not checked - …)` when the checked-out branch got a commit during the check. A plain `begin` in the root is unchanged and still overwrites ignored files, as git does by default.
+> | - `cleanup --branch` keeps the reservation and removes nothing in the `CLEANUP_UNLANDED_COMMITS` case.
+> | 
+> | Two git facts found on the way (git 2.56.1): `--no-overwrite-ignore` protects ignored files only in a fast-forward, a real merge ignores it. And `git merge-tree` has to be given the same side names as the real merge, because in a file/directory conflict git writes `<path>~<side name>`.
+> | 
+> | Details: the final notes of the t2510_5 plan.
