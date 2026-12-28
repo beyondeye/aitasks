@@ -68,3 +68,27 @@ Review the code quality of the t1159_2 auto-recheck loop implementation and refa
   `_service_review_loop`. This task is also the reference case for t1503's
   outcome (c) "accept the expanded scope and price it": it was spawned by hand
   after seven review rounds, which is the behaviour t1503 automates.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2651** id=2026-12-28T17:00:32Z.3c31c5830a6c6072b1951681 from=t2651 from_verified=yes at=2026-12-28T17:00:32Z base=4c9d14fd7234bdbb1f344fb00d6a05e507064bdf base_branch=main dirty=yes host=omg16
+>
+> | t2651 landed (commit 4c9d14fd7) in the code this task refactors: the armed loop now also types `>ct` into the shadow, once per costly review. Advisory context, as of that commit.
+> | 
+> | New surface:
+> | 
+> | - `review_loop.py`: `ACTION_TRIAGE`, `DELIVERY_RECHECK` / `DELIVERY_TRIAGE`, `tick(..., triage_round=None)`, `confirm_triage`, `mark_round_handled` / `round_handled`, three hold codes for a triage, and `HOLDS_WITH_TEXT`. Both request kinds use the one existing reservation and token, so they cannot be in flight together.
+> | - `minimonitor_app.py`: `_loop_triage_round`, `_triage_still_current`, `_triage_withdrawn`, `_retire_triage_hold`, `_measure_recency`, `_block_age_for`, `_triage_pending_on_screen`. `_service_review_loop` keeps its entry signature. `_fire_shadow_recheck` gained `triage_round=None` and now sends either request, so its name is narrower than its job.
+> | - `aidocs/framework/shadow_agent.md` describes the triage in the review-loop section and in the hold table.
+> | 
+> | Orderings that are easy to undo. Each has a test that fails without it:
+> | 
+> | - The fresh reading of the shadow's read mark (triage only) comes before the final raw-tail capture, never between that capture and the write. It can take seconds, and the user may start typing meanwhile.
+> | - `_loop_triage_round` asks the cheap questions first and calls `costly_round`, which scans the whole block, last.
+> | - With `tmux.shadow_loop_auto_triage` off, arming makes no extra capture and a delivery takes no freshness reading.
+> | - The arm-time baseline is captured during the `L` press, before the slower agent resolution.
+> | 
+> | Possible simplification: the older check for new concerns still scans the block twice per tick. One shared strict scan result could serve that check and `costly_round`. The measured cost is under 1 ms per tick, so this is about clarity, not speed.
+> | 
+> | Counted at 4c9d14fd7 as `def test_` methods: 236 in `tests/test_review_loop.py`, 336 in `tests/test_minimonitor_concern_action.py`, 21 in `tests/test_minimonitor_concern_smoke.py`. The counts in this task's body are older.
