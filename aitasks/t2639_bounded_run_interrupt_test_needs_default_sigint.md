@@ -4,6 +4,8 @@ priority_changed_at: 1798132327416-5bbc49ea
 priority_reasons: [edge_case]
 priority_explanation: "Only fails when the suite is started in the background; the tested code is fine."
 priority_verified_at: 2026-12-24 19:12
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -44,3 +46,5 @@ Compare with the handler that was in place before the call instead of with `defa
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-27T11:07:43Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T09:38:28Z status=pass attempt=1 type=human
