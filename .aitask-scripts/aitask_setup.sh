@@ -891,6 +891,10 @@ CODEX_QUESTIONS_ACTION=""
 CODEX_QUESTIONS_OPTOUT_FAILED=0
 CODEX_QUESTIONS_DECISION_WRITTEN=0
 
+# 1 once the user accepted the Codex setup in this run. Set by setup_codex_cli,
+# read by offer_edit_capture: Codex is asked about only when its setup ran.
+CODEX_SETUP_ACCEPTED=0
+
 # The dependency follows the registration, EXCEPT in a run that asked to opt
 # out: a removal that failed leaves the table in place, and installing `mcp`
 # then would act on the very registration the user just declined.
@@ -4269,22 +4273,31 @@ _edit_capture_render() {
 # That policy is the user's, so it is only reported. <python> <project> <agent>
 _edit_capture_disabled() {
     [[ "$(PYTHONDONTWRITEBYTECODE=1 "$1" "$SETUP_LIB_DIR/$3_edit_hook.py" status "$2")" == "disabled" ]] || return 1
-    if [[ "$3" == "codex" ]]; then
+    _edit_capture_explain_disabled "$3"
+}
+
+# What it takes to record while hooks are off. For Codex, removing the setting is
+# not enough: each user must also accept the hook. <agent>
+_edit_capture_explain_disabled() {
+    if [[ "$1" == "codex" ]]; then
         warn "Nothing is recorded yet: hooks = false is set under [features] in this project's .codex/config.toml."
+        info "Recording needs two things: that setting removed, and then the hook accepted"
+        info "in Codex by each user."
     else
         warn "Nothing is recorded yet: disableAllHooks is set in this project's .claude settings."
+        info "Edits are recorded once that setting is removed."
     fi
-    info "Edits are recorded once that setting is removed."
 }
 
 # --- `ait setup --with-edit-capture | --no-edit-capture | --edit-capture-status` ---
 # --- and the same three flags for Codex: --with-codex-edit-capture and so on ---
 # The opt-in PostToolUse hook behind `ait who-edits`. The full setup offers it for
-# Claude Code through offer_edit_capture. lib/<agent>_edit_hook.py decides what may
+# each agent through offer_edit_capture. lib/<agent>_edit_hook.py decides what may
 # be touched: only an entry equal to the shipped one. This function only writes its
 # result, and leaves the change uncommitted: the file is shared, so the user
 # reviews it. With "full" as second argument the caller is the full setup, which
-# asks about committing its framework files, this one included, at the end.
+# asks about each agent itself, and about committing its framework files, this one
+# included, at the end.
 #   setup_edit_capture <action> [full|""] [claude|codex]
 #   exit 0 done / nothing to do, 1 refused or failed (file unchanged)
 setup_edit_capture() {
@@ -4369,7 +4382,7 @@ setup_edit_capture() {
         fi
         info "The records stay on this machine, in .aitask-gates/. Read them with:"
         info "  ait who-edits -- <path>"
-        if [[ "$agent" == "claude" && -f "$project_dir/.codex/config.toml" ]]; then
+        if [[ "$agent" == "claude" && "$caller" != "full" && -f "$project_dir/.codex/config.toml" ]]; then
             info "For Codex sessions as well: ait setup --with-codex-edit-capture"
         fi
     else
@@ -4385,39 +4398,78 @@ setup_edit_capture() {
     return 0
 }
 
-# The full setup's own question for edit capture, after the session hook's. A
-# separate consent with the opposite default: it records what sessions do and
-# slows every edit, so no answer, or no terminal, means No. The answer is not
-# remembered. Skipped when there is nothing to ask: installed, or settings that
-# setup may not touch.
+# The full setup's questions for edit capture, one for each agent. A separate
+# consent from the session hook's, with the opposite default: it records what
+# sessions do and slows edits, so no answer, or no terminal, means No. The answers
+# are not remembered. Runs after setup_codex_agent, which creates the Codex config.
+# An agent is not asked about when its hook is installed, when setup may not touch
+# its settings, or, for Codex, when its setup did not run. One agent's failure must
+# not cost the user the other's question.
 offer_edit_capture() {
-    local status answer=""
-    # Subshells: the helper's sourced libraries stay out of the rest of setup.
-    status="$(setup_edit_capture status 2>/dev/null)" || status="unknown"
-    case "$status" in
-        installed) info "Edit capture for ait who-edits already installed"; return 0 ;;
-        disabled)  info "Edit capture for ait who-edits already installed (disableAllHooks is set)"; return 0 ;;
-        missing)   ;;
-        *)         warn "Edit capture for ait who-edits not offered ($status)"; return 0 ;;
-    esac
-    if [[ ! -t 0 ]]; then
-        info "(non-interactive: edit capture for ait who-edits not enabled; add it with 'ait setup --with-edit-capture')"
-        return 0
-    fi
+    local agent name flag status answer
+    local -a asking=()
+    for agent in claude codex; do
+        name="Claude Code" flag="--with-edit-capture"
+        if [[ "$agent" == "codex" ]]; then
+            [[ "$CODEX_SETUP_ACCEPTED" == "1" ]] || continue
+            name="Codex" flag="--with-codex-edit-capture"
+        fi
+        # Subshells here and below: the helper's sourced libraries stay out of the
+        # rest of setup.
+        status="$(setup_edit_capture status "" "$agent" 2>/dev/null)" || status="unknown"
+        if [[ "$agent" == "codex" && "$status" == "missing" && ! -f "$SCRIPT_DIR/../.codex/config.toml" ]]; then
+            status="there is no .codex/config.toml"
+        fi
+        case "$status" in
+            installed)
+                info "Edit capture for $name already installed"
+                if [[ "$agent" == "codex" ]]; then
+                    info "  It records the edits of users who accepted the hook in Codex."
+                fi ;;
+            disabled)
+                info "Edit capture for $name already installed"
+                _edit_capture_explain_disabled "$agent" ;;
+            missing)
+                if [[ -t 0 ]]; then
+                    asking+=("$agent")
+                else
+                    info "(non-interactive: edit capture for $name not enabled; add it with 'ait setup $flag')"
+                fi ;;
+            *)
+                warn "Edit capture for $name not offered ($status)" ;;
+        esac
+    done
+    [[ ${#asking[@]} -gt 0 ]] || return 0
+
     echo ""
-    info "aitasks can record which Claude Code session edits which file, so that"
-    info "'ait who-edits -- <path>' can tell you whom to ask about a changed file."
+    info "Optional: edit capture. It records which agent session edits which file, so"
+    info "that 'ait who-edits -- <path>' can tell you whom to ask about a changed file."
     info "  Recorded: file path, tool, time, session, machine name, process and task."
     info "            No file content. Records stay on this machine, in .aitask-gates/."
-    info "  Cost:     about 0.2 seconds for each Edit or Write."
-    info "  Scope:    .claude/settings.json, so everyone who uses this project."
-    echo ""
-    printf "  Enable edit capture for ait who-edits? [y/N] "
-    read -r answer || answer=""
-    case "$answer" in
-        [Yy]*) ( setup_edit_capture install full ) ;;
-        *) info "Skipped edit capture. Add it later with 'ait setup --with-edit-capture'." ;;
-    esac
+    info "  Scope:    a hook in the project's shared settings, so it applies to everyone"
+    info "            who uses this project."
+    for agent in "${asking[@]}"; do
+        echo ""
+        if [[ "$agent" == "codex" ]]; then
+            name="Codex" flag="--with-codex-edit-capture"
+            info "Codex: changes .codex/config.toml. Codex records nothing until you accept the"
+            info "  hook. The next time it starts in this project, it stops at \"Hooks need"
+            info "  review\" and waits for your answer, also when the framework starts it."
+            info "  Everyone who uses this project gets that question."
+        else
+            name="Claude Code" flag="--with-edit-capture"
+            info "Claude Code: changes .claude/settings.json. Adds about 0.2 seconds to each"
+            info "  Edit or Write."
+        fi
+        answer=""
+        printf "  Enable edit capture for %s? [y/N] " "$name"
+        read -r answer || answer=""
+        case "$answer" in
+            [Yy]*) ( setup_edit_capture install full "$agent" ) || true ;;
+            *) info "Skipped edit capture for $name. Add it later with 'ait setup $flag'." ;;
+        esac
+    done
+    return 0
 }
 
 # --- Claude Code setup (settings, permissions) ---
@@ -5510,6 +5562,18 @@ refresh_codex_rendered_entries() {
     return 0
 }
 
+# A write of the Codex setup failed: <status> <what could not be written>. Returns
+# that status, which ends the whole setup, so its later edit capture step is never
+# reached. Claude Code does not depend on the failure: ask about it here. The local
+# 0 leaves Codex out, because its setup is incomplete.
+_codex_setup_failed() {
+    local CODEX_SETUP_ACCEPTED=0
+    offer_edit_capture || true
+    warn "Setup stops here: $2 could not be written."
+    info "Changed settings files are not committed. Fix the error above, then run 'ait setup' again."
+    return "$1"
+}
+
 # --- Codex CLI setup (skills + config + instructions) ---
 setup_codex_cli() {
     local project_dir="$SCRIPT_DIR/.."
@@ -5554,6 +5618,7 @@ setup_codex_cli() {
             return
             ;;
     esac
+    CODEX_SETUP_ACCEPTED=1
 
     # The question-server decision comes before anything is installed, so all
     # of this step's questions are asked up front.
@@ -5563,10 +5628,11 @@ setup_codex_cli() {
         resolve_codex_questions_action "$dest_config"
     fi
 
-    # 1. Copy skill wrappers
-    mkdir -p "$dest_skills"
-    local installed=0
+    # 1. Copy skill wrappers. The first failed write stops the copying.
+    local installed=0 copy_rc=0
+    mkdir -p "$dest_skills" || copy_rc=$?
     for skill_dir in "$staging_skills"/aitask-*/; do
+        (( copy_rc == 0 )) || break
         [[ -d "$skill_dir" ]] || continue
         local skill_name
         skill_name="$(basename "$skill_dir")"
@@ -5574,8 +5640,8 @@ setup_codex_cli() {
         # whole, from the release manifest, by sync_codex_headless_prerenders
         # (t2365). A SKILL.md-only copy here would half-install it.
         [[ "$skill_name" == *- ]] && continue
-        mkdir -p "$dest_skills/$skill_name"
-        cp "$skill_dir/SKILL.md" "$dest_skills/$skill_name/SKILL.md"
+        mkdir -p "$dest_skills/$skill_name" || { copy_rc=$?; break; }
+        cp "$skill_dir/SKILL.md" "$dest_skills/$skill_name/SKILL.md" || { copy_rc=$?; break; }
         installed=$((installed + 1))
     done
     # Shared helper docs (codex). With a release manifest the tool mapping is one
@@ -5585,12 +5651,15 @@ setup_codex_cli() {
     # there) must not fall back to writing over a shipped file (t2365).
     local hp_rc=0
     ait_headless_stored_manifest "$project_dir" >/dev/null || hp_rc=$?
-    if (( hp_rc == 1 )); then
+    if (( copy_rc == 0 && hp_rc == 1 )); then
         for doc in codex_tool_mapping.md; do
             if [[ -f "$staging_skills/$doc" ]]; then
-                cp "$staging_skills/$doc" "$dest_skills/$doc"
+                cp "$staging_skills/$doc" "$dest_skills/$doc" || copy_rc=$?
             fi
         done
+    fi
+    if (( copy_rc != 0 )); then
+        _codex_setup_failed "$copy_rc" "the Codex skill wrappers in .agents/skills/" || return $?
     fi
     success "  Installed $installed unified skill wrappers to .agents/skills/"
 
@@ -5598,9 +5667,20 @@ setup_codex_cli() {
     local content
     content="$(assemble_aitasks_instructions "$project_dir" "codex")" || true
     if [[ -n "$content" ]]; then
-        mkdir -p "$dest_codex"
+        mkdir -p "$dest_codex" || { _codex_setup_failed $? ".codex/" || return $?; }
         local dest_instructions="$dest_codex/instructions.md"
-        insert_aitasks_instructions "$dest_instructions" "$content"
+        # A subshell with its own errexit: `insert … || write_rc=$?` would switch
+        # off the writer's stop at its first error, and a failed rewrite could
+        # then replace the file with an empty one.
+        local write_rc=0 errexit_was=off
+        [[ $- != *e* ]] || errexit_was=on
+        set +e
+        ( set -e; insert_aitasks_instructions "$dest_instructions" "$content" )
+        write_rc=$?
+        [[ "$errexit_was" == off ]] || set -e
+        if (( write_rc != 0 )); then
+            _codex_setup_failed "$write_rc" ".codex/instructions.md" || return $?
+        fi
         info "  Installed .codex/instructions.md (with aitasks markers)"
     fi
 
@@ -5650,7 +5730,7 @@ setup_codex_cli() {
     # 4. Merge rules/default.rules seed
     local seed_rules="$project_dir/aitasks/metadata/codex_rules.default.rules"
     if [[ -f "$seed_rules" ]]; then
-        mkdir -p "$dest_codex/rules"
+        mkdir -p "$dest_codex/rules" || { _codex_setup_failed $? ".codex/rules/" || return $?; }
         # A failed write leaves the file unchanged and warns; the rest of the
         # Codex step does not depend on it.
         merge_codex_rules "$seed_rules" "$dest_codex/rules/default.rules" || true
@@ -5815,7 +5895,12 @@ setup_code_agents() {
     # and a hook problem must never abort the rest of the setup.
     setup_claude_hooks || true
 
-    # A separate consent, default No. Non-fatal for the same reason.
+    # Other agents: only set up if their CLI is installed
+    setup_codex_agent
+
+    # After Codex, whose setup creates the config that its hook goes into. Before
+    # everything the hooks do not need (the instruction files, OpenCode): a failure
+    # there must not cost the user these questions. Non-fatal, like the session hook.
     offer_edit_capture || true
 
     # AGENTS.md is a cross-agent convention (codex reads it at repo root;
@@ -5830,9 +5915,6 @@ setup_code_agents() {
     # setup_data_branch Step 8 is what makes that guard -- and the refresh --
     # reachable on re-runs and in legacy mode (t1612).
     update_claudemd_git_section "$project_dir"
-
-    # Other agents: only set up if their CLI is installed
-    setup_codex_agent
 
     if _is_agent_installed opencode; then
         echo ""
@@ -7497,15 +7579,16 @@ Options:
   --with-edit-capture
                 Only add the opt-in Claude Code hook that records which session
                 edited which file, for 'ait who-edits'; skips every other step.
-                Changes .claude/settings.json and does not commit it. A full
-                setup in a terminal asks about this hook too (default: No)
+                Changes .claude/settings.json and does not commit it
   --no-edit-capture
                 Only remove that hook; recorded edits are kept
   --edit-capture-status
                 Only print whether it is installed; writes nothing
   --with-codex-edit-capture, --no-codex-edit-capture, --codex-edit-capture-status
                 The same three for Codex, in .codex/config.toml. Codex asks you
-                to review the hook before it runs it
+                to review the hook before it runs it.
+                A full setup in a terminal asks about edit capture for each
+                agent (default: No), for Codex only when the Codex setup ran
   --local-engine <path>
                 Install this ait-testmap binary as the test map engine (it must
                 report exactly this framework's version) instead of downloading

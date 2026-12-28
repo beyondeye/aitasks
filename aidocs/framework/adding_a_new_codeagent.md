@@ -1423,9 +1423,16 @@ if _is_agent_installed opencode; then
 fi
 ```
 
-Add an analogous block for the new agent. Order is not significant, but
-`prune_retired_skills` runs after all agents, so keep the new block above
-it. (Codex's block is wrapped in `setup_codex_agent`, which also runs the
+Add an analogous block for the new agent. Two calls fix its position:
+
+- `offer_edit_capture` asks about edit capture for Claude Code and Codex. It
+  runs directly after the setup of the agents it covers, because their settings
+  files must exist by then. If the new agent supports edit capture, put its
+  block above that call. Otherwise put it below: a setup that fails can end the
+  whole run, and must not cost the user those questions.
+- `prune_retired_skills` runs after all agents, so keep the new block above it.
+
+(Codex's block is wrapped in `setup_codex_agent`, which also runs the
 `codex_questions_without_codex_setup` fallback when codex is absent.)
 
 ### 17e. Helper-doc copy-loop tuple

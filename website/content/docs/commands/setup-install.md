@@ -44,7 +44,7 @@ Run `ait setup --help` for the full option list, including the opt-in dependency
 8. **Global shim** — Installs `ait` shim at `~/.local/bin/ait` that finds the nearest project-local `ait` dispatcher by walking up the directory tree. Warns if `~/.local/bin` is not in PATH
 9. **Claude Code permissions** — Shows the recommended permission entries, then prompts Y/n to install them into `.claude/settings.local.json`. If settings already exist, merges permissions (union of allow-lists)
 10. **Session hook** — Its own Y/n prompt, separate from the permissions one: installs a SessionStart hook that records each agent's session id so a frozen agent can be restored. `ait setup --hooks-only` runs this step alone. See [Session Hooks](#session-hooks)
-11. **Edit capture** — Its own y/N prompt, default No: adds a hook that records which Claude Code session edited which file, for `ait who-edits`. See [Edit capture](#edit-capture)
+11. **Edit capture** — A separate y/N prompt for Claude Code and for Codex, default No: adds a hook that records which session edited which file, for `ait who-edits`. See [Edit capture](#edit-capture)
 12. **Per-user root** — Moves a `~/.aitask/` directory into `~/.aitasks/` and leaves `~/.aitask` behind as a symlink to it. See [Per-user root](#per-user-root)
 13. **Version check** — Compares local version against latest GitHub release and suggests update if newer
 
@@ -92,23 +92,24 @@ The hook only helps Claude Code agents **started after** it is installed. An age
 
 #### Edit capture
 
-A second, optional Claude Code hook records which session edited which file, for `ait who-edits`. It adds about 0.2 seconds to each edit and applies to everyone who uses the project. Setup asks about it after the session hook, unless it is already installed. The default is No, also for a run without a terminal, and a No is asked again next time. You can also manage it directly:
+A second, optional hook records which agent session edited which file, for `ait who-edits`. Claude Code and Codex each have their own hook, and setup asks about each one separately, after the Codex part of setup. The default is No. A Yes adds that agent's hook at once. Setup includes the changed file when it asks about committing framework files, unless you already had uncommitted changes in it. A hook applies to everyone who uses the project.
+
+- **Claude Code:** the hook goes into `.claude/settings.json` and adds about 0.2 seconds to each edit.
+- **Codex:** the hook goes into `.codex/config.toml`. Setup asks only after you accept "Install Codex CLI skills and config?". Codex records nothing until you accept the hook in Codex itself: its next start in the project waits at "Hooks need review" for your answer, also when the framework starts it.
+
+Setup does not ask about a hook that is already installed, and it asks again next time after a No. A run without a terminal adds neither hook. If setup cannot safely change one agent's settings, it says why and still asks about the other agent.
+
+You can also manage each hook directly:
 
 ```bash
-ait setup --with-edit-capture      # add it
-ait setup --edit-capture-status    # is it installed? writes nothing
-ait setup --no-edit-capture        # remove it
-```
+ait setup --with-edit-capture            # Claude Code: add it
+ait setup --edit-capture-status          # is it installed? writes nothing
+ait setup --no-edit-capture              # remove it
 
-For Codex there is a separate hook with its own flags. The full `ait setup` does not ask about it:
-
-```bash
-ait setup --with-codex-edit-capture
+ait setup --with-codex-edit-capture      # the same for Codex
 ait setup --codex-edit-capture-status
 ait setup --no-codex-edit-capture
 ```
-
-It goes into `.codex/config.toml`, and Codex runs it only after you accept it. Its next start in the project waits at "Hooks need review" for your answer.
 
 Each flag runs alone and skips every other setup step. See [Who Edits]({{< relref "/docs/commands/who-edits#turn-edit-capture-on-or-off" >}}) for what is recorded.
 

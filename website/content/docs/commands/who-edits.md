@@ -56,7 +56,7 @@ The answer is advice. It blocks nothing, and it never gives permission to stage,
 |---|---|---|---|
 | Recorded | `Edit`, `Write` | `apply_patch`: add, change, delete and move, several files at once | Not supported |
 | Checked live with | 2.1.354 | 0.179.0 | |
-| Turned on by | `ait setup --with-edit-capture`, or the question in `ait setup` | `ait setup --with-codex-edit-capture`, then accept the hook in Codex | |
+| Turned on by | The question in `ait setup`, or `ait setup --with-edit-capture` | The question in `ait setup`, or `ait setup --with-codex-edit-capture`. Then accept the hook in Codex | |
 | Time added to an edit, measured live | About 0.2 seconds | Not measured | |
 | Run time of the hook alone, measured offline | | Up to about 0.2 seconds for one file, 0.4 seconds for 50 files | |
 
@@ -66,9 +66,17 @@ OpenCode sessions normally share one background process, so an edit cannot be ma
 
 Capture is off until you turn it on, for each agent separately. To turn it off for one session only, start the agent with `AIT_EDIT_CAPTURE=0` in its environment.
 
-### Claude Code
+When you run `ait setup` in a terminal, it asks "Enable edit capture for Claude Code?" and "Enable edit capture for Codex?", right after the Codex part of setup. Each question has its own answer, and the default is No. A Yes adds that agent's hook at once.
 
-When you run `ait setup` in a terminal and the hook is missing, it asks "Enable edit capture for ait who-edits?", right after the session hook question. The default is No, and a run without a terminal never adds the hook. The answer is not remembered, so the next `ait setup` asks again. These commands change only the hook and skip every other setup step:
+- Setup skips the question for a hook that is already installed.
+- It asks about Codex only when you accepted "Install Codex CLI skills and config?" in the same run.
+- If it cannot safely change one agent's settings, it says why and still asks about the other agent.
+- A run without a terminal adds neither hook.
+- A No is not remembered, so the next `ait setup` asks again.
+
+Each hook goes into a file that a project normally commits, so the choice applies to everyone who uses the project. A full `ait setup` includes the file when it asks about committing framework files. If the file already had uncommitted changes, setup leaves it for you to commit. The commands below change only the hook, skip every other setup step and never commit.
+
+### Claude Code
 
 ```bash
 ait setup --with-edit-capture      # add the hook
@@ -76,7 +84,7 @@ ait setup --edit-capture-status    # installed, missing, disabled, ambiguous or 
 ait setup --no-edit-capture        # remove it; recorded edits are kept
 ```
 
-The hook goes into `.claude/settings.json`, which a project normally commits, so the choice applies to everyone who uses the project. The three commands above never commit it; a full `ait setup` includes it when it asks about committing framework files. Claude Code sessions started afterwards use the hook.
+The hook goes into `.claude/settings.json`. Claude Code sessions started afterwards use it.
 
 The status is `disabled` when the hook is installed but `disableAllHooks` is set. Nothing is recorded until that setting is removed.
 
@@ -90,11 +98,11 @@ ait setup --codex-edit-capture-status    # the same status words as above
 ait setup --no-codex-edit-capture        # remove it; recorded edits are kept
 ```
 
-The hook goes into `.codex/config.toml`, which is normally committed too. The file must exist already; a full `ait setup` with Codex installed creates it.
+The hook goes into `.codex/config.toml`. The file must exist already; a full `ait setup` with Codex installed creates it.
 
 Codex runs the hook only after you accept it. The next time Codex starts in the project, it shows "Hooks need review" and waits for your answer. An agent that the framework started waits there too, and everyone who uses the project gets the question. Choose *Review hooks* to look at the hook first. Nothing is recorded until you accept it. If you continue without accepting, you can manage the hook later with `/hooks` in Codex. The status `installed` means only that the entry is in the file. Setup cannot see whether you accepted it.
 
-The status is `disabled` when the project's file sets `hooks = false` under `[features]`. Setup never reads or changes your own Codex folder.
+The status is `disabled` when the project's file sets `hooks = false` under `[features]`. Recording then needs two things: that setting removed, and the hook accepted in Codex by each user. Setup never reads or changes your own Codex folder.
 
 These commands add and remove only the lines of the hook, so your comments and other settings stay. They leave the file alone if the entry was changed, if `.codex/hooks.json` runs the same script, or if a link leads from `.codex` or one of these files to a place outside the project.
 

@@ -3,7 +3,9 @@
 # and `--edit-capture-status`, through the real script in a scratch project.
 #
 # The rule under test: only an entry equal to the shipped one is ours. Anything
-# else that names the script is refused with its position, byte for byte.
+# else that names the script is refused with its position, byte for byte. The full
+# setup's question is tested here without Codex;
+# test_codex_edit_capture_setup.sh covers both agents together.
 #
 # Run: bash tests/test_edit_capture_setup.sh
 
@@ -213,12 +215,14 @@ assert_eq "the installed command runs silently" "0 " "$RC $OUT"
 assert_eq "and records the edit" "1" "$(records)"
 
 echo "=== the question in the full setup ==="
-QUESTION="Enable edit capture for ait who-edits? [y/N]"
-# The two hook steps in the order setup_code_agents runs them, without the rest.
+QUESTION="Enable edit capture for Claude Code? [y/N]"
+CODEX_QUESTION="Enable edit capture for Codex?"
+# The whole agent step of the full setup, on a machine without Codex and OpenCode.
 cat >"$RUN_TMPDIR/hooks.sh" <<'SH'
 . "$1/.aitask-scripts/aitask_setup.sh" --source-only
 set -euo pipefail
-eval "$(declare -f setup_code_agents | sed -n '/setup_claude_hooks/p;/offer_edit_capture/p')"
+_is_agent_installed() { return 1; }
+setup_code_agents
 echo "setup goes on"
 SH
 # ask <answers> - at a terminal; ask "" - without one
@@ -241,6 +245,7 @@ echo '{}' >"$S"
 ask "n,y"
 assert_contains_re "asked after the session hook" \
     'Install the session hook.*Enable edit capture' "$(tr '\n' ' ' <<<"$OUT")"
+assert_not_contains "without Codex: not asked about Codex" "$CODEX_QUESTION" "$OUT"
 assert_eq "a No to the session hook and a Yes here are separate" "0 installed false" \
     "$RC $(status) $(json '"SessionStart" in d["hooks"]')"
 for text in "No file content" "0.2 seconds" "everyone who uses this project" "setup goes on"; do
@@ -263,6 +268,8 @@ ask "n,y"
 assert_eq "accepted while hooks are off" "0 disabled" "$RC $(status)"
 assert_contains "the question's route says so" "disableAllHooks is set" "$OUT"
 assert_not_contains "and promises no recording" "started from now on record" "$OUT"
+ask "n"
+assert_contains "a rerun says so too" "disableAllHooks is set" "$OUT"
 rm "$P/.claude/settings.local.json"
 entry 'e["timeout"] = 60'
 before="$(sum)"
@@ -270,6 +277,16 @@ ask "n"
 assert_not_contains "a changed entry: not asked" "$QUESTION" "$OUT"
 assert_contains "a changed entry is named" "ambiguous:settings.json hooks." "$OUT"
 assert_eq "a changed entry stays" "0 $before" "$RC $(sum)"
+# A project that somebody else set up for Codex.
+mkdir -p "$P/.codex"
+echo 'model = "x"' >"$P/.codex/config.toml"
+echo '{}' >"$S"
+ask "n,y,y"
+assert_eq "Codex not installed, but configured: Claude Code works as before" "0 installed" "$RC $(status)"
+assert_not_contains "and Codex is not asked about" "$CODEX_QUESTION" "$OUT"
+assert_not_contains "nor pointed to" "--with-codex-edit-capture" "$OUT"
+assert_eq "and its config stays" 'model = "x"' "$(cat "$P/.codex/config.toml")"
+rm -r "$P/.codex"
 
 echo "=== settings that change while setup runs ==="
 # The hook runs between building the new text and swapping it in.

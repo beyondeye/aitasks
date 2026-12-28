@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_codex_edit_capture_setup.sh - `ait setup --with-codex-edit-capture`,
-# `--no-codex-edit-capture` and `--codex-edit-capture-status`, through the real
+# `--no-codex-edit-capture` and `--codex-edit-capture-status`, and the full
+# setup's edit capture questions for Claude Code and Codex, through the real
 # script in a scratch project.
 #
 # The rules under test: only an entry equal to the shipped one is ours, and the
@@ -241,6 +242,285 @@ for extra in --with-edit-capture --hooks-only --yes; do
     setup --with-codex-edit-capture "$extra"
     assert_eq "runs alone, not with $extra" "1 missing" "$RC $(status)"
 done
+echo "=== the questions in the full setup ==="
+# The whole agent step of the full setup. AGENTS are the agent programs found on
+# this machine; with COMMIT=1 also setup's snapshot before and commit after it.
+cat >"$RUN_TMPDIR/full.sh" <<'SH'
+. "$1/.aitask-scripts/aitask_setup.sh" --source-only
+set -euo pipefail
+_is_agent_installed() { [[ " $AGENTS " == *" $1 "* ]]; }
+[[ -z "$COMMIT" ]] || snapshot_pre_setup_dirty
+setup_code_agents
+[[ -z "$COMMIT" ]] || commit_framework_files
+echo "setup goes on"
+SH
+export AGENTS="codex" COMMIT=""
+META="$P/aitasks/metadata"
+S="$P/.claude/settings.json"
+CLAUDE_Q="Enable edit capture for Claude Code? [y/N]"
+CODEX_Q="Enable edit capture for Codex? [y/N]"
+# full <answer>... - at a terminal; without answers: without one. FLAT is OUT on one line.
+full() {
+    local -a args=()
+    RC=0
+    if [[ $# -gt 0 ]]; then
+        for answer in "$@"; do args+=(--answer "$answer"); done
+        # Answers wait in the terminal in order, so a short pause is safe.
+        OUT="$("$PY" "$PROJECT_DIR/tests/lib/pty_drive.py" --settle 0.1 --timeout 40 "${args[@]}" -- \
+            bash "$RUN_TMPDIR/full.sh" "$P" 2>&1)" || RC=$?
+    else
+        OUT="$(bash "$RUN_TMPDIR/full.sh" "$P" </dev/null 2>&1)" || RC=$?
+    fi
+    FLAT="$(tr -d '\r' <<<"$OUT" | tr '\n' ' ')"
+}
+both() { echo "$(claude) $(status)"; }
+# others - both files without setup's own edit capture entry. Any other handler for
+# the same event stays in, so a lost or changed one shows up as a difference.
+others() {
+    "$PY" - "$S" "$C" <<'PY'
+import json, sys, tomllib
+out = []
+for d in (json.load(open(sys.argv[1])), tomllib.load(open(sys.argv[2], "rb"))):
+    d["hooks"]["PostToolUse"] = [
+        g for g in d["hooks"]["PostToolUse"]
+        if [h["command"] for h in g["hooks"]] not in (
+            ['"$CLAUDE_PROJECT_DIR"/.aitask-scripts/aitask_edit_hook.sh'],
+            ['"$(git rev-parse --show-toplevel)/.aitask-scripts/aitask_edit_hook.sh" codex'])]
+    out.append(d)
+print(json.dumps(out, sort_keys=True))
+PY
+}
+
+rm -rf "$P/.claude" "$P/.codex"
+mkdir -p "$META/codex_skills/aitask-pick" "$P/seed"
+echo "# Pick" >"$META/codex_skills/aitask-pick/SKILL.md"
+cp "$PROJECT_DIR/seed/codex_config.seed.toml" "$PROJECT_DIR/seed/codex_rules.default.rules" \
+    "$PROJECT_DIR/seed/claude_settings.hooks.json" "$META/"
+cp "$PROJECT_DIR/seed/aitasks_agent_instructions.seed.md" "$PROJECT_DIR/seed/codex_instructions.seed.md" "$P/seed/"
+echo "codeagent_coauthor_domain: aitasks.io" >"$META/project_config.yaml"
+git -C "$P" config user.email t@example.com
+git -C "$P" config user.name t
+git -C "$P" add -A && git -C "$P" commit -qm start
+
+# A fresh project: neither settings file exists. Answers: session hook, Codex setup,
+# question server, Claude Code, Codex, commit.
+COMMIT=1
+full y y y y y y
+COMMIT=""
+assert_eq "fresh project: both installed" "0 installed installed" "$RC $(both)"
+assert_contains_re "the questions come in order, the review warning before the Codex one" \
+    'Install the session hook\?.*Install Codex CLI skills and config\?.*Register the aitask_questions question server\?.*Enable edit capture for Claude Code\?.*"Hooks need.*review".*also when the framework starts it.*Enable edit capture for Codex\?' "$FLAT"
+assert_not_contains_re "no Codex warning before the Claude Code question" \
+    'Hooks need.*Enable edit capture for Claude Code\?' "$FLAT"
+assert_contains_re "what is recorded and who is affected comes before both" \
+    'No file content\..*stay on this machine.*applies to everyone.*Enable edit capture for Claude Code\?' "$FLAT"
+assert_eq "and is said once" "1" "$(grep -c 'Optional: edit capture' <<<"$OUT")"
+assert_contains "Codex: nothing is recorded before the hook is accepted" "until you accept the hook. Its next start" "$OUT"
+assert_not_contains "no second command is needed" "--with-codex-edit-capture" "$OUT"
+assert_not_contains "no promise that the change stays uncommitted" "The change is not" "$OUT"
+assert_contains_re "both files are in setup's commit question" \
+    'READY TO COMMIT.*\.claude/settings\.json.*\.codex/config\.toml.*Commit framework files to git\?' "$FLAT"
+assert_eq "and in its commit" ".claude/settings.json .codex/config.toml" \
+    "$(git -C "$P" show --name-only --format= HEAD | grep -E 'settings.json|config.toml' | tr '\n' ' ' | sed 's/ $//')"
+
+# From here on the session hook and the question server are set up, so a run asks
+# only about the Codex setup and edit capture.
+full y
+assert_eq "rerun: nothing is asked again" "0 installed installed" "$RC $(both)"
+assert_not_contains "rerun: no question" "Enable edit capture" "$OUT"
+assert_contains "rerun: says that Codex users must have accepted it" "users who accepted the hook in Codex" "$OUT"
+setup --no-edit-capture; setup --no-codex-edit-capture
+# The user's own handler for the same event, in both files.
+"$PY" - "$S" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["hooks"]["PostToolUse"] = [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}]
+json.dump(d, open(sys.argv[1], "w"), indent=2)
+PY
+printf '\n[[hooks.PostToolUse]]\nmatcher = "Bash"\n\n[[hooks.PostToolUse.hooks]]\ntype = "command"\ncommand = "mine"\n' >>"$C"
+mkdir "$RUN_TMPDIR/ready"; cp "$S" "$C" "$RUN_TMPDIR/ready/"
+ready() { cp "$RUN_TMPDIR/ready/settings.json" "$S"; cp "$RUN_TMPDIR/ready/config.toml" "$C"; }
+rest="$(others)"
+assert_eq "the comparison covers the user's own handlers" "2" "$(grep -o '"command": "mine"' <<<"$rest" | wc -l | tr -d ' ')"
+
+# answers <claude> <codex> <expected status> <label>
+answers() {
+    ready
+    full y "$1" "$2"
+    assert_eq "$4" "0 $3" "$RC $(both)"
+    assert_eq "$4: nothing else changed" "$rest" "$(others)"
+    assert_contains "$4: both were asked" "$CLAUDE_Q" "$OUT"
+    assert_contains "$4: setup goes on" "setup goes on" "$OUT"
+}
+answers n n "missing missing" "No, No"
+answers n y "missing installed" "No, Yes"
+full y y
+assert_not_contains "with Codex installed, it is not asked again" "$CODEX_Q" "$OUT"
+assert_eq "and Claude Code still is" "0 installed installed" "$RC $(both)"
+answers y n "installed missing" "Yes, No"
+assert_contains "a No names the flag" "Add it later with 'ait setup --with-codex-edit-capture'" "$OUT"
+answers y y "installed installed" "Yes, Yes"
+answers y "" "installed missing" "Yes, then Enter"
+assert_contains "Yes, then Enter: Codex was asked" "$CODEX_Q" "$OUT"
+
+echo "=== no terminal ==="
+ready
+full
+assert_eq "nothing is installed" "0 missing missing" "$RC $(both)"
+assert_not_contains "nothing is asked" "Enable edit capture" "$OUT"
+for flag in --with-edit-capture --with-codex-edit-capture; do
+    assert_contains "names $flag" "'ait setup $flag'" "$OUT"
+done
+
+echo "=== the Codex setup did not run ==="
+# skipped <label> <answer>... - Claude Code gets a Yes, and so would Codex
+skipped() {
+    local label="$1"; shift
+    ready
+    before="$(sum)"
+    full "$@"
+    assert_eq "$label: only Claude Code is installed" "0 installed missing" "$RC $(both)"
+    assert_not_contains "$label: Codex is not asked about" "$CODEX_Q" "$OUT"
+    assert_eq "$label: its config is unchanged" "$before" "$(sum)"
+}
+skipped "declined" n y y
+mv "$META/codex_skills" "$RUN_TMPDIR/"
+skipped "no staging files" y y
+mv "$RUN_TMPDIR/codex_skills" "$META/"
+AGENTS=""
+skipped "Codex is not installed" y y
+AGENTS="codex"
+ready; rm "$C"; mv "$META/codex_config.seed.toml" "$RUN_TMPDIR/"
+full y y y
+assert_eq "no config was created: Claude Code only" "0 installed missing" "$RC $(both)"
+assert_contains "and says why" "Codex not offered (there is no .codex/config.toml)" "$OUT"
+assert_file_not_exists "and creates none" "$C"
+mv "$RUN_TMPDIR/codex_config.seed.toml" "$META/"
+
+echo "=== one agent's problem leaves the other alone ==="
+ready
+"$PY" - "$S" "$LIB/claude_edit_hook.json" <<'PY'
+import json, sys
+d, hooks = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))["hooks"]
+hooks["PostToolUse"][0]["hooks"][0]["timeout"] = 60
+d["hooks"]["PostToolUse"] += hooks["PostToolUse"]
+json.dump(d, open(sys.argv[1], "w"))
+PY
+before="$(cksum <"$S")"
+full y y
+assert_contains "a changed Claude Code entry is named" "Claude Code not offered (ambiguous:settings.json hooks." "$OUT"
+assert_not_contains "and not asked about" "$CLAUDE_Q" "$OUT"
+assert_eq "it stays, and Codex is installed" "0 $before installed" "$RC $(cksum <"$S") $(status)"
+ready; chmod a-w "$S"
+if [[ ! -w "$S" ]]; then
+    full y y y
+    assert_contains "a read-only Claude Code file is refused" "settings.json is not writable" "$OUT"
+    assert_eq "and Codex is still installed" "0 missing installed" "$RC $(both)"
+fi
+chmod u+w "$S"
+ready; block | sed 's/timeout = 5/timeout = 60/' >>"$C"
+full y y
+assert_contains "a changed Codex entry is named" "Codex not offered (ambiguous:config.toml hooks." "$OUT"
+assert_eq "and Claude Code is installed" "0 installed" "$RC $(claude)"
+assert_eq "the changed entry stays" "60" "$(toml 'd["hooks"]["PostToolUse"][1]["hooks"][0]["timeout"]')"
+# The question server is not registered in this file, so it is asked about too.
+ready; echo 'broken = ' >"$C"; before="$(sum)"
+full y y y
+assert_contains "a broken Codex config is named" "Codex not offered (invalid:config.toml" "$OUT"
+assert_eq "and Claude Code is installed" "0 installed $before" "$RC $(claude) $(sum)"
+
+echo "=== a write of the Codex setup fails ==="
+# codex_fails <what> <status> - only Claude Code is offered, then setup stops
+codex_fails() {
+    full y y y
+    assert_eq "$1: Claude Code is still offered and installed" "installed missing" "$(both)"
+    assert_eq "$1: and asked about once" "1" "$(grep -cF "$CLAUDE_Q" <<<"$OUT")"
+    assert_not_contains "$1: Codex is not asked about" "$CODEX_Q" "$OUT"
+    assert_eq "$1: the other settings stay" "$rest" "$(others)"
+    assert_eq "$1: setup ends with the status of the failed command" "$2" "$RC"
+    assert_not_contains "$1: and does not go on" "setup goes on" "$OUT"
+    assert_contains_re "$1: the last message names it" "Enable edit capture.*Setup stops here: .*$1.* could not be written" "$FLAT"
+}
+instructions="$P/.codex/instructions.md"
+# The rewrite of a file that has setup's block fails halfway.
+ready
+mkdir "$RUN_TMPDIR/failing_awk"
+printf '#!/bin/sh\n[ -z "${_awk_block+x}" ] || exit 3\nexec %s "$@"\n' "$(command -v awk)" >"$RUN_TMPDIR/failing_awk/awk"
+chmod +x "$RUN_TMPDIR/failing_awk/awk"
+before="$(cksum <"$instructions")"
+assert_contains "the instructions have setup's block" ">>>aitasks" "$(cat "$instructions")"
+PATH="$RUN_TMPDIR/failing_awk:$PATH" codex_fails ".codex/instructions.md" 3
+assert_eq "a failed rewrite leaves the instructions as they were" "$before" "$(cksum <"$instructions")"
+for file in .agents/skills/aitask-pick/SKILL.md .codex/instructions.md; do
+    ready
+    echo "Project notes." >"$P/$file"
+    chmod a-w "$P/$file"
+    if [[ ! -w "$P/$file" ]]; then
+        case "$file" in
+            .agents/*) codex_fails "the Codex skill wrappers" 1 ;;
+            *) codex_fails "$file" 1 ;;
+        esac
+        assert_eq "$file stays as it was" "Project notes." "$(cat "$P/$file")"
+    fi
+    chmod u+w "$P/$file"
+done
+ready
+rm -r "$P/.codex/rules"; echo "a file" >"$P/.codex/rules"
+codex_fails ".codex/rules/" 1
+rm "$P/.codex/rules"
+
+echo "=== the project's instruction files cannot be written ==="
+for file in AGENTS.md CLAUDE.md; do
+    ready
+    echo "Project notes." >"$P/$file"
+    chmod a-w "$P/$file"
+    if [[ ! -w "$P/$file" ]]; then
+        full y y y
+        assert_eq "$file: both agents are still offered and installed" "installed installed" "$(both)"
+        assert_contains_re "$file: the write fails after both questions" \
+            "Enable edit capture for Claude Code\\?.*Enable edit capture for Codex\\?.*$file: " "$FLAT"
+        assert_eq "$file: and ends the setup" "1" "$RC"
+        assert_eq "$file: it stays as it was" "Project notes." "$(cat "$P/$file")"
+    fi
+    chmod u+w "$P/$file"
+done
+
+echo "=== OpenCode's setup comes afterwards ==="
+ready
+AGENTS="codex opencode"
+mkdir -p "$META/opencode_skills/aitask-pick"
+echo "# Pick" >"$META/opencode_skills/aitask-pick/SKILL.md"
+echo '{}' >"$META/opencode_config.seed.json"
+echo '{' >"$P/opencode.json"
+full y y y y
+AGENTS="codex"
+assert_contains_re "both questions come before OpenCode's" \
+    'Enable edit capture for Claude Code\?.*Enable edit capture for Codex\?.*Install OpenCode skills and config\?' "$FLAT"
+assert_eq "a broken opencode.json does not cost them" "installed installed" "$(both)"
+rm -r "$META/opencode_skills" "$META/opencode_config.seed.json" "$P/opencode.json"
+
+echo "=== Codex hooks are switched off ==="
+# needs_both <label> - the last output names both requirements
+needs_both() {
+    assert_contains "$1: names the setting" "hooks = false is set under [features]" "$OUT"
+    assert_contains_re "$1: names both requirements" 'two things: that setting removed, and then the hook accepted.*by each user' "$FLAT"
+    assert_not_contains "$1: does not call the setting enough" "once that setting is removed" "$OUT"
+}
+ready; { sed '/^\[features\]/,/^$/d' "$C"; printf '\n[features]\nhooks = false\n'; } >"$RUN_TMPDIR/off"
+cp "$RUN_TMPDIR/off" "$C"
+full y n y
+assert_eq "installed, and the setting stays" "0 missing disabled false" "$RC $(both) $(toml 'd["features"]["hooks"]')"
+needs_both "full setup"
+full y n
+needs_both "rerun"
+assert_not_contains "rerun: not asked again" "$CODEX_Q" "$OUT"
+cp "$RUN_TMPDIR/off" "$C"
+for times in first second; do
+    setup --with-codex-edit-capture
+    FLAT="$(tr '\n' ' ' <<<"$OUT")"
+    needs_both "the flag, $times time"
+done
+
 assert_eq "the user's own Codex folder was never created" "" "$(find "$HOME" -name .codex)"
 
 echo ""
