@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798491457747-02397e9e
+priority_reasons: [edge_case]
+priority_explanation: "Under load the check for `mv -T` is sometimes wrong and the fallback is used. It writes ordinary files correctly and only refuses a link to a folder. Known cost: probably one false alarm in test_aitasks_home (2026-12-28)."
+priority_verified_at: 2026-12-28 22:57
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-28 21:47
-updated_at: 2026-12-28 21:47
+updated_at: 2026-12-28 22:57
 ---
 
 ## Origin
