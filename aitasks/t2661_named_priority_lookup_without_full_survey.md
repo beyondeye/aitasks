@@ -7,13 +7,14 @@ priority_verified_at: 2026-12-28 16:01
 effort: low
 depends: []
 issue_type: performance
-status: Ready
+status: Folded
 labels: [sitrep]
 gates: [risk_evaluated]
+folded_into: 2525_4
 anchor: 2525
 followup_kind: review_finding
 created_at: 2026-12-28 15:16
-updated_at: 2026-12-28 16:01
+updated_at: 2026-12-28 16:17
 ---
 
 ## Origin

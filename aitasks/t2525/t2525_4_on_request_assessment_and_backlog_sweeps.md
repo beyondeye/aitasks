@@ -6,9 +6,10 @@ issue_type: feature
 status: Ready
 labels: [sitrep]
 gates: [risk_evaluated]
+folded_tasks: [2661]
 anchor: 2525
 created_at: 2026-12-14 10:35
-updated_at: 2026-12-14 10:35
+updated_at: 2026-12-28 16:17
 ---
 
 ## Goal
@@ -73,6 +74,40 @@ sitrep a shortcut for one named task.
 - A sweep scoped by label assesses only matching pending tasks, reuses pending
   questions that pass the freshness check, and lists the largest changes first.
 - No task file changes without a per-task or explicit batch confirmation.
+
+## Merged from t2661: named priority lookup without full survey
+
+
+## Origin
+
+Review finding on t2525_2, kept out of that change on purpose.
+
+## Problem
+
+`aitask_priority.sh pending <id>...` runs the complete `survey()` of
+`.aitask-scripts/lib/priority_pending.py` and judges every harvested follow-up to answer for the
+named ones. Measured on this repository on 2026-12-28: 103 to 105 task lookups and about 0.4 s for
+one task. The call runs directly before every priority question, and a backlog sweep (t2525_4) would
+repeat it far more often.
+
+## Proposed change
+
+An optional set of requested ids that is applied before `_judge`. Discovery (banners, created lines,
+review items, open questions) and the eligibility rules stay shared, so a named lookup cannot
+disagree with the full survey. Without the argument nothing changes: `--summary`, `--questions`,
+`--batch` and the plain listing still judge everything.
+
+## Verification
+
+- For every follow-up in a store, the named answer equals its line in the full survey, in all five
+  states, and also for a dismissed question and for a task that is no follow-up.
+- The number of task lookups for one id no longer grows with the number of follow-ups.
+
+## Folded Tasks
+
+The following existing tasks have been folded into this task. Their requirements are incorporated in the description above. These references exist only for post-implementation cleanup.
+
+- **t2661** (`t2661_named_priority_lookup_without_full_survey.md`)
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
