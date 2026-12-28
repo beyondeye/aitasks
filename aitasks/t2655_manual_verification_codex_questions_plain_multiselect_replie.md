@@ -22,3 +22,11 @@ terminal state (Pass / Fail / Skip) before the task can be
 archived; Defer is allowed but creates a carry-over task.
 
 **Related to:** t2649
+
+## Verification Checklist
+
+- [ ] In Codex with a real model, open a five-option multi-select question, press Esc, and check that the agent relays every numbered choice with its full description and how to answer
+- [ ] Reply at the prompt with `1,3`, then check that the agent forwards the exact words and says which options were recorded
+- [ ] On a question with more than six options, reply `all` on page 1 and check that page 2 opens and the agent does not treat it as the whole question
+- [ ] Type a wrong reply such as `1-3` in the Codex form and check that the form comes back with a clear reason
+- [ ] In `ait monitor`, check that a Codex pane showing a multi-select form is marked as waiting for you
