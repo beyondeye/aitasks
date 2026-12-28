@@ -90,3 +90,5 @@ one slice of it. The rules every slice must respect:
 > | 3. A regression for the complete sequence: archive a child, approve, `ait zip-old`, create and archive another child. Its id must be new, and the old approval must no longer land (`CHILDREN_CHANGED`).
 > | 
 > | `tests/test_integration_final_merge.sh` has the fixtures (`ready_family`, `approve`, `mk_child`, group `children`). Line numbers are left out because t2510_5 is about to be committed.
+
+> **👁 note:read** id=2026-12-28T19:59:18Z.809ed7e313e200319ceb1c69 by=t2510_6 at=2026-12-28T19:59:18Z mode=explicit ids=2026-12-28T15:43:07Z.1bd9818b318689b30c5f5547
