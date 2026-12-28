@@ -37,6 +37,31 @@ fast IPC), DROP the case rather than weakening it with sleeps / retries —
 note the dropped case in Final Implementation Notes and rely on adjacent
 cases that exercise the same semantics deterministically.
 
+One kind of retry is allowed: repeating a run in which the scenario under test
+never happened. A test may need a deadline to expire while a child sits at an
+injected stall, and on a loaded host the deadline can expire before the child
+gets there. Repeat the run with a larger budget only on that evidence: a child
+that was given a stall timed out, its stall marker is absent, and the result is
+one that this miss explains. List the results that qualify, not the ones that
+don't: a crash or a failed spawn in the same run must fail the test. Accept a
+result only when every stall the test asked for was reached, and fail when no
+budget reaches them. `Base.run_stalled` in `tests/test_repick_context.py` is the
+reference.
+
+## A fixture that must have no `.git` above it does not belong under `/tmp`
+
+Codex's sandbox creates `/tmp/.git` while it runs a command, and every process
+on the host can see it. Code that looks for a `.git` in its ancestors, such as
+the re-pick context store, then refuses a fixture under `/tmp` at a random
+moment. A check made once before the test starts does not prevent that, and
+`$TMPDIR` is usually under `/tmp` too.
+
+How to apply: put such a fixture in `/dev/shm` or `/var/tmp`, with the temp dirs
+as a last resort, and remove it in the test itself, because the `TMPDIR` leftover
+guard does not see those locations. `scratch_base()` in
+`tests/test_repick_context.py` makes the choice. To reproduce the failure, toggle
+a `.git` above a private scratch directory, never in the real `/tmp`.
+
 ## A Textual `@work` worker left in flight fails the *enclosing* `run_test`
 
 `App.run_test` ends its `finally` with `if self._exception: raise

@@ -158,8 +158,10 @@ has_git_ancestor() {
         p="$(dirname "$p")"
     done
 }
+# The temp dirs come last: Codex's sandbox creates `/tmp/.git` while it runs a
+# command, which can happen at any moment after this check.
 CTX_BASE=""
-for cand in "${TMPDIR:-}" /tmp /dev/shm /var/tmp; do
+for cand in /dev/shm /var/tmp "${TMPDIR:-}" /tmp; do
     [[ -n "$cand" && -d "$cand" && -w "$cand" ]] || continue
     if ! has_git_ancestor "$cand"; then CTX_BASE="$cand"; break; fi
 done

@@ -53,13 +53,15 @@ has_git_ancestor() {
         p="$(dirname "$p")"
     done
 }
+# The temp dirs come last: Codex's sandbox creates `/tmp/.git` while it runs a
+# command, which can happen at any moment after this check.
 BASE=""
-for cand in "${TMPDIR:-}" /tmp /dev/shm /var/tmp; do
+for cand in /dev/shm /var/tmp "${TMPDIR:-}" /tmp; do
     [[ -n "$cand" && -d "$cand" && -w "$cand" ]] || continue
     if ! has_git_ancestor "$cand"; then BASE="$cand"; break; fi
 done
 if [[ -z "$BASE" ]]; then
-    echo "FAIL: no scratch location outside a git checkout (TMPDIR, /tmp, /dev/shm, /var/tmp)"
+    echo "FAIL: no scratch location outside a git checkout (/dev/shm, /var/tmp, TMPDIR, /tmp)"
     exit 1
 fi
 W="$(mktemp -d "$BASE/repick_cli.XXXXXX")"

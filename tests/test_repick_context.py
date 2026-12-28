@@ -23,7 +23,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import typing
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -43,8 +45,13 @@ NONCE2 = "22222222"
 TOKEN = "a" * 32
 TOKEN2 = "b" * 32
 CANARY = "canary sk-canary-7f3a9c2e1b5d4a6f8e0c1d2b3a4f5e6d7c8b9a0f1e2d3c4b"
-BUDGET = 5.0
-JITTER = 0.6          # scheduler / interpreter start-up slack on a loaded host
+# Timing. No assertion may depend on how fast a child starts: see `run_stalled`.
+BUDGET = 5.0          # the smallest budget a stalled run is tried with
+SCALES = (1, 3, 9)    # budget multipliers, for a host too loaded for the previous one
+ELAPSED_FACTOR = 1.6  # x budget; one budget PER CHILD would take at least 1.75 x
+LONG_BUDGET = 60.0    # runs with no injected stall: they end when the work ends
+STALL = 300           # an injected delay: far above every budget, so it never ends first
+CHILD_TIMEOUT = 60    # hang guard for a subprocess, not a speed requirement
 
 HEADINGS = {
     "## Latest plan",
@@ -101,7 +108,7 @@ def age_tree(path: Path, seconds_ago: float) -> None:
     os.utime(path, (when, when), follow_symlinks=False)
 
 
-def wait_for(predicate, timeout: float = 6.0) -> bool:
+def wait_for(predicate, timeout: float = CHILD_TIMEOUT) -> bool:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if predicate():
@@ -121,16 +128,27 @@ def has_git_ancestor(path: str) -> bool:
         probe = parent
 
 
-def scratch_base() -> str | None:
+def scratch_candidates() -> list[str | None]:
+    """Where a store may go, best first; the temp dirs come last.
+
+    Codex's sandbox creates `/tmp/.git` while it runs a command, and every
+    process on the host can see it. A check made once cannot protect a store
+    under `/tmp` (where `$TMPDIR` usually is too): the entry can appear at any
+    later moment. The temp dirs are for hosts without the first two (macOS) and
+    for running where those are read-only.
+    """
+    return ["/dev/shm", "/var/tmp", os.environ.get("TMPDIR"), tempfile.gettempdir()]
+
+
+def scratch_base(candidates: list[str | None] | None = None) -> str | None:
     """A writable scratch location with no `.git` in itself or any ancestor.
 
     The store must live outside any checkout, so a `.git` marker above the
-    default temp dir (a concurrent run's fixture in /tmp, say) would make the
-    module refuse the store. Rather than skip, pick another location — and
-    when there is none, the store tests fail visibly in `setUp`.
+    location would make the module refuse the store. Rather than skip, pick
+    another location — and when there is none, the store tests fail visibly in
+    `setUp`.
     """
-    candidates = [os.environ.get("TMPDIR"), tempfile.gettempdir(), "/dev/shm", "/var/tmp"]
-    for cand in candidates:
+    for cand in scratch_candidates() if candidates is None else candidates:
         if (cand and os.path.isdir(cand) and os.access(cand, os.W_OK | os.X_OK)
                 and not has_git_ancestor(cand)):
             return cand
@@ -147,6 +165,14 @@ class PureBase(unittest.TestCase):
         self.src.mkdir()
 
 
+class StalledRun(typing.NamedTuple):
+    ok: bool
+    reason: str
+    token: str
+    elapsed: float
+    budget: float
+
+
 class Base(unittest.TestCase):
     """Store / integration tests: a verified scratch store, or a visible failure."""
 
@@ -154,7 +180,7 @@ class Base(unittest.TestCase):
         base = scratch_base()
         if base is None:
             self.fail("no scratch location outside a git checkout is available "
-                      "(TMPDIR, the default temp dir, /dev/shm, /var/tmp all refused)")
+                      "(/dev/shm, /var/tmp, TMPDIR, the default temp dir all refused)")
         self.tmp = Path(tempfile.mkdtemp(prefix="repick_ctx_", dir=base))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.store = self.tmp / "store"
@@ -193,7 +219,7 @@ class Base(unittest.TestCase):
         return rec
 
     def run_build(self, record: dict, nonce: str = NONCE, token: str = TOKEN,
-                  env: dict | None = None, timeout: float = 30) -> subprocess.CompletedProcess:
+                  env: dict | None = None, timeout: float = CHILD_TIMEOUT) -> subprocess.CompletedProcess:
         full = dict(os.environ, **(env or {}))
         return subprocess.run([sys.executable, LIB, "build", "--nonce", nonce, "--token", token],
                               input=json.dumps(record).encode(), capture_output=True,
@@ -216,10 +242,129 @@ class Base(unittest.TestCase):
     def staging(self, rid: str = REC, nonce: str = NONCE, token: str = TOKEN) -> Path:
         return self.rec_dir(rid) / rc.staging_name(nonce, token)
 
-    def run_py(self, code: str, timeout: float = 15, env: dict | None = None):
+    def run_py(self, code: str, timeout: float = CHILD_TIMEOUT, env: dict | None = None):
         prelude = f"import sys; sys.path.insert(0, {str(REPO_ROOT / '.aitask-scripts' / 'lib')!r})\n"
         return subprocess.run([sys.executable, "-c", prelude + code], capture_output=True,
                               text=True, timeout=timeout, env=dict(os.environ, **(env or {})))
+
+    def run_stalled(self, record: dict, *, build_stall: str | None = None,
+                    publish_stall: str | None = None, at_stall=None,
+                    token: str | None = None) -> StalledRun:
+        """`prepare_context` with a child stalled at an injected point.
+
+        The budget has to run out while the child sits in its stall, but how long
+        a child needs to get there depends on the host. So the run is repeated
+        with a larger budget, and ONLY for this reason: a child timed out before
+        it reached the stall REQUESTED for it (or ``at_stall`` had not finished by
+        then), i.e. the scenario under test never happened. The coordinator's
+        reason must be one that the missed stall explains; any other failure in
+        such a try is one of its own. A result is returned only when every
+        requested stall was seen to time out. Everything else fails the test at
+        once: a child that timed out with no stall requested or finished despite
+        one, a reason with another cause, an error in ``at_stall``.
+
+        A child with no stall gets `LONG_BUDGET` more, so that only a hang times
+        it out. For publish that is reserve and budget alike, which leaves the
+        build deadline where it was. For build it is a deadline past the budget:
+        a slow build then costs publish its time, which is a missed stall.
+
+        ``build_stall`` is ``"transcript"``: reached once the capture stage is
+        committed. ``publish_stall`` is a `_publish_stall` point: reached once
+        the child wrote its mark. ``at_stall`` runs while publish is stalled.
+        Each try has its own store, out of reach of an earlier try's detached
+        cleanup; ``self.store`` stays at the last one.
+        """
+        self.assertIn(build_stall, (None, "transcript"))
+        self.assertTrue(build_stall or publish_stall)
+        requested = {name for name, stall in (("build", build_stall), ("publish", publish_stall))
+                     if stall}
+        real_run, real_reserve, history = rc._run_child, rc.PUBLISH_RESERVE, []
+        token = token or "d" * 32
+        for scale in SCALES:
+            budget, reserve = BUDGET * scale, real_reserve * scale
+            if not publish_stall:
+                budget, reserve = budget + LONG_BUDGET, reserve + LONG_BUDGET
+            elif not build_stall:
+                reserve -= LONG_BUDGET
+            self.store = self.tmp / f"store-x{scale}"
+            mark = self.tmp / f"publish-x{scale}.mark"
+            env = {"AITASKS_REPICK_CONTEXT_PUBLISH_MARK": str(mark)}
+            if build_stall:
+                env["AITASKS_REPICK_CONTEXT_BUILD_DELAY"] = f"{build_stall}:{STALL}"
+            if publish_stall:
+                env["AITASKS_REPICK_CONTEXT_PUBLISH_DELAY"] = f"{publish_stall}:{STALL}"
+            stalled, missed, unexpected = set(), set(), []
+            staging = self.staging(record["id"], NONCE, token)
+            landed, over, errors = threading.Event(), threading.Event(), []
+
+            def watch():
+                while not over.is_set():
+                    if mark.exists():
+                        try:
+                            at_stall()
+                        except Exception as exc:  # noqa: BLE001 - re-raised below
+                            errors.append(exc)
+                        landed.set()
+                        return
+                    time.sleep(0.01)
+
+            def run_child(args, *a, **kw):
+                out, timed_out = real_run(args, *a, **kw)
+                child = args[0]
+                if child == "build":
+                    reached = (staging / "capture").is_dir()
+                else:
+                    reached = mark.exists() and (at_stall is None or landed.is_set())
+                if timed_out and child in requested:
+                    (stalled if reached else missed).add(child)
+                elif timed_out:
+                    unexpected.append(f"{child} timed out with no stall requested")
+                elif child in requested and not missed:
+                    # After a missed build, publish has nothing to stall on: the
+                    # reason tells below whether that is how it ended.
+                    unexpected.append(f"{child} finished without stalling")
+                return out, timed_out
+
+            watcher = threading.Thread(target=watch, daemon=True) if at_stall else None
+            # The store override stays set: the caller goes on to use this store.
+            os.environ["AITASKS_REPICK_CONTEXT_DIR"] = str(self.store)
+            with unittest.mock.patch.dict(os.environ, env), \
+                    unittest.mock.patch.object(rc, "PUBLISH_RESERVE", reserve), \
+                    unittest.mock.patch.object(rc, "_run_child", run_child):
+                if watcher:
+                    watcher.start()
+                try:
+                    start = time.monotonic()
+                    ok, reason, _ = rc.prepare_context(record, record["id"], NONCE,
+                                                       budget=budget, token=token)
+                    elapsed = time.monotonic() - start
+                finally:
+                    over.set()
+                    if watcher:
+                        watcher.join(CHILD_TIMEOUT)
+            if watcher and watcher.is_alive():
+                # It reads `self.store`, which the next try replaces.
+                self.fail("at_stall is still running after its attempt ended")
+            outcome = f"({reason}, {elapsed:.1f}s)"
+            if errors:
+                raise errors[0]
+            if unexpected:
+                self.fail(f"{'; '.join(unexpected)} {outcome}")
+            if not missed:
+                if stalled != requested:
+                    self.fail(f"{', '.join(sorted(requested - stalled))} never ran {outcome}")
+                return StalledRun(ok, reason, token, elapsed, budget)
+            late = f"{', '.join(sorted(missed))} timed out before its stall"
+            explained = ({"publish_timeout"} if "publish" in missed
+                         else {"not_claimed", "no_content"})
+            if reason not in explained:
+                self.fail(f"{late}, which does not explain the result {outcome}")
+            history.append(f"budget {budget:g}s: {late} {outcome}")
+        self.fail("the injected stall was never reached: " + "; ".join(history))
+
+    def assert_one_budget(self, run: StalledRun) -> None:
+        """The coordinator came back within ONE budget, whatever the children did."""
+        self.assertLessEqual(run.elapsed, run.budget * ELAPSED_FACTOR)
 
 
 # --- parser ----------------------------------------------------------------------
@@ -327,16 +472,19 @@ class ParserTests(PureBase):
         self.assertIn("malformed:1", trunc)
 
     def test_scratch_base_skips_a_checkout(self) -> None:
+        clean = scratch_base()
+        self.assertIsNotNone(clean)
         fake = self.tmp / "fakerepo"
         (fake / ".git").mkdir(parents=True)
         (fake / "tmp").mkdir()
-        with unittest.mock.patch.dict(os.environ, {"TMPDIR": str(fake / "tmp")}), \
-                unittest.mock.patch.object(tempfile, "gettempdir",
-                                           return_value=str(fake / "tmp")):
-            chosen = scratch_base()
-        if chosen is not None:
-            self.assertFalse(has_git_ancestor(chosen))
-            self.assertNotEqual(os.path.realpath(chosen), os.path.realpath(fake / "tmp"))
+        self.assertEqual(scratch_base([None, str(fake / "tmp"), clean]), clean)
+        self.assertIsNone(scratch_base([str(fake / "tmp"), str(fake / "absent")]))
+
+    def test_temp_dirs_are_the_last_choice(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"TMPDIR": "/tmp/run"}), \
+                unittest.mock.patch.object(tempfile, "gettempdir", return_value="/tmp"):
+            self.assertEqual(scratch_candidates()[-2:], ["/tmp/run", "/tmp"])
+            self.assertFalse([c for c in scratch_candidates()[:-2] if c.startswith("/tmp")])
 
 
 # --- trust formatting ------------------------------------------------------------
@@ -794,40 +942,155 @@ class StageTests(Base):
 class PrepareContextTests(Base):
     def timed(self, record: dict, **kw):
         start = time.monotonic()
-        result = rc.prepare_context(record, record["id"], NONCE, budget=BUDGET, **kw)
+        result = rc.prepare_context(record, record["id"], NONCE, **{"budget": LONG_BUDGET, **kw})
         return result, time.monotonic() - start
 
     def test_healthy(self) -> None:
-        (ok, reason, token), elapsed = self.timed(self.record())
+        (ok, reason, token), _ = self.timed(self.record())
         self.assertEqual((ok, reason), (True, "transcript"))
-        self.assertLess(elapsed, BUDGET)
         self.assertTrue(wait_for(lambda: not self.staging(token=token).exists()))
         self.assertIsNone(self.load()[2])
 
     def test_stalled_build_publishes_capture_then_discards(self) -> None:
-        with unittest.mock.patch.dict(os.environ,
-                                      {"AITASKS_REPICK_CONTEXT_BUILD_DELAY": "transcript:10"}):
-            (ok, reason, token), elapsed = self.timed(self.record())
-        self.assertEqual((ok, reason), (True, "capture"))
-        self.assertLessEqual(elapsed, BUDGET + JITTER)
-        self.assertTrue(wait_for(lambda: not self.staging(token=token).exists()))
+        run = self.run_stalled(self.record(), build_stall="transcript")
+        self.assertEqual((run.ok, run.reason), (True, "capture"))
+        self.assertTrue(wait_for(lambda: not self.staging(token=run.token).exists()))
 
     def test_stalled_publish_times_out(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {
-                "AITASKS_REPICK_CONTEXT_PUBLISH_DELAY": "before_rename:10"}):
-            (ok, reason, token), elapsed = self.timed(self.record())
-        self.assertEqual((ok, reason), (False, "publish_timeout"))
-        self.assertLessEqual(elapsed, BUDGET + JITTER)
-        self.assertTrue(wait_for(lambda: not self.staging(token=token).exists()))
+        run = self.run_stalled(self.record(), publish_stall="before_rename")
+        self.assertEqual((run.ok, run.reason), (False, "publish_timeout"))
+        self.assert_one_budget(run)
+        self.assertTrue(wait_for(lambda: not self.staging(token=run.token).exists()))
         self.assertFalse((self.rec_dir() / NONCE).exists())
 
     def test_both_slow_stay_within_one_budget(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {
-                "AITASKS_REPICK_CONTEXT_BUILD_DELAY": "transcript:10",
-                "AITASKS_REPICK_CONTEXT_PUBLISH_DELAY": "before_rename:10"}):
-            (ok, reason, _token), elapsed = self.timed(self.record())
-        self.assertEqual((ok, reason), (False, "publish_timeout"))
-        self.assertLessEqual(elapsed, BUDGET + JITTER)
+        run = self.run_stalled(self.record(), build_stall="transcript",
+                               publish_stall="before_rename")
+        self.assertEqual((run.ok, run.reason), (False, "publish_timeout"))
+        self.assert_one_budget(run)
+
+    def test_run_stalled_retries_only_a_missed_stall(self) -> None:
+        """The helper's own rules, with the real coordinator and scripted
+        children: only a requested stall that was missed earns a larger budget,
+        and it never hides a failure with another cause."""
+        build, publish = {"build_stall": "transcript"}, {"publish_stall": "before_rename"}
+        both = {**build, **publish}
+        # Per try, what each child does. `stalled` = timed out at its marker,
+        # `late` = timed out without one, `unclaimed` = the same before the claim,
+        # `unspawned` = could not be started; the others finish with this output.
+        answers = {"done": b"PUBLISHED:capture\n", "empty": b"NOT_PUBLISHED:no_content\n",
+                   "exists": b"NOT_PUBLISHED:exists\n", "crash": b""}
+        seen = {"build": "stalled", "publish": "stalled"}
+        other_cause = "build timed out before its stall, which does not explain .*"
+        # (name, stalls, tries, the reason returned or None, the failure or None)
+        cases = (
+            ("publish late on every budget", publish,
+             [{"build": "done", "publish": "late"}] * 3, None, "never reached"),
+            ("late before the claim", both, [{"build": "unclaimed"}, seen], "publish_timeout", None),
+            ("late build, empty publish", both,
+             [{"build": "late", "publish": "empty"}, seen], "publish_timeout", None),
+            ("late build, late publish", both,
+             [{"build": "late", "publish": "late"}, seen], "publish_timeout", None),
+            ("late build, empty publish, build stall only", build,
+             [{"build": "late", "publish": "empty"}, {"build": "stalled", "publish": "done"}],
+             "capture", None),
+            ("a wrong result is not retried", build,
+             [{"build": "stalled", "publish": "exists"}], "exists", None),
+            ("publish times out unasked", build,
+             [{"build": "stalled", "publish": "late"}], None, "publish timed out with no stall"),
+            ("the same after a late build", build,
+             [{"build": "late", "publish": "late"}], None, "publish timed out with no stall"),
+            ("build times out unasked", publish,
+             [{"build": "late", "publish": "stalled"}], None, "build timed out with no stall"),
+            ("only publish stalled of two", both,
+             [{"build": "done", "publish": "stalled"}], None, "build finished without stalling"),
+            ("publish never ran", both,
+             [{"build": "stalled", "publish": "unspawned"}], None, "publish never ran .error:OSError"),
+            *((f"late build, publish {does}, {len(stalls)} stalls", stalls,
+               [{"build": "late", "publish": does}], None, other_cause + reason)
+              for stalls in (build, both)
+              for does, reason in (("crash", "publish_failed"), ("exists", "exists"),
+                                   ("unspawned", "error:OSError"))),
+        )
+        real_prepare = rc.prepare_context
+        for name, stalls, tries, reason, failure in cases:
+            with self.subTest(name):
+                deadlines: list = []
+
+                def prepare(*a, budget, **kw):
+                    deadlines.append((budget, budget - rc.PUBLISH_RESERVE))
+                    return real_prepare(*a, budget=budget, **kw)
+
+                def child(args, *_a):
+                    does, token = tries[len(deadlines) - 1][args[0]], args[-1]
+                    if does == "unspawned":
+                        raise OSError("spawn")
+                    if args[0] == "build":
+                        if does == "stalled":
+                            (self.staging(token=token) / "capture").mkdir(parents=True)
+                        claim = b"" if does == "unclaimed" else f"CLAIMED:{NONCE}-{token}\n".encode()
+                        return claim, does != "done"
+                    if does == "stalled":
+                        Path(os.environ["AITASKS_REPICK_CONTEXT_PUBLISH_MARK"]).touch()
+                    return answers.get(does, b""), does not in answers
+
+                self.tmp = Path(tempfile.mkdtemp(dir=self.src))
+                with unittest.mock.patch.object(rc, "_run_child", child), \
+                        unittest.mock.patch.object(rc, "spawn_detached"), \
+                        unittest.mock.patch.object(rc, "prepare_context", prepare):
+                    if failure:
+                        with self.assertRaisesRegex(AssertionError, failure):
+                            self.run_stalled(self.record(), **stalls)
+                    else:
+                        self.assertEqual(self.run_stalled(self.record(), **stalls).reason, reason)
+                self.assertEqual(len(deadlines), len(tries))
+                for scale, (budget, build_deadline) in zip(SCALES, deadlines):
+                    if "publish_stall" in stalls:
+                        self.assertEqual(budget, BUDGET * scale)
+                    if "build_stall" in stalls:
+                        self.assertEqual(build_deadline, (BUDGET - rc.PUBLISH_RESERVE) * scale)
+
+    def test_run_stalled_raises_a_callback_error_even_after_a_miss(self) -> None:
+        raised = threading.Event()
+
+        def at_stall() -> None:
+            raised.set()
+            raise RuntimeError("from at_stall")
+
+        def prepare(_record, _rid, _nonce, *, budget, token):
+            # Publish times out before its mark, which then appears all the same.
+            rc._run_child(["publish"], None, 0, 0)
+            Path(os.environ["AITASKS_REPICK_CONTEXT_PUBLISH_MARK"]).touch()
+            self.assertTrue(raised.wait(CHILD_TIMEOUT))
+            return False, "publish_timeout", token
+
+        with unittest.mock.patch.object(rc, "_run_child", lambda *a: (b"", True)), \
+                unittest.mock.patch.object(rc, "prepare_context", prepare), \
+                self.assertRaisesRegex(RuntimeError, "from at_stall"):
+            self.run_stalled(self.record(), publish_stall="before_rename", at_stall=at_stall)
+
+    def test_run_stalled_refuses_a_callback_that_outlives_its_try(self) -> None:
+        entered, release, done = threading.Event(), threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def at_stall() -> None:
+            entered.set()
+            release.wait(CHILD_TIMEOUT)
+            done.set()
+
+        def prepare(_record, _rid, _nonce, *, budget, token):
+            Path(os.environ["AITASKS_REPICK_CONTEXT_PUBLISH_MARK"]).touch()
+            self.assertTrue(entered.wait(CHILD_TIMEOUT))
+            rc._run_child(["publish"], None, 0, 0)
+            return False, "publish_timeout", token
+
+        with unittest.mock.patch.object(rc, "_run_child", lambda *a: (b"", True)), \
+                unittest.mock.patch.object(rc, "prepare_context", prepare), \
+                unittest.mock.patch.object(threading.Thread, "join", lambda *a: None), \
+                self.assertRaisesRegex(AssertionError, "still running"):
+            self.run_stalled(self.record(), publish_stall="before_rename", at_stall=at_stall)
+        release.set()
+        self.assertTrue(done.wait(CHILD_TIMEOUT))
 
     def test_input_handoff_stall_on_small_pipe(self) -> None:
         record = self.record(codeagent_session_id="s" * 15000)
@@ -846,7 +1109,7 @@ class PrepareContextTests(Base):
             return _f
 
         with unittest.mock.patch.dict(os.environ, {
-                "AITASKS_REPICK_CONTEXT_BUILD_DELAY": "input:10",
+                "AITASKS_REPICK_CONTEXT_BUILD_DELAY": f"input:{STALL}",
                 "AITASKS_REPICK_CONTEXT_PIPE_SIZE": "4096"}), \
                 unittest.mock.patch.object(rc.os, "open", spy_open), \
                 unittest.mock.patch.object(rc.os, "mkdir", forbid("mkdir")), \
@@ -858,9 +1121,9 @@ class PrepareContextTests(Base):
                 unittest.mock.patch("builtins.open", forbid("builtins.open")), \
                 unittest.mock.patch.object(rc, "spawn_detached",
                                            lambda args: spawned.append(args)):
-            (ok, reason, _token), elapsed = self.timed(record)
+            (ok, reason, _token), elapsed = self.timed(record, budget=BUDGET)
         self.assertEqual((ok, reason), (False, "not_claimed"))
-        self.assertLessEqual(elapsed, BUDGET + JITTER)
+        self.assertLessEqual(elapsed, BUDGET * ELAPSED_FACTOR)
         self.assertEqual(spawned, [])
         self.assertTrue(all(c[0] == "open" and c[1] == os.devnull for c in calls), calls)
 
@@ -876,7 +1139,7 @@ class PrepareContextTests(Base):
                                         side_effect=AssertionError("no child")):
             for record in (self.record(rid=REC2),
                            {k: v for k, v in self.record().items() if k != "id"}):
-                ok, reason, _ = rc.prepare_context(record, REC, NONCE, budget=BUDGET)
+                ok, reason, _ = rc.prepare_context(record, REC, NONCE, budget=LONG_BUDGET)
                 self.assertEqual((ok, reason), (False, "record_mismatch"))
         self.assertFalse(self.rec_dir().exists())
 
@@ -891,7 +1154,7 @@ class PrepareContextTests(Base):
 
         with unittest.mock.patch.object(rc, "_run_child", run_child), \
                 unittest.mock.patch.object(rc, "spawn_detached", lambda a: spawned.append(a)):
-            ok, reason, token = rc.prepare_context(self.record(), REC, NONCE, budget=BUDGET)
+            ok, reason, token = rc.prepare_context(self.record(), REC, NONCE, budget=LONG_BUDGET)
         self.assertEqual((ok, reason), (False, "error:OSError"))
         self.assertEqual(spawned, [["discard", REC, NONCE, "--token", token, "--published-too"]])
         # The scheduled cleanup, run for real, removes only this attempt's staging.
@@ -938,47 +1201,48 @@ class CleanupTokenTests(Base):
         self.assertEqual((handoff / "digest.md").read_bytes(), digest)
 
     def test_collision_during_publish_stall(self) -> None:
-        import threading
-        # Another build's handoff, prepared up front in a second store so that
-        # nothing mutates the environment while the worker thread runs.
+        # Another build's handoff, prepared up front in a second store.
         other = self.tmp / "other"
         other.mkdir()
         foreign_env = {"AITASKS_REPICK_CONTEXT_DIR": str(other)}
         self.assertEqual(self.run_build(self.record(), NONCE, TOKEN2,
                                         env=foreign_env).returncode, 0)
         res = subprocess.run([sys.executable, LIB, "publish", REC, NONCE, "--token", TOKEN2],
-                             capture_output=True, text=True, timeout=15,
+                             capture_output=True, text=True, timeout=CHILD_TIMEOUT,
                              env=dict(os.environ, **foreign_env))
         self.assertIn("PUBLISHED:", res.stdout)
-        mark = self.tmp / "publish.mark"
-        result: dict = {}
-        env = {"AITASKS_REPICK_CONTEXT_PUBLISH_DELAY": "before_rename:10",
-               "AITASKS_REPICK_CONTEXT_PUBLISH_MARK": str(mark)}
-        with unittest.mock.patch.dict(os.environ, env):
-            worker = threading.Thread(target=lambda: result.update(
-                r=rc.prepare_context(self.record(), REC, NONCE, budget=BUDGET, token=TOKEN)))
-            worker.start()
-            self.assertTrue(wait_for(mark.exists, 4.0), "publish never reached its stall")
+
+        def land() -> None:
             # The publish child passed its `exists` check; the foreign handoff
-            # lands at <nonce> now.
-            os.rename(other / REC / NONCE, self.rec_dir() / NONCE)
-            worker.join(15)
-        self.assertEqual(result["r"][:2], (False, "publish_timeout"))
+            # lands at <nonce> now (a copy, so that a repeated try has one too).
+            copy = self.store.with_name(self.store.name + "-foreign")
+            shutil.copytree(other / REC / NONCE, copy)
+            os.rename(copy, self.rec_dir() / NONCE)
+
+        spawned: list = []
+        with unittest.mock.patch.object(rc, "spawn_detached", spawned.append):
+            run = self.run_stalled(self.record(), publish_stall="before_rename",
+                                   at_stall=land, token=TOKEN)
+        self.assertEqual((run.ok, run.reason), (False, "publish_timeout"))
+        # The cleanup the coordinator scheduled, run to its end, so that the
+        # handoff is checked after the discard judged it.
+        self.assertEqual(spawned[-1], ["discard", REC, NONCE, "--token", TOKEN,
+                                       "--published-too"])
+        res = subprocess.run([sys.executable, LIB, *spawned[-1]], capture_output=True,
+                             timeout=CHILD_TIMEOUT)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse(self.staging().exists())
         handoff = self.rec_dir() / NONCE
-        self.assertTrue(wait_for(lambda: not self.staging().exists()))
-        time.sleep(0.3)
         meta = json.loads((handoff / "meta.json").read_text())
         self.assertEqual(meta["token"], TOKEN2)
         self.assertEqual(hashlib.sha256((handoff / "digest.md").read_bytes()).hexdigest(),
                          meta["sha256"])
 
     def test_after_rename_timeout_removes_this_attempts_handoff(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {
-                "AITASKS_REPICK_CONTEXT_PUBLISH_DELAY": "after_rename:10"}):
-            ok, reason, token = rc.prepare_context(self.record(), REC, NONCE, budget=BUDGET)
-        self.assertEqual((ok, reason), (False, "publish_timeout"))
+        run = self.run_stalled(self.record(), publish_stall="after_rename")
+        self.assertEqual((run.ok, run.reason), (False, "publish_timeout"))
         self.assertTrue(wait_for(lambda: not (self.rec_dir() / NONCE).exists()
-                                 and not self.staging(token=token).exists()))
+                                 and not self.staging(token=run.token).exists()))
 
     def test_symlinked_meta_with_right_token_is_kept(self) -> None:
         handoff = self.foreign_handoff()
@@ -999,7 +1263,7 @@ class StagingOwnershipTests(Base):
         leftover = self.staging(token=old)
         self.assertTrue((leftover / "transcript").is_dir())
         ok, reason, token = rc.prepare_context(self.record(kind="codex"), REC, NONCE,
-                                               budget=BUDGET)
+                                               budget=LONG_BUDGET)
         self.assertEqual((ok, reason), (True, "capture"))
         self.assertNotIn("## Typed user messages", self.load()[1])
         self.assertTrue(wait_for(lambda: not self.staging(token=token).exists()))
@@ -1200,24 +1464,27 @@ class FifoTests(Base):
         os.mkfifo(tr)
         rec = self.record(transcript=None, capture=None, capture_txt=str(cap),
                           transcript_path=str(tr))
-        res = self.run_build(rec, timeout=15)
+        res = self.run_build(rec)
         self.assertIn("BUILT:none", res.stdout.decode())
 
     def test_fifo_lock_and_fifo_meta_in_sweep(self) -> None:
         self.store.mkdir(mode=0o700)
         os.mkfifo(self.store / ".sweep.lock")
-        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=10, capture_output=True)
+        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=CHILD_TIMEOUT,
+                             capture_output=True)
         self.assertEqual(res.returncode, 0)
         (self.store / ".sweep.lock").unlink()
         self.build_and_publish(self.record())
         meta = self.rec_dir() / NONCE / "meta.json"
         meta.unlink()
         os.mkfifo(meta)
-        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=10, capture_output=True)
+        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=CHILD_TIMEOUT,
+                             capture_output=True)
         self.assertEqual(res.returncode, 0)
         self.assertTrue((self.rec_dir() / NONCE).exists())          # young: kept
         age_tree(self.rec_dir() / NONCE, rc.TTL_SECONDS + 86400)
-        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=10, capture_output=True)
+        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=CHILD_TIMEOUT,
+                             capture_output=True)
         self.assertEqual(res.returncode, 0)
         self.assertFalse((self.rec_dir() / NONCE).exists())         # aged: age rule
 
@@ -1443,15 +1710,32 @@ class SweepTests(Base):
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
         mark = self.tmp / "mark"
-        start = time.monotonic()
-        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=10, capture_output=True,
-                             env=dict(os.environ, AITASKS_REPICK_CONTEXT_SWEEP_DELAY="5",
+        # A sweep that went past the held lock would write the mark and stall
+        # until its own deadline kills it.
+        res = subprocess.run([sys.executable, LIB, "sweep"], timeout=CHILD_TIMEOUT,
+                             capture_output=True,
+                             env=dict(os.environ, AITASKS_REPICK_CONTEXT_SWEEP_DELAY=str(STALL),
                                       AITASKS_REPICK_CONTEXT_SWEEP_MARK=str(mark)))
         self.assertEqual(res.returncode, 0)
-        self.assertLess(time.monotonic() - start, 3)
         self.assertFalse(mark.exists())
 
+    def test_requested_deadline_reaches_the_timer(self) -> None:
+        for env, expected in (({"AITASKS_REPICK_CONTEXT_SWEEP_DEADLINE": "1"}, 1.0),
+                              ({}, rc.SWEEP_DEADLINE)):
+            with self.subTest(env=env):
+                calls: list = []
+                with unittest.mock.patch.dict(os.environ, env), \
+                        unittest.mock.patch.object(rc.signal, "signal"), \
+                        unittest.mock.patch.object(rc.signal, "setitimer",
+                                                   lambda *a: calls.append(a)), \
+                        unittest.mock.patch.object(rc, "_sweep_locked",
+                                                   lambda: calls.append("sweep") or 0):
+                    rc.sweep()
+                self.assertEqual(calls, [(signal.ITIMER_REAL, expected), "sweep",
+                                         (signal.ITIMER_REAL, 0)])
+
     def test_deadline_ends_the_sweep(self) -> None:
+        # The alarm itself; its value is checked above, without a clock.
         self.store.mkdir(mode=0o700)
         for seam in ("AITASKS_REPICK_CONTEXT_SWEEP_STARTUP_DELAY",
                      "AITASKS_REPICK_CONTEXT_SWEEP_DELAY"):
@@ -1459,14 +1743,12 @@ class SweepTests(Base):
                 if (self.store / ".sweep.lock").exists():
                     (self.store / ".sweep.lock").unlink()
                 before = sorted(os.listdir(self.store))
-                start = time.monotonic()
-                res = subprocess.run([sys.executable, LIB, "sweep"], timeout=15,
+                res = subprocess.run([sys.executable, LIB, "sweep"], timeout=CHILD_TIMEOUT,
                                      capture_output=True,
                                      env=dict(os.environ, **{
                                          "AITASKS_REPICK_CONTEXT_SWEEP_DEADLINE": "1",
-                                         seam: "5"}))
+                                         seam: str(STALL)}))
                 self.assertEqual(res.returncode, -signal.SIGALRM)
-                self.assertLess(time.monotonic() - start, 4)
                 if seam.endswith("STARTUP_DELAY"):
                     self.assertEqual(sorted(os.listdir(self.store)), before)
 
