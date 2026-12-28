@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798450438600-221e4ee3
+priority_reasons: [edge_case]
+priority_explanation: "Tests only. Passed in four full suite runs; one of nine tests failed only when sharing one CPU with 14 busy loops, none with 6. The cost of leaving it is a rare false alarm."
+priority_verified_at: 2026-12-28 11:33
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2392
 followup_kind: upstream_defect
 created_at: 2026-12-28 11:24
-updated_at: 2026-12-28 11:24
+updated_at: 2026-12-28 11:33
 ---
 
 ## Origin
