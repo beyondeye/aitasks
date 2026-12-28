@@ -104,3 +104,7 @@ Give each reported `cd` the guarded form from `aidocs/framework/testing_conventi
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2644/risk_evaluated_2026-12-28T09:36:26Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T09:36:49Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_d62cb29b36293a70
