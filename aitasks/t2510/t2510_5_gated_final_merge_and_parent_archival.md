@@ -159,6 +159,8 @@ one slice of it. The rules every slice must respect:
 > | 
 > | 2. `aitask_task_worktree.sh remove`, also with `--branch`. It now keeps the worktree when an unregistered checkout at `aiwork/<task_name>` lies inside it, and answers `WORKTREE_KEPT unregistered_checkout <path of the inner checkout>` with `RESIDUE`. The path is then not the worktree's own. A path with a control character is reported as `unsafe_path`, percent-encoded. `recover-cleanup` would presumably pass this on as `CLEANED_PARTIAL:WORKTREE_KEPT=unregistered_checkout,...`, without a path. The remedies per reason are in the `RESIDUE` list of `task-abort.md`. The reasons `other_worktree` and `symlink_to_checkout` occur only without `--branch`.
 
+> **👁 note:read** id=2026-12-28T11:44:17Z.cd4f7eb9d81c60192414dd1a by=t2510_5 at=2026-12-28T11:44:17Z mode=auto ids=2026-12-28T11:16:47Z.2fa0ff74fe9969e23f171b2b
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
