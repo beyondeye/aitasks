@@ -61,3 +61,7 @@ Guard the merge like the Codex one: on failure, warn with the file name, leave `
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2657/risk_evaluated_2026-12-28T19:47:50Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T19:48:21Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_cdf91fefdeb04472
