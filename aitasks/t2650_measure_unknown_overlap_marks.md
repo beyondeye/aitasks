@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798441212247-7e0c1e0a
+priority_reasons: [user_facing, enables_planned]
+priority_explanation: "Only counts and advises. The main causes of `?` are known: running tasks without an approved file list, and closing notes that cancel a plan's approval. On 2026-12-28 such notes hid a file that two running tasks share. The planned refinement of the warnings (t1343_6) has to report unknown marks anyway."
+priority_verified_at: 2026-12-28 09:00
 effort: low
 depends: []
 issue_type: chore
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: risk_mitigation
 created_at: 2026-12-27 22:43
-updated_at: 2026-12-27 22:43
+updated_at: 2026-12-28 09:00
 ---
 
 ## Origin
