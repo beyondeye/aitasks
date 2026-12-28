@@ -15,6 +15,10 @@ PASS=0; FAIL=0
 # shellcheck disable=SC2034  # mutated by the sourced asserts.sh helpers
 TOTAL=0
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Start from an empty read-only dir, never the invoking one.
+# shellcheck source=lib/scratch_cwd.sh disable=SC1091
+. "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
+enter_scratch_cwd
 # shellcheck source=lib/asserts.sh
 . "$PROJECT_DIR/tests/lib/asserts.sh"
 # shellcheck source=lib/framework_copy.sh

@@ -28,7 +28,7 @@ mk_repo() {
     (
         set -e
         mkdir -p "$d"
-        cd "$d"
+        cd "$d" || exit 1
         git init -q -b main
         git config user.email t@example.invalid
         git config user.name t

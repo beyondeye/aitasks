@@ -482,7 +482,7 @@ for bad in 'a b' '-x' '' aitask-data; do
 done
 run_helper resolve tA --merged-into integ
 assert_eq "24: not valid for resolve" "2:" "$RC:$OUT"
-cd "$PROJECT_DIR"
+cd "$PROJECT_DIR" || exit 1
 
 echo
 echo "=== Results ==="

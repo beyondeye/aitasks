@@ -113,7 +113,8 @@ rebase_in_progress() {
     local rm ra
     rm="$(git -C "$1/local/.aitask-data" rev-parse --git-path rebase-merge)"
     ra="$(git -C "$1/local/.aitask-data" rev-parse --git-path rebase-apply)"
-    ( cd "$1/local/.aitask-data" && [[ -e "$rm" || -e "$ra" ]] ) && echo yes || echo no
+    ( cd "$1/local/.aitask-data" || exit 1
+      if [[ -e "$rm" || -e "$ra" ]]; then echo yes; else echo no; fi )
 }
 sync_out() { ( cd "$1/local" && ./ait sync --batch 2>/dev/null ); }
 
@@ -168,7 +169,8 @@ integration_base: main
 integration_target: dev")"
 head3="$(data_head "$D3")"; bytes3="$(cksum < "$D3/local/.aitask-data/$TASK")"
 # Precondition: the fixture really produces an overlapping hunk.
-( cd "$D3/local" && git -C .aitask-data fetch -q origin 2>/dev/null
+( cd "$D3/local" || exit 1
+  git -C .aitask-data fetch -q origin 2>/dev/null
   git -C .aitask-data rebase origin/aitask-data >/dev/null 2>&1 || true )
 assert_contains "3: precondition - the rebase conflicts on the task file" "$TASK" \
     "$(git -C "$D3/local/.aitask-data" diff --name-only --diff-filter=U 2>/dev/null)"

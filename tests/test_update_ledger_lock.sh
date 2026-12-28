@@ -811,7 +811,7 @@ new_fixture
 for kind in note gate; do
     id=60; [[ "$kind" == gate ]] && id=61
     printf '%s\n\nFrom stdin.\n' "$(body_of "$id")" > "$TMP/desc8_$kind.md"
-    ( cd "$D" && { sleep 3; cat "$TMP/desc8_$kind.md"; } | TASK_DIR=aitasks "$UPDATE" --batch "$id" --desc-file - --silent ) \
+    ( cd "$D" || exit 1; { sleep 3; cat "$TMP/desc8_$kind.md"; } | TASK_DIR=aitasks "$UPDATE" --batch "$id" --desc-file - --silent ) \
         >/dev/null 2>"$TMP/8_$kind.err" &
     u_pid=$!
     sleep 0.5

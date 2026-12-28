@@ -1061,9 +1061,9 @@ T="$(setup_test_env)"; A="$T/aitasks/archived"
 z_zst "$A/_b0/old0.tar.zst" "t50_x.md=p" "t50/t50_1_a.md=c"; z_commit "$T"
 z_run "$T" unpack 50
 assert_eq "Us3: exit 0" "0" "$ZRC"
-r1=$(cd "$T" && bash -c 'export SCRIPT_DIR="$PWD/.aitask-scripts"; source .aitask-scripts/lib/terminal_compat.sh; source .aitask-scripts/lib/task_utils.sh; resolve_task_file 50_1' 2>/dev/null || true)
+r1=$(cd "$T" && bash -c 'export SCRIPT_DIR="$PWD/.aitask-scripts"; source .aitask-scripts/lib/terminal_compat.sh; source .aitask-scripts/lib/task_utils.sh; resolve_task_file 50_1' 2>/dev/null) || true
 assert_contains "Us3: the child resolves loose" "aitasks/archived/t50/t50_1_a.md" "$r1"
-r2=$(cd "$T" && bash -c 'export SCRIPT_DIR="$PWD/.aitask-scripts"; source .aitask-scripts/lib/terminal_compat.sh; source .aitask-scripts/lib/task_utils.sh; resolve_task_file 50' 2>/dev/null || true)
+r2=$(cd "$T" && bash -c 'export SCRIPT_DIR="$PWD/.aitask-scripts"; source .aitask-scripts/lib/terminal_compat.sh; source .aitask-scripts/lib/task_utils.sh; resolve_task_file 50' 2>/dev/null) || true
 assert_contains "Us3: the parent resolves loose" "aitasks/archived/t50_x.md" "$r2"
 s1=$(z_sha "$A/t50_x.md"); s2=$(z_sha "$A/t50/t50_1_a.md")
 z_run "$T" unpack 50

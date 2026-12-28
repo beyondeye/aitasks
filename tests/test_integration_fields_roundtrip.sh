@@ -94,7 +94,7 @@ build_repo() {
         set -e
         git init -q --bare "$d/remote.git"
         git clone -q "$d/remote.git" "$d/r" 2>/dev/null
-        cd "$d/r"
+        cd "$d/r" || exit 1
         git config user.email test@test.com; git config user.name Test
         git config commit.gpgsign false
         echo "# p" > README.md
@@ -562,7 +562,8 @@ S256="$BASE/sha256"
 if git init -q --object-format=sha256 "$S256" 2>/dev/null; then
     git -C "$S256" -c user.email=t@t -c user.name=T commit -q --allow-empty -m x
     F256="$(git -C "$S256" rev-parse HEAD)"
-    ce() { ( cd "$S256" && SCRIPT_DIR="$R/.aitask-scripts" \
+    ce() { ( cd "$S256" || exit 1
+        SCRIPT_DIR="$R/.aitask-scripts" \
         && . "$R/.aitask-scripts/lib/task_utils.sh" \
         && . "$R/.aitask-scripts/lib/integration_fields.sh" \
         && integration_commit_exists "$1" && echo accepted || echo refused ); }
@@ -690,7 +691,7 @@ assert_eq "...and the parent keeps its declaration" "$DECL3" "$(int_lines "$R/ai
 # One predicate for "this call rewrites the parent".
 PRT="$(sed -n '/^parent_rewrite_target()/,/^}/p' "$R/.aitask-scripts/aitask_update.sh")"
 # shellcheck disable=SC2034  # TASK_DIR is read by the eval'd function
-prt() { ( cd "$R" && TASK_DIR=aitasks && eval "$PRT" && parent_rewrite_target "$1" "$2"; echo "rc=$?" ); }
+prt() { ( cd "$R" || exit 1; TASK_DIR=aitasks && eval "$PRT" && parent_rewrite_target "$1" "$2"; echo "rc=$?" ); }
 assert_eq "predicate: a parent id" "rc=0" "$(prt 94 Done)"
 assert_eq "predicate: a child that is not Done" "rc=0" "$(prt 94_1 Ready)"
 assert_eq "predicate: a Done child names its parent" "aitasks/t94_parent.md

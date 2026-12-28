@@ -1562,7 +1562,8 @@ setup_priority_repos() {
         printf 'api\nui\n' > aitasks/metadata/labels.txt
         printf '%s\n' "$PRIO_BASE" > "$PRIO_TASK"
         git add -A && git commit -q -m "priority base" && git push -q
-        cd "$tmpdir/pc2" && git pull -q
+        cd "$tmpdir/pc2" || exit 1
+        git pull -q
     ) >/dev/null 2>&1
     echo "$tmpdir"
 }

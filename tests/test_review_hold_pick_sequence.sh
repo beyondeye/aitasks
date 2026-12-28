@@ -297,11 +297,11 @@ for args in "review_requested pass" "review_approved pending note=new-review-cyc
             "review_approved pending note=superseded-by-review-request" \
             "review_approved pending note=aborted"; do
     # shellcheck disable=SC2086
-    rc="$( cd "$PROJ" && codex "$GATE" append 112 $args type=human >/dev/null 2>&1; echo $? )"
+    rc="$( cd "$PROJ" || exit 1; codex "$GATE" append 112 $args type=human >/dev/null 2>&1; echo $? )"
     assert_eq "(j) accepted without evidence: $args" "0" "$rc"
 done
 n_app="$(blocks 112 review_approved)"
-rc="$( cd "$PROJ" && codex "$GATE" append 112 review_approved pass type=human >/dev/null 2>&1; echo $? )"
+rc="$( cd "$PROJ" || exit 1; codex "$GATE" append 112 review_approved pass type=human >/dev/null 2>&1; echo $? )"
 assert_eq "(j) evidence-less review_approved pass still refused" "3" "$rc"
 assert_eq "(j) refused approval wrote nothing" "$n_app" "$(blocks 112 review_approved)"
 unregister

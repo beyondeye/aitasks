@@ -404,7 +404,8 @@ release_lock() { stale_lock_release "$HELD_DIR" "$HELD_TOKEN"; }
 
 # bg_ensure <N> <out file> — background ensure with the barrier shim.
 bg_ensure() {
-    ( cd "$R" && PATH="$SHIM:$PATH" REAL_SLEEP="$REAL_SLEEP" BARRIER_FILE="$BARRIER_FILE" \
+    ( cd "$R" || exit 1
+      PATH="$SHIM:$PATH" REAL_SLEEP="$REAL_SLEEP" BARRIER_FILE="$BARRIER_FILE" \
         AIT_INTEGRATION_PREVIEW=1 ./.aitask-scripts/aitask_integration.sh ensure "$1" >"$2" 2>"$2.err"
       echo $? >"$2.rc" ) &
     BG_PIDS+=("$!")
@@ -484,7 +485,7 @@ SM="$RUN_TMPDIR/subsrc"
 mkdir -p "$SM"
 (
     set -e
-    cd "$SM"; git init -q -b main; git config user.email t@example.invalid; git config user.name t
+    cd "$SM" || exit 1; git init -q -b main; git config user.email t@example.invalid; git config user.name t
     copy_framework_tree "$PROJECT_DIR/.aitask-scripts" .aitask-scripts
     git add -A; git commit -qm sub; git branch feat/s
 ) >/dev/null 2>&1 || { echo "FAIL: submodule fixture"; exit 1; }
@@ -492,7 +493,7 @@ SUP="$RUN_TMPDIR/super"
 mkdir -p "$SUP"
 (
     set -e
-    cd "$SUP"; git init -q -b main; git config user.email t@example.invalid; git config user.name t
+    cd "$SUP" || exit 1; git init -q -b main; git config user.email t@example.invalid; git config user.name t
     git commit -q --allow-empty -m super
     git -c protocol.file.allow=always submodule add -q "$SM" sub
     git commit -qm "add sub"
@@ -512,11 +513,11 @@ check "the superproject's branch survives" ref_exists "$SUP" feat/s
 OUTER="$RUN_TMPDIR/outer"
 (
     set -e
-    mkdir -p "$OUTER"; cd "$OUTER"; git init -q -b main
+    mkdir -p "$OUTER"; cd "$OUTER" || exit 1; git init -q -b main
     git -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m outer
     git branch feat/n
     git init -q -b main --separate-git-dir "$OUTER/inner.git" "$RUN_TMPDIR/sepx"
-    cd "$RUN_TMPDIR/sepx"
+    cd "$RUN_TMPDIR/sepx" || exit 1
     copy_framework_tree "$PROJECT_DIR/.aitask-scripts" .aitask-scripts
     git add -A; git -c user.email=t@example.invalid -c user.name=t commit -qm x
     git worktree add -q "$RUN_TMPDIR/sepx_linked"
@@ -648,7 +649,7 @@ NX="$RUN_TMPDIR/nested_x"
 (
     set -e
     git init -q -b main --separate-git-dir "$LO/nx.git" "$NX"
-    cd "$NX"
+    cd "$NX" || exit 1
     copy_framework_tree "$PROJECT_DIR/.aitask-scripts" .aitask-scripts
     git add -A; git -c user.email=t@example.invalid -c user.name=t commit -qm x
     mkdir -p "$RUN_TMPDIR/nx_data/aitasks/metadata" "$RUN_TMPDIR/nx_data/aiplans"

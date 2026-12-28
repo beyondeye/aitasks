@@ -1133,9 +1133,31 @@ new_int_repo() {
     ) >/dev/null 2>&1
     ( cd "$r" && pwd -P )
 }
-# tree_state <dir> -> HEAD, its branch, the index and every tracked edit
+# tree_state <dir> -> HEAD, its branch, the index and every tracked edit, or the
+# path of a new `unreadable.*` file when any of them could not be read. The failure
+# is in the value because callers capture it and drop the status. mktemp keeps each
+# marker unique for the run, so two failed reads never compare equal. If mktemp
+# itself fails, a random marker still keeps the value from being empty.
 tree_state() {
-    ( cd "$1" && git rev-parse HEAD && git symbolic-ref -q HEAD; git ls-files -s | cksum; git diff HEAD | cksum )
+    (
+        cd "$1" || exit 1
+        set -o pipefail
+        head="$(git rev-parse HEAD)" || exit 1
+        rc=0; branch="$(git symbolic-ref -q HEAD)" || rc=$?
+        [[ "$rc" -le 1 ]] || exit 1  # 1 is a detached HEAD, anything else an error
+        index="$(git ls-files -s | cksum)" || exit 1
+        edits="$(git diff HEAD | cksum)" || exit 1
+        printf '%s\n' "$head" ${branch:+"$branch"} "$index" "$edits"
+    ) || mktemp "$TMP/unreadable.XXXXXX" || echo "unreadable.$RANDOM$RANDOM"
+}
+# tree_change <saved state> <dir> -> same | changed | unreadable. The negative
+# controls use it: a state that could not be read is not evidence of damage.
+tree_change() {
+    local now
+    now="$(tree_state "$2")"
+    if [[ -z "$1" || -z "$now" || "$1$now" == *unreadable.* ]]; then echo unreadable
+    elif [[ "$1" == "$now" ]]; then echo same
+    else echo changed; fi
 }
 branch_at() { git -C "$1" rev-parse --verify --quiet "refs/heads/$2" || echo missing; }
 IW=(--in-worktree aiwork/tint)
@@ -1277,8 +1299,8 @@ done
 park_dead "$RW"; : > "$LOCKD/merge_dir"
 mutant trustempty 's/^    merge_lock_tree "$1" || return 3$/    merge_lock_tree "$1" || { _MERGE_LOCK_MODE=legacy; return 0; }/'
 ( cd "$RW" && AIT_AGENT_PID="$BW" "$MUT" force-release --reset-hard --yes ) >/dev/null 2>&1
-assert_eq "W6 control: trusting the damaged record loses the main checkout's edit" "lost" \
-    "$([[ "$before" == "$(tree_state "$RW")" ]] && echo kept || echo lost)"
+assert_eq "W6 control: trusting the damaged record loses the main checkout's edit" "changed" \
+    "$(tree_change "$before" "$RW")"
 free_lock; git -C "$IT" merge --abort 2>/dev/null || true
 # A reservation written before the mode was recorded: trusted only where the main
 # checkout is on the recorded output branch.
@@ -1390,15 +1412,15 @@ assert_eq "W8: the edits survive that too" "$moved" "$(tree_state "$IT")"
 assert_dir_exists "W8: the reservation is kept" "$LOCKD"
 mutant nobranch 's/ && \[\[ "$p" -ef \. \]\] \&\&$/ \&\&/; s/^    if p=.*_proven_worktree.*&&$/    if :  \&\&/'
 ( cd "$RW" && AIT_AGENT_PID="$BW" "$MUT" force-release --reset-hard --yes ) >/dev/null 2>&1
-assert_eq "W8 control: comparing only the repository loses the edits" "lost" \
-    "$([[ "$moved" == "$(tree_state "$IT")" ]] && echo kept || echo lost)"
+assert_eq "W8 control: comparing only the repository loses the edits" "changed" \
+    "$(tree_change "$moved" "$IT")"
 disable_seams
 
 echo "--- Case W9: a tag named like the task branch ---"
 free_lock
 tag_repo() {
     RW="$(new_int_repo "$1")"
-    ( cd "$RW" && git worktree add -q --detach aiwork/tagwork aitask/tint && cd aiwork/tagwork &&
+    ( cd "$RW" && git worktree add -q --detach aiwork/tagwork aitask/tint && cd aiwork/tagwork && \
       printf 'tag\n' > tag.txt && git add -A && git commit -qm tag && git tag aitask/town ) >/dev/null 2>&1
 }
 tag_repo rw9
@@ -1460,7 +1482,7 @@ assert_eq "W10: no ref moved in either" "$refs" "$(git -C "$RW" for-each-ref; gi
 mutant noprove 's/^    if ! _enter_merge_dir "$merge_dir" "$out_branch"; then$/    if [[ -n "$merge_dir" ]] \&\& ! cd "$merge_dir"; then/'
 swap_during_wait rw10c "$MUT"
 assert_eq "W10 control: without the second proof the other repository gets the merge" "changed" \
-    "$([[ "$foreign" == "$(tree_state "$IT")" ]] && echo untouched || echo changed)"
+    "$(tree_change "$foreign" "$IT")"
 
 echo "--- Case W11: cleanup --branch, and the foreign-worktree refusal ---"
 free_lock
@@ -1483,7 +1505,7 @@ free_lock
 echo "--- Case W12: cleanup removes only the worktree that holds the branch ---"
 free_lock
 RW="$(new_int_repo rw12)"
-( cd "$RW" && git worktree move aiwork/town aiwork/elsewhere && git worktree add -q -b other aiwork/town main &&
+( cd "$RW" && git worktree move aiwork/town aiwork/elsewhere && git worktree add -q -b other aiwork/town main && \
   printf 'secret.env\n' >> "$(git rev-parse --git-common-dir)/info/exclude" && printf 'keep\n' > aiwork/town/secret.env ) >/dev/null 2>&1
 broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null
 assert_eq "W12: cleaned" "CLEANED" "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
@@ -1500,7 +1522,7 @@ assert_dir_exists "W12: ...the worktree stays" "$RW/aiwork/town"
 
 for kind in $DAMAGES; do
     free_lock; RW="$(new_int_repo "rw12_$kind")"
-    ( cd "$RW" && git worktree move aiwork/town aiwork/elsewhere && git worktree add -q -b other aiwork/town main &&
+    ( cd "$RW" && git worktree move aiwork/town aiwork/elsewhere && git worktree add -q -b other aiwork/town main && \
       printf 'secret.env\n' >> "$(git rev-parse --git-common-dir)/info/exclude" && printf 'keep\n' > aiwork/town/secret.env ) >/dev/null 2>&1
     broker "$RW" "$AW" begin tA aitask/tint aitask/town "${IW[@]}" >/dev/null; damage "$kind"
     assert_eq "W12 $kind: cleanup does not run" "CLEANED_PARTIAL:cleanup_did_not_run" "$(broker "$RW" "$AW" cleanup tA town --task-complete)"
@@ -1535,7 +1557,7 @@ install_fw() {  # <checkout>
 # rel_broker <TMPDIR|AITASKS_LOCK_DIR> <checkout> <anchor> <args...>
 rel_broker() {
     local var="$1" at="$2" pid="$3"; shift 3
-    ( cd "$at" && unset AITASKS_LOCK_DIR && export "$var=reltmp" &&
+    ( cd "$at" && unset AITASKS_LOCK_DIR && export "$var=reltmp" && \
       AIT_AGENT_PID="$pid" ./.aitask-scripts/aitask_merge_task.sh "$@" 2>/dev/null )
 }
 for var in TMPDIR AITASKS_LOCK_DIR; do
