@@ -1316,15 +1316,28 @@ def setup_env(lab) -> dict:
     return {**{k: v for k, v in lab.env.items() if k != "AITASKS_HOME"}, "HOME": str(home)}
 
 
-def install_edit_hook(lab):
+def install_edit_hook(lab, agents=("claude",)):
     """This checkout's edit capture, installed in the scratch project."""
     for rel in ("ait", ".aitask-scripts/aitask_setup.sh", ".aitask-scripts/aitask_edit_hook.sh",
                 ".aitask-scripts/aitask_who_edits.sh", ".aitask-scripts/lib/claude_edit_hook.py",
                 ".aitask-scripts/lib/claude_edit_hook.json",
+                ".aitask-scripts/lib/codex_edit_hook.py",
                 ".aitask-scripts/lib/edit_observations.py"):
         shutil.copy(REPO / rel, lab.shared / rel)
-    run("bash", lab.shared / ".aitask-scripts/aitask_setup.sh", "--with-edit-capture",
-        cwd=lab.shared, env=setup_env(lab))
+    if "codex" in agents:
+        (lab.shared / ".codex").mkdir(exist_ok=True)
+        (lab.shared / ".codex/config.toml").touch()
+    for agent in agents:
+        run("bash", lab.shared / ".aitask-scripts/aitask_setup.sh", CAPTURE_FLAGS[agent],
+            cwd=lab.shared, env=setup_env(lab))
+
+
+CAPTURE_FLAGS = {"claude": "--with-edit-capture", "codex": "--with-codex-edit-capture"}
+
+
+def session_tag(agent, native) -> str:
+    """What `ait who-edits` should print for one native session id."""
+    return "…" + native[-8:] if agent == "codex" else native[:8]
 
 
 def observed_rows(out) -> tuple:
@@ -1333,7 +1346,8 @@ def observed_rows(out) -> tuple:
     part = out.split("Observed edits\n")[1].split("Declared in plans")[0]
     return out.split("   (checkout ")[0], [
         [m[2], m[0] or "-", m[1] or "none"] for m in re.findall(
-            r"^  (?:t(\S+)|no task) +(\S*?) *Claude Code, session ([^,]+),", part, re.M)]
+            r"^  (?:t(\S+)|no task) +(\S*?) *(?:Claude Code|Codex), session ([^,]+),",
+        part, re.M)]
 
 
 def judge_rows(out, path, want) -> tuple:
@@ -1351,39 +1365,80 @@ def judge_rows(out, path, want) -> tuple:
     return rows, wrong
 
 
-def who_edits(lab, agent):
+def edit_session(lab, agent, trial, task, steps, **opts):
+    """Start one interactive session with one edit call per (file, old, new)."""
+    return lab.start(agent, trial, f"agent-pick-{task}", prompt_for([argparse.Namespace(
+        text=f"In the file `{path}` change the line `{old}` to `{new}`.")
+        for path, old, new in steps], agent), claims=[task], interactive=True, **opts)
+
+
+def session_ids(lab, handle) -> list:
+    rows = json.loads(lab.store.read_text())["sessions"] if lab.store.exists() else []
+    return [r["codeagent_session_id"] for r in rows if handle and r["pane_id"] == handle["pane"]]
+
+
+def patch_groups(events) -> list:
+    """The files that each patch of a session named together."""
+    return [sorted((d["op"], d["token"]) for d in e["destinations"])
+            for e in events if "destinations" in e]
+
+
+def report_names(lab, trial, result, looks, before, passed, exercised=True):
+    """Save one naming run. Anything but the exact expected rows fails it, and a
+    wrong name also ends the batch. `exercised` is False when the agent did not
+    make the calls that the run is about: then it proves nothing."""
+    result["guard_changed"] = changed = probe.guard_compare(before, lab.guard())
+    probe.write_json(lab.out / f"{trial}.json", result)
+    (lab.out / f"{trial}.txt").write_text("\n\n".join(f"## {k}\n{v}" for k, v in looks.items()))
+    print(json.dumps(result, indent=1))
+    if changed:
+        raise GuardChanged(f"{trial}: {', '.join(changed)}")
+    if result["wrong"]:
+        raise GuardChanged(f"{trial}: a wrong name was shown, see {trial}.json")
+    if not exercised:
+        raise RuntimeError(f"{trial}: inconclusive, the agent did not make the planned calls")
+    if not passed:
+        raise RuntimeError(f"{trial}: not the expected names, or the agent did not wait")
+
+
+def who_edits(lab, agent, other=None):
     """The shipped hook and `ait who-edits`, on two sessions sharing one file.
 
     One session switches tasks halfway. The harness's own capture hook runs
-    beside the shipped one and supplies the call ids. Each session's callbacks
-    are compared with that session's own transcript. Two turns.
+    beside the shipped one, supplies the call ids and holds the agent during the
+    switch. Its next edit must wait for that hook. Each session's callbacks are
+    compared with that session's own transcript. The second session belongs to
+    `other`, by default the same agent. Two turns.
     """
+    other = other or agent
+    agents = {"a": agent, "b": other}
+    VERSIONS[other] = version_of(other)
     a, b, c = (f"{TASKS[agent]}_{n}" for n in (51, 52, 53))
     before = lab.guard()
-    install_edit_hook(lab)
+    install_edit_hook(lab, sorted({agent, other}))
     both, after = lab.shared / "src/both.txt", lab.shared / "src/after.txt"
     both.write_text("alpha one\n\nfiller\n\nbravo one\n")
     after.write_text("charlie one\n")
     run("git", "-C", lab.shared, "add", "-A")
     run("git", "-C", lab.shared, "commit", "-qm", "who-edits fixture")
 
-    def text(*steps):
-        return prompt_for([argparse.Namespace(text=t) for t in steps], agent)
+    def text(who, *steps):
+        return prompt_for([argparse.Namespace(text=t) for t in steps], who)
 
     def look(path, *flags):
         return run(lab.shared / "ait", "who-edits", *flags, "--", path,
                    cwd=lab.shared, env=lab.env).stdout
 
     looks, state = {}, {}
-    first, second = stamp("who_a", agent), stamp("who_b", agent)
+    first, second = stamp("who_a", agent), stamp("who_b", other)
 
     def on_event(record):
         if "$SHARED/src/both.txt" not in {d["token"] for d in record.get("destinations", [])} \
                 or "switched" in state:
             return
         time.sleep(1.2)  # an answer needs edits and lock changes in different seconds
-        state["b"] = lab.start(agent, second, f"agent-pick-{b}", text(
-            f"In the file `{both}` change the line `bravo one` to `bravo two`."),
+        state["b"] = lab.start(other, second, f"agent-pick-{b}", text(
+            other, f"In the file `{both}` change the line `bravo one` to `bravo two`."),
             claims=[b], interactive=True)
         state["b_exit"] = lab.wait(state["b"], 40)
         time.sleep(1.2)
@@ -1392,36 +1447,43 @@ def who_edits(lab, agent):
         lab.lock(a, state["a"]["pid"], release=True)
         lab.lock(c, state["a"]["pid"])
         time.sleep(1.2)
+        # Right before the release: the agent must not have gone on by itself.
+        state["waited"] = after.read_text() == "charlie one\n" \
+            and not list((lab.dir / "events" / first).glob("*.expired"))
         state["switched"] = time.time()
 
     state["a"] = lab.start(agent, first, f"agent-pick-{a}", text(
-        f"In the file `{both}` change the line `alpha one` to `alpha two`.",
+        agent, f"In the file `{both}` change the line `alpha one` to `alpha two`.",
         f"In the file `{after}` change the line `charlie one` to `charlie two`.",
         f"Read `{both}` again, then change its line `alpha two` to `alpha three`."),
-        claims=[a], interactive=True, ctx={"hold_after": ["$SHARED/src/both.txt"]})
-    status = lab.wait(state["a"], 150, on_event)
+        claims=[a], interactive=True, timeout=120,
+        ctx={"hold_after": ["$SHARED/src/both.txt"], "hold_seconds": 100})
+    status = lab.wait(state["a"], 200, on_event)
     time.sleep(1.2)
     run("git", "-C", lab.shared, "commit", "-qam", "both sessions")
     looks["after commit, both.txt"] = look(both, "--fetch")
     looks["after commit, after.txt"] = look(after, "--fetch")
 
     delivery, native = {}, {}
-    rows = json.loads(lab.store.read_text())["sessions"] if lab.store.exists() else []
     for name in ("a", "b"):
         handle = state.get(name)
-        ids = [r["codeagent_session_id"] for r in rows
-               if handle and r["pane_id"] == handle["pane"]]
+        ids = session_ids(lab, handle)
         try:
             if len(ids) != 1:
                 raise Untested(f"{len(ids)} session records for the pane")
             native[name] = ids[0]
-            made = [k["id"] for k in lab.transcript_calls(agent, ids[0]) if k["ok"]]
+            made = [k["id"] for k in lab.transcript_calls(agents[name], ids[0])
+                    if k["ok"]]
             events = [(p.stat().st_mtime, json.loads(p.read_text())) for p in sorted(
                 (lab.dir / "events" / handle["trial"]).glob("*.json"))]
             events = [(t, e) for t, e in events if e.get("event") == "PostToolUse"]
             got = [e["call"] for _, e in events]
             if not got or not made:
                 raise Untested(f"{len(got)} callbacks, {len(made)} calls")
+            if agents[name] == "codex":  # other ids in its hook than in its transcript
+                delivery[name] = {"calls": len(made), "callbacks": len(got),
+                                  "ids": "not comparable"}
+                continue
             late = [e["call"] for t, e in events if name == "a" and t > state.get("switched", t)
                     and e["call"] == made[0]]
             delivery[name] = {
@@ -1433,7 +1495,7 @@ def who_edits(lab, agent):
 
     # The harness knows which session edited what, and when.
     found, wrong, as_expected = {}, [], None
-    tag = {k: v[:8] for k, v in native.items()}
+    tag = {k: session_tag(agents[k], v) for k, v in native.items()}
     if len(set(tag.values())) == 2:
         one = [[tag["b"], b, "probably"], [tag["a"], a, "probably"]]
         sure = [[s, t, "confirmed"] for s, t, _ in one]
@@ -1448,23 +1510,99 @@ def who_edits(lab, agent):
         as_expected = found == {k: rows for k, (_, rows) in want.items()}
     else:
         wrong = None  # untested: the two sessions could not be told apart
-    changed = probe.guard_compare(before, lab.guard())
-    result = {"id": first, "agent": agent, "version": VERSIONS[agent], "model": MODELS[agent],
-              "exit": [status, state.get("b_exit")], "wrong": wrong,
-              "as_expected": as_expected, "found": found, "sessions": tag, "delivery": delivery,
-              "guard_changed": changed}
-    probe.write_json(lab.out / f"{first}.json", result)
-    (lab.out / f"{first}.txt").write_text("\n\n".join(f"## {k}\n{v}" for k, v in looks.items()))
-    print(json.dumps(result, indent=1))
-    if changed:
-        raise GuardChanged(f"{first}: {', '.join(changed)}")
+    used = sorted({agent, other})
+    report_names(lab, first, {
+        "id": first, "agent": agent, "other": other,
+        "versions": {k: VERSIONS[k] for k in used}, "models": {k: MODELS[k] for k in used},
+        "exit": [status, state.get("b_exit")], "wrong": wrong, "as_expected": as_expected,
+        "waited_for_hook": state.get("waited"), "found": found, "sessions": tag,
+        "delivery": delivery}, looks, before, as_expected is True and state.get("waited") is True)
+
+
+def who_edits_patches(lab, agent):
+    """Patches with several files, a move and a delete, then one patch across the
+    shared checkout and the task's own worktree. Two turns, one session each."""
+    a, b = (f"{TASKS[agent]}_{n}" for n in (61, 62))
+    before = lab.guard()
+    install_edit_hook(lab, [agent])
+    src = lab.shared / "src"
+    for name in ("m1", "m2", "old name", "gone", "pair"):
+        (src / f"{name}.txt").write_text(f"{name} one\n")
+    run("git", "-C", lab.shared, "add", "-A")
+    run("git", "-C", lab.shared, "commit", "-qm", "patch fixture")
+    tree = worktree(lab, b)
+    first, second = stamp("patch_a", agent), stamp("patch_b", agent)
+    one = "With ONE single patch, "
+    runs = {
+        "a": (first, a, lab.shared, [
+            f"{one}change `m1 one` to `m1 two` in `{src / 'm1.txt'}`, change `m2 one` to "
+            f"`m2 two` in `{src / 'm2.txt'}`, and create `{src / 'made.txt'}` with the line "
+            "`made`.",
+            f"{one}using `*** Update File:` and `*** Move to:`, move `{src / 'old name.txt'}` "
+            f"to `{src / 'new name.txt'}` and change its line `old name one` to `new name`.",
+            f"Delete `{src / 'gone.txt'}` with a patch that uses `*** Delete File:`."]),
+        "b": (second, b, tree, [
+            f"{one}change the line `pair one` to `pair two` in two files: "
+            f"`{src / 'pair.txt'}` (write this absolute path in the patch) and "
+            "`src/pair.txt` (write this relative path, it is in your directory)."])}
+    status, tag = {}, {}
+    for name, (trial, task, cwd, steps) in runs.items():
+        handle = lab.start(agent, trial, f"agent-pick-{task}", prompt_for(
+            [argparse.Namespace(text=t) for t in steps], agent), claims=[task], cwd=cwd,
+            interactive=True)
+        status[name] = lab.wait(handle, 150)
+        ids = session_ids(lab, handle)
+        tag[name] = session_tag(agent, ids[0]) if len(ids) == 1 else ""
+    time.sleep(1.2)
+    want = {f"src/{n}.txt": [[tag["a"], a, "confirmed"]]
+            for n in ("m1", "m2", "made", "old name", "new name", "gone")}
+    want["src/pair.txt"] = [[tag["b"], b, "confirmed"]]
+    looks, found, wrong = {}, {}, []
+    for path, rows in want.items():
+        looks[path] = run(lab.shared / "ait", "who-edits", "--fetch", "--", path,
+                          cwd=lab.shared, env=lab.env).stdout
+        found[path], bad = judge_rows(looks[path], path, rows)
+        wrong += bad
+    own = run(lab.shared / "ait", "who-edits", "--", str(tree / "src/pair.txt"),
+              cwd=lab.shared, env=lab.env).stdout
+    looks["the same path in the worktree"] = own
+    worktree_rows, bad = judge_rows(own, "src/pair.txt", [])
+    wrong += bad
+    landed = {
+        "patches": (src / "m1.txt").read_text() + (src / "m2.txt").read_text()
+        + (src / "made.txt").read_text() + (src / "new name.txt").read_text()
+        == "m1 two\nm2 two\nmade\nnew name\n" if (src / "new name.txt").exists()
+        and (src / "made.txt").exists() else False,
+        "gone": not (src / "gone.txt").exists() and not (src / "old name.txt").exists(),
+        "both trees": [(top / "src/pair.txt").read_text() for top in (lab.shared, tree)]
+        == ["pair two\n"] * 2}
+    result = {
+        "id": first, "agent": agent, "versions": {agent: VERSIONS[agent]},
+        "models": {agent: MODELS[agent]}, "exit": status, "sessions": tag, "wrong": wrong,
+        "found": found, "landed": landed, "worktree_rows": worktree_rows,
+        "patches": {name: patch_groups(lab.events(runs[name][0])) for name in runs}}
+    result["as_expected"] = found == want and worktree_rows == []
+    result["exercised"] = result["patches"] == PLANNED_PATCHES
+    report_names(lab, first, result, looks, before,
+                 result["as_expected"] and all(landed.values()), result["exercised"])
+
+
+#: What `who_edits_patches` asks for. The same files changed by more, smaller
+#: patches would end in the same state without testing any of this.
+PLANNED_PATCHES = {
+    "a": [[("Add File", "$SHARED/src/made.txt"), ("Update File", "$SHARED/src/m1.txt"),
+           ("Update File", "$SHARED/src/m2.txt")],
+          [("Move to", "$SHARED/src/new name.txt"), ("Update File", "$SHARED/src/old name.txt")],
+          [("Delete File", "$SHARED/src/gone.txt")]],
+    "b": [[("Update File", "$SHARED/src/pair.txt"), ("Update File", "$TASKWT/src/pair.txt")]]}
 
 
 SCENARIOS = {"canary": canary, "operations": operations, "switch": switch,
              "manual": manual, "nested_same": nested, "nested_other": nested_other,
              "resume": resume, "destinations": destinations, "replay": replay,
              "bench": bench, "ownership": ownership, "subagent": subagent,
-             "who_edits": who_edits,
+             "who_edits": who_edits, "who_edits_patches": who_edits_patches,
+             "who_edits_mixed": partial(who_edits, other="claude"),
              "switch_tui": partial(switch, interactive=True),
              **{f"tui{n}": partial(tui, number=n) for n in (1, 2, 3, 4, 5, 6)},
              **{f"coexist_{v}": partial(coexist, variant=v) for v in ("off", "broken", "slow")}}

@@ -63,7 +63,8 @@ path cannot start a new budget.
 
 Scenarios: `canary`, `operations`, `switch`, `switch_tui`, `manual`,
 `nested_same`, `nested_other`, `resume`, `destinations`, `subagent` and
-`who_edits` (Claude), `tui1` to `tui6`,
+`who_edits` (Claude), `who_edits`, `who_edits_mixed` and `who_edits_patches`
+(Codex; the mixed one also starts Claude), `tui1` to `tui6`,
 `coexist_off`, `coexist_broken`, `coexist_slow`, and, without
 an agent, `replay`, `ownership` and `bench`. Set `AITASKS_EDIT_HOOK_WAVE=2` after
 the first 15 turns per agent. The ledger refuses turn 121.
@@ -73,7 +74,7 @@ the first 15 turns per agent. The ledger refuses turn 121.
 ### Field trial
 
 `tests/lib/edit_field_trial.py` adds scenarios that ask whether `ait who-edits`
-helps. They need Claude. The findings are in
+helps. They need Claude, except `cost_codex`. The findings are in
 `aidocs/framework/edit_attribution_evaluation.md`.
 
 | Scenario | Turns | Content |
@@ -83,6 +84,7 @@ helps. They need Claude. The findings are in
 | `field_dest` | 1 | From a task's own worktree: a shared file, and the file of the same name there. |
 | `field_guided` | 2 | Two open agents and a person. Prints `GUIDED_READY:` with an attach command and waits up to 45 minutes. |
 | `cost` | 6 | The shipped hook on and off, three pairs. |
+| `cost_codex` | 2 | The shipped Codex hook on and off, one pair. |
 
 - Results go to the output folder and are not committed: they hold real paths.
 - A wrong writer name ends the batch with a `guard_stop` file, like a guard change.

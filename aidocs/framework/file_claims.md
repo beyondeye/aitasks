@@ -248,17 +248,20 @@ digested.
 
 ## Observed edits
 
-The second record kind. An opt-in Claude Code hook writes it after each finished
-`Edit` or `Write`, and `ait who-edits` reads it. User-facing behaviour is in
+The second record kind. An opt-in hook writes it after each finished `Edit` or
+`Write` of Claude Code and each finished `apply_patch` of Codex, and
+`ait who-edits` reads it. User-facing behaviour is in
 `website/content/docs/commands/who-edits.md`. The evidence behind the rules is in
 `edit_hook_feasibility.md`.
 
 - Code: `lib/edit_observations.py` (capture, lookup, naming),
-  `aitask_edit_hook.sh`, `aitask_who_edits.sh`, `lib/claude_edit_hook.{py,json}`
-  (the settings entry; `ait setup --with-edit-capture`).
+  `aitask_edit_hook.sh [codex]`, `aitask_who_edits.sh`,
+  `lib/claude_edit_hook.{py,json}` (the settings entry;
+  `ait setup --with-edit-capture`) and `lib/codex_edit_hook.py` (the entry in
+  `.codex/config.toml`; `ait setup --with-codex-edit-capture`).
 - Tests: `tests/test_edit_observations.py`, `tests/test_who_edits.sh`,
-  `tests/test_edit_capture_setup.sh`, and the live scenario `who_edits` in
-  `tests/lib/edit_hook_live.py`.
+  `tests/test_edit_capture_setup.sh`, `tests/test_codex_edit_capture_setup.sh`,
+  and the live scenarios `who_edits*` in `tests/lib/edit_hook_live.py`.
 
 **The record** is `observed-<12 hex of agent+session>-<12 hex of checkout>.json`.
 Its owner is the task whose lock the agent's process held at the edit, or
@@ -267,11 +270,11 @@ Its owner is the task whose lock the agent's process held at the edit, or
 | Field | Meaning |
 | --- | --- |
 | `schema`, `kind` | `1`, `"observed"` |
-| `agent`, `session`, `checkout` | `claudecode`, the native session id, the checkout's real path |
+| `agent`, `session`, `checkout` | `claudecode` or `codex`, the native session id, the checkout's real path |
 | `paths.<path>` | `{at, tool, host, pid, start, start_kind, session_task, lock_task, lock_state}` |
 
 `lock_state` is `read`, `several`, `no_ref`, `unreadable`, `host_unknown`,
-`no_agent` or `delivery_unverified`. The path's whole entry is replaced, and only
+`no_agent`, `shared_service` or `delivery_unverified`. The path's whole entry is replaced, and only
 by a later `at`. A record is validated as a whole, and only values that capture
 can write pass. A damaged one is a gap for
 readers, and the writer leaves it alone.
@@ -279,6 +282,30 @@ readers, and the writer leaves it alone.
 **Where an edit landed** comes from the file's real path, never from the agent's
 directory. The main checkout and a confirmed integration checkout are recorded.
 A task's own worktree is not: the lookup asks Git there.
+
+**A Codex patch** can name several files. Only its header lines are read, never the
+content. Each path is placed on its own, so one patch can be recorded in part. A
+move records the old and the new path. A path that cannot be stored costs one line
+on stderr and hides no other path. Each checkout has its own record, and one that is
+busy or damaged does not stop the other. Codex sends no event for a failed patch, and an
+event without its success text, or for a remote target, is ignored.
+
+**Session label.** The lookup prints the first 8 characters of a Claude Code session
+id and `…` with the last 8 of a Codex one. Codex ids start with a timestamp, so two
+sessions started close together share their first characters.
+
+**Shared services.** A lock names a task only when the process that holds it made the
+edit. A Codex app-server can serve several panes, so an edit below it is stored as
+`shared_service`, without a task. Codex started by the framework is not affected:
+`tui.alternate_screen=never` in `CODEX_TUI_OVERRIDES` keeps it inside the pane's own
+process.
+
+**OpenCode is not supported.** In a normal launch all its sessions share one service
+process. That service's environment holds the `TMUX_PANE` of whichever pane started
+it, so an edit from another pane would be given to the wrong task. Only a
+`--standalone` start has a process of its own, and the framework does not use it. A
+test in `tests/test_edit_observations.py` builds this layout and checks that nobody
+is named.
 
 **Naming.** A session record alone never names a task. A lock matches on host,
 process id and start time, and the lock branch's history is read for the second
@@ -288,7 +315,7 @@ fetch leaves the tracking ref alone, so reading that ref afterwards would pass
 stale evidence off as fresh. `name_task` holds the grading.
 
 **Delivery.** Merging by time makes an older or equal event harmless. A callback
-that Claude Code itself repeats gets a new time and is not recognized. A task is
+that the agent itself repeats gets a new time and is not recognized. A task is
 therefore named only through the exact synchronous entry that setup installs;
 otherwise the edit is stored as `delivery_unverified`. No call ids are stored.
 

@@ -274,6 +274,70 @@ OUT="$(cd "$P" && ./ait who-edits --fetch -- src/a.py 2>&1)"
 assert_contains_re "--fetch may read the missing locks" 't42 +confirmed' "$OUT"
 assert_file_exists "control: the log sees contact" "$RUN_TMPDIR/up.log"
 
+echo "=== a Codex patch through the installed command ==="
+cp "$(command -v bash)" "$RUN_TMPDIR/codex"
+mkfifo "$RUN_TMPDIR/codex_orders"
+# shellcheck disable=SC2016  # expands in the agent
+"$RUN_TMPDIR/codex" -c 'while read -r cmd; do bash "$cmd"; done; :' <"$RUN_TMPDIR/codex_orders" &
+exec 7>&-
+AGENT=$!
+exec 7>"$RUN_TMPDIR/codex_orders"
+export AIT_AGENT_PID="$AGENT"
+if ! "$PY" -c 'import tomllib' 2>/dev/null; then
+    echo "SKIP: no Python with a TOML parser"
+else
+    mkdir -p "$R/.codex"; : >"$R/.codex/config.toml"
+    "$PY" "$R/.aitask-scripts/lib/codex_edit_hook.py" install "$R" >"$RUN_TMPDIR/config"
+    cp "$RUN_TMPDIR/config" "$R/.codex/config.toml"
+    CMD="$("$PY" -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["hooks"]["PostToolUse"][0]["hooks"][0]["command"])' "$R/.codex/config.toml")"
+    # codex <file...> - one event from src/, run as Codex runs it: sh -c in the session's directory
+    codex() {
+        "$PY" - "$R/src" "$@" >"$RUN_TMPDIR/order.in" <<'PY'
+import json, sys
+body = "".join("*** Update File: %s\n@@\n-a\n+b\n" % f for f in sys.argv[2:])
+print(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "apply_patch",
+    "session_id": "019a0000-0000-7000-8000-0000c0dec0de", "cwd": sys.argv[1],
+    "tool_target_is_remote": False,
+    "tool_input": {"command": "*** Begin Patch\n" + body + "*** End Patch"},
+    "tool_response": "Exit code: 0\nOutput:\nSuccess. Updated the following files:\nM x\n"}))
+PY
+        as_agent env -C "$R/src" "${SWITCH[@]}" sh -c "$CMD"
+    }
+    SWITCH=(AIT_X=1)
+    lock 77
+    codex cx1.py "$R/src/cx2.py"
+    assert_eq "exit 0 and silent" "0||" "$RC|$OUT|$ERR"
+    for f in cx1.py cx2.py; do
+        who -- "$f"
+        assert_contains_re "$f names the task" 't77 +probably +Codex, session …c0dec0de' "$OUT"
+    done
+    SWITCH=(AIT_EDIT_CAPTURE=0); codex off.py
+    assert_eq "switched off: silent" "0||" "$RC|$OUT|$ERR"
+    SWITCH=(AIT_X=1)
+    chmod 555 "$R/.aitask-gates/77/claims"
+    codex full.py
+    chmod 755 "$R/.aitask-gates/77/claims"
+    assert_eq "a store that cannot be written: exit 0, no stdout" "0|" "$RC|$OUT"
+    assert_contains "and one line on stderr" "was not recorded" "$ERR"
+    mv "$R/.aitask-scripts/lib/codex_edit_hook.py" "$RUN_TMPDIR/away"
+    codex gone.py
+    assert_eq "a missing component: exit 0, no stdout" "0|" "$RC|$OUT"
+    assert_contains "and one line on stderr" "was not recorded" "$ERR"
+    who -- cx1.py
+    assert_contains_re "lookups work without it" 't77 +probably +Codex, session …c0dec0de' "$OUT"
+    payload "$R/src/claude_alone.py"; as_agent "$HOOK"
+    assert_eq "Claude Code capture works without it" "0||" "$RC|$OUT|$ERR"
+    who -- claude_alone.py
+    assert_contains "and is listed" "Claude Code, session" "$OUT"
+    mv "$RUN_TMPDIR/away" "$R/.aitask-scripts/lib/codex_edit_hook.py"
+    for f in off.py full.py gone.py; do
+        who -- "$f"; assert_contains "$f is not recorded" "none recorded" "$OUT"
+    done
+    as_agent "$HOOK" someone
+    assert_eq "an unknown agent: exit 0, no stdout" "0|" "$RC|$OUT"
+    assert_contains "and says so" "unknown agent" "$ERR"
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed (of $TOTAL)"
 [[ "$FAIL" -eq 0 ]]

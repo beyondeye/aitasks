@@ -100,6 +100,16 @@ ait setup --edit-capture-status    # is it installed? writes nothing
 ait setup --no-edit-capture        # remove it
 ```
 
+For Codex there is a separate hook with its own flags. The full `ait setup` does not ask about it:
+
+```bash
+ait setup --with-codex-edit-capture
+ait setup --codex-edit-capture-status
+ait setup --no-codex-edit-capture
+```
+
+It goes into `.codex/config.toml`, and Codex runs it only after you accept it. Its next start in the project waits at "Hooks need review" for your answer.
+
 Each flag runs alone and skips every other setup step. See [Who Edits]({{< relref "/docs/commands/who-edits#turn-edit-capture-on-or-off" >}}) for what is recorded.
 
 

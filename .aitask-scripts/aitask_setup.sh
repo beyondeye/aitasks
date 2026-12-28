@@ -4257,36 +4257,48 @@ setup_hooks_only() {
     return 0
 }
 
-# Renderer for ait_cas_rewrite: <snapshot> <action> <project> <python>. Keeps the
-# helper's status in the caller's EC_RC.
+# Renderer for ait_cas_rewrite: <snapshot> <action> <project> <python> <helper>.
+# Keeps the helper's status in the caller's EC_RC.
 _edit_capture_render() {
     EC_RC=0
-    PYTHONDONTWRITEBYTECODE=1 "$4" "$SETUP_LIB_DIR/claude_edit_hook.py" "$2" "$3" "$1" || EC_RC=$?
+    PYTHONDONTWRITEBYTECODE=1 "$4" "$SETUP_LIB_DIR/$5" "$2" "$3" "$1" || EC_RC=$?
     return "$EC_RC"
 }
 
-# Installed is not active: says so and returns 0 when Claude Code hooks are off.
-# That policy is the user's, so it is only reported. <python> <project>
+# Installed is not active: says so and returns 0 when the agent's hooks are off.
+# That policy is the user's, so it is only reported. <python> <project> <agent>
 _edit_capture_disabled() {
-    [[ "$(PYTHONDONTWRITEBYTECODE=1 "$1" "$SETUP_LIB_DIR/claude_edit_hook.py" status "$2")" == "disabled" ]] || return 1
-    warn "Nothing is recorded yet: disableAllHooks is set in this project's .claude settings."
+    [[ "$(PYTHONDONTWRITEBYTECODE=1 "$1" "$SETUP_LIB_DIR/$3_edit_hook.py" status "$2")" == "disabled" ]] || return 1
+    if [[ "$3" == "codex" ]]; then
+        warn "Nothing is recorded yet: hooks = false is set under [features] in this project's .codex/config.toml."
+    else
+        warn "Nothing is recorded yet: disableAllHooks is set in this project's .claude settings."
+    fi
     info "Edits are recorded once that setting is removed."
 }
 
 # --- `ait setup --with-edit-capture | --no-edit-capture | --edit-capture-status` ---
-# The opt-in PostToolUse hook behind `ait who-edits`. The full setup offers it
-# through offer_edit_capture. lib/claude_edit_hook.py decides what may be touched:
-# only an entry equal to the shipped one. This function only writes its result,
-# and leaves the change uncommitted: the file is shared, so the user reviews it.
-# With "full" as second argument the caller is the full setup, which asks about
-# committing its framework files, this one included, at the end.
+# --- and the same three flags for Codex: --with-codex-edit-capture and so on ---
+# The opt-in PostToolUse hook behind `ait who-edits`. The full setup offers it for
+# Claude Code through offer_edit_capture. lib/<agent>_edit_hook.py decides what may
+# be touched: only an entry equal to the shipped one. This function only writes its
+# result, and leaves the change uncommitted: the file is shared, so the user
+# reviews it. With "full" as second argument the caller is the full setup, which
+# asks about committing its framework files, this one included, at the end.
+#   setup_edit_capture <action> [full|""] [claude|codex]
 #   exit 0 done / nothing to do, 1 refused or failed (file unchanged)
 setup_edit_capture() {
-    local action="$1" caller="${2:-}"
-    local project_dir dest_file python_cmd rc=0 cas=0
+    local action="$1" caller="${2:-}" agent="${3:-claude}"
+    local project_dir dest_rel dest_file helper label python_cmd rc=0 cas=0
     local EC_RC=0   # set by _edit_capture_render
     project_dir="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-    dest_file="$project_dir/.claude/settings.json"
+    helper="${agent}_edit_hook.py"
+    if [[ "$agent" == "codex" ]]; then
+        dest_rel=".codex/config.toml" label="Codex edit capture"
+    else
+        dest_rel=".claude/settings.json" label="Edit capture"
+    fi
+    dest_file="$project_dir/$dest_rel"
 
     # shellcheck source=lib/python_resolve.sh
     source "$SETUP_LIB_DIR/python_resolve.sh"
@@ -4297,29 +4309,29 @@ setup_edit_capture() {
     fi
 
     if [[ "$action" == "status" ]]; then
-        PYTHONDONTWRITEBYTECODE=1 "$python_cmd" "$SETUP_LIB_DIR/claude_edit_hook.py" status "$project_dir"
+        PYTHONDONTWRITEBYTECODE=1 "$python_cmd" "$SETUP_LIB_DIR/$helper" status "$project_dir"
         return 0
     fi
 
     # Ask first, so a refusal or a no-op stages nothing.
-    PYTHONDONTWRITEBYTECODE=1 "$python_cmd" "$SETUP_LIB_DIR/claude_edit_hook.py" \
+    PYTHONDONTWRITEBYTECODE=1 "$python_cmd" "$SETUP_LIB_DIR/$helper" \
         "$action" "$project_dir" >/dev/null || rc=$?
     if [[ "$rc" -eq 0 ]]; then
         # As for the session hook: a read-only file means "do not touch".
         if [[ -e "$dest_file" && ! -w "$dest_file" ]]; then
-            warn ".claude/settings.json is not writable — left unchanged."
+            warn "$dest_rel is not writable — left unchanged."
             return 1
         fi
-        # Claude Code and other tools write this file too. The new text is built
+        # The agent and other tools write this file too. The new text is built
         # from a snapshot and swapped in only while the file still equals it.
         # shellcheck source=lib/registry_cas.sh
         source "$SETUP_LIB_DIR/registry_cas.sh"
-        ait_cas_rewrite "$dest_file" 3 _edit_capture_render "$action" "$project_dir" "$python_cmd" || cas=$?
+        ait_cas_rewrite "$dest_file" 3 _edit_capture_render "$action" "$project_dir" "$python_cmd" "$helper" || cas=$?
         if [[ "$cas" -eq 2 ]]; then
-            warn ".claude/settings.json keeps changing — nothing written. Try again."
+            warn "$dest_rel keeps changing — nothing written. Try again."
             return 1
         elif [[ "$cas" -ne 0 && "$EC_RC" -eq 0 ]]; then
-            warn "Could not write .claude/settings.json — left unchanged."
+            warn "Could not write $dest_rel — left unchanged."
             return 1
         fi
         rc="$EC_RC"   # the file may have changed since the first question
@@ -4328,29 +4340,40 @@ setup_edit_capture() {
         0) ;;
         3)
             if [[ "$action" == "install" ]]; then
-                success "Edit capture is already installed — nothing to do."
-                _edit_capture_disabled "$python_cmd" "$project_dir" || true
+                success "$label is already installed — nothing to do."
+                _edit_capture_disabled "$python_cmd" "$project_dir" "$agent" || true
             else
-                success "Edit capture is not installed — nothing to do."
+                success "$label is not installed — nothing to do."
             fi
             return 0
             ;;
         *)
-            warn "Settings left unchanged — see above. Edit .claude by hand, then re-run."
+            warn "Settings left unchanged — see above. Edit ${dest_rel%%/*} by hand, then re-run."
             return 1
             ;;
     esac
 
     if [[ "$action" == "install" ]]; then
-        success "Edit capture installed in .claude/settings.json."
-        if ! _edit_capture_disabled "$python_cmd" "$project_dir"; then
+        success "$label installed in $dest_rel."
+        if _edit_capture_disabled "$python_cmd" "$project_dir" "$agent"; then
+            :
+        elif [[ "$agent" == "codex" ]]; then
+            info "Codex records nothing until you accept the hook. Its next start in this"
+            info "project stops at \"Hooks need review\" and waits for your answer, also when"
+            info "the framework starts it. Everyone who uses this project gets that question."
+            info "After that it records which files each patch changed, with the time,"
+            info "session and process. No content is stored."
+        else
             info "Claude Code sessions started from now on record which file each Edit and"
             info "Write changed, with the time, session and process. No content is stored."
         fi
         info "The records stay on this machine, in .aitask-gates/. Read them with:"
         info "  ait who-edits -- <path>"
+        if [[ "$agent" == "claude" && -f "$project_dir/.codex/config.toml" ]]; then
+            info "For Codex sessions as well: ait setup --with-codex-edit-capture"
+        fi
     else
-        success "Edit capture removed from .claude/settings.json. Existing records are kept."
+        success "$label removed from $dest_rel. Existing records are kept."
     fi
     if [[ "$caller" == "full" ]]; then
         info "This file applies to everyone who uses this project. It is handled with"
@@ -7480,6 +7503,9 @@ Options:
                 Only remove that hook; recorded edits are kept
   --edit-capture-status
                 Only print whether it is installed; writes nothing
+  --with-codex-edit-capture, --no-codex-edit-capture, --codex-edit-capture-status
+                The same three for Codex, in .codex/config.toml. Codex asks you
+                to review the hook before it runs it
   --local-engine <path>
                 Install this ait-testmap binary as the test map engine (it must
                 report exactly this framework's version) instead of downloading
@@ -7531,7 +7557,7 @@ main() {
     # Codex question server flag (t2297): 1 = --with-codex-questions,
     # 0 = --no-codex-questions, "" = ask / remembered decision.
     CODEX_QUESTIONS_FLAG=""
-    local edit_capture="" all_args=$#
+    local edit_capture="" edit_capture_agent=claude all_args=$#
     local hooks_only=0 assume_yes=0 no_home_migration=0 codex_questions_flags=0
     local args=()
     # Test map engine flags, passed through to install_engine_binary.
@@ -7547,6 +7573,9 @@ main() {
             --with-edit-capture)   edit_capture=install; shift ;;
             --no-edit-capture)     edit_capture=remove; shift ;;
             --edit-capture-status) edit_capture=status; shift ;;
+            --with-codex-edit-capture)   edit_capture=install; edit_capture_agent=codex; shift ;;
+            --no-codex-edit-capture)     edit_capture=remove; edit_capture_agent=codex; shift ;;
+            --codex-edit-capture-status) edit_capture=status; edit_capture_agent=codex; shift ;;
             --yes)       assume_yes=1; shift ;;
             --no-home-migration) no_home_migration=1; shift ;;
             --local-engine)
@@ -7573,9 +7602,9 @@ main() {
     set -- "${args[@]}"
 
     if [[ -n "$edit_capture" ]]; then
-        [[ "$all_args" -eq 1 ]] || die "--with-edit-capture, --no-edit-capture and --edit-capture-status each run alone"
+        [[ "$all_args" -eq 1 ]] || die "--with-edit-capture, --no-edit-capture and --edit-capture-status each run alone, and so do their codex forms"
         local ec_rc=0
-        setup_edit_capture "$edit_capture" || ec_rc=$?
+        setup_edit_capture "$edit_capture" "" "$edit_capture_agent" || ec_rc=$?
         exit "$ec_rc"
     fi
     if [[ "$assume_yes" == "1" && "$hooks_only" != "1" ]]; then

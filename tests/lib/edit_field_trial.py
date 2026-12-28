@@ -84,6 +84,42 @@ def edits_of(log, root) -> list:
     return rows
 
 
+def codex_edits(text, root) -> list:
+    """Every `apply_patch` call of one file in a Codex rollout: {path, at, end, ok}.
+    A call without a result has no end. It is ok only when Codex reported that
+    file as changed before the call ended."""
+    rows, by_id, open_rows = [], {}, []
+
+    def rel(path):
+        return os.path.relpath(os.path.realpath(os.path.join(root, path)), root)
+
+    for line in text.splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:  # the last line of a running session may be cut off
+            continue
+        part = item.get("payload") or {}
+        kind = part.get("type")
+        if kind == "custom_tool_call" and "*** Begin Patch" in part["input"]:
+            _, found = probe.endpoints("codex", "apply_patch", {
+                "command": part["input"].replace("\\n", "\n")})
+            row = {"path": rel(found[0][1]) if len(found) == 1 else "", "ok": False,
+                   "at": seconds(item["timestamp"]), "end": None}
+            by_id[part["call_id"]] = row
+            rows.append(row)
+            open_rows.append(row)
+        elif kind == "item_completed" and part["item"].get("type") == "FileChange" \
+                and part["item"].get("status") == "completed":
+            changed = {rel(p) for p in part["item"]["changes"]}
+            for row in open_rows:
+                row["ok"] = row["ok"] or row["path"] in changed
+        elif kind == "custom_tool_call_output" and part["call_id"] in by_id:
+            row = by_id[part["call_id"]]
+            row["end"] = seconds(item["timestamp"])
+            open_rows.remove(row)
+    return rows
+
+
 def answers_in(text) -> list:
     """The complete `ait who-edits` answers in a command's output."""
     parts = re.split(r"(?m)^(?=\S.*   \(checkout )", text)
@@ -611,6 +647,46 @@ def cost(lab, agent, pairs=3, edits=10):
                   {"figures": figures, "sessions": sessions}, [])
 
 
+def cost_codex(lab, agent="codex", edits=10):
+    """The shipped Codex hook on and off: one pair, one turn per session."""
+    before = lab.guard()
+    live.install_edit_hook(lab, ["codex"])
+    names = {side: [f"src/cost_{side}_{n}.txt" for n in range(edits)] for side in ("on", "off")}
+    for rel in names["on"] + names["off"]:
+        (lab.shared / rel).write_text("old\n")
+    with open(lab.shared / ".gitignore", "a") as fh:
+        fh.write(".aitask-gates/\n")
+    git(lab.shared, "add", "-A")
+    git(lab.shared, "commit", "-qm", "cost fixture")
+    # A lock branch of realistic size: a copy of this repository's, read from here.
+    git(lab.origin, "fetch", "-q", live.REPO,
+        "+refs/remotes/origin/aitask-locks:refs/heads/aitask-locks")
+    git(lab.shared, "fetch", "-q", "origin")
+    sessions = []
+    for number, side in enumerate(("on", "off"), 1):
+        capture_setup(lab, f"--{'with' if side == 'on' else 'no'}-codex-edit-capture")
+        said = capture_setup(lab, "--codex-edit-capture-status")
+        load = os.getloadavg()[0]
+        handle = live.edit_session(lab, "codex", live.stamp(f"cost_{side}", "codex"),
+                                   f"990_{number}", [(lab.shared / rel, "old", "new")
+                                                     for rel in names[side]], hooks="off")
+        code = lab.wait(handle, 240)
+        rows = json.loads(lab.store.read_text())["sessions"] if lab.store.exists() else []
+        rows = [r for r in rows if r["pane_id"] == handle["pane"]]
+        one = rows[0] if len(rows) == 1 else None
+        sessions.append({
+            "pair": 0, "side": side, "status": (said.split() or ["unknown"])[-1], "exit": code,
+            "load": [round(load, 1), round(os.getloadavg()[0], 1)],
+            "records": records_of(lab, one["codeagent_session_id"]) if one else {},
+            "calls": codex_edits(Path(one["transcript_path"]).read_text(), str(lab.shared))
+            if one else []})
+        probe.write_json(lab.out / f"cost_codex_{side}.json", sessions[-1])
+    figures = cost_figures(sessions)
+    print(json.dumps(figures, indent=1), flush=True)
+    return report(lab, live.stamp("cost", "codex"), "codex", before,
+                  {"figures": figures, "sessions": sessions}, [])
+
+
 # --- the guided session ------------------------------------------------------------------------------------
 
 
@@ -854,6 +930,7 @@ def stand_in(argv) -> int:
 
 
 live.SCENARIOS.update(field=field, field_more=field_more, field_dest=field_dest, cost=cost,
+                      cost_codex=cost_codex,
                       field_guided=field_guided)
 
 

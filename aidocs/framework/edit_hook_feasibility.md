@@ -269,6 +269,25 @@ yet, so it was not measured here.
 | OpenCode with `--standalone` | Probable: the framework keeps no OpenCode session records | Declared |
 | OpenCode on its shared service, the normal launch | Not tested. A hook there has no process link to the agent's pane. | Declared |
 
+This is what the probe observed. What the product supports is under
+[Update: shipped support](#update-shipped-support-2026-12-27).
+
+## Update: shipped support (2026-12-27)
+
+`ait who-edits` now records Claude Code and Codex. The rest of this document
+describes the probe and its versions, and is unchanged. Runs and methods are in
+`edit_attribution_evaluation.md`.
+
+| Agent and start | Status | Version checked | Best level | Measured time per edit |
+| --- | --- | --- | --- | --- |
+| Claude Code, interactive | Supported | 2.1.354 | Confirmed | About 160 ms added, live |
+| Codex, started by the framework | Supported, after the user accepts the hook | 0.179.0 | Confirmed | 139 ms offline for one file. Live difference not measured |
+| Codex on its shared app-server, for example a plain `codex` | Edits listed without a task. Offline test only | none | Edit without a task | Not measured |
+| Codex from npm, where a Node process owns the pane | Untested. Probably listed without a task | none | Unknown | Not measured |
+| Claude Code and Codex, headless | Untested with the shipped hook | none | Unknown | Not measured |
+| OpenCode on its shared service, the normal start | Unsupported | 2.5.1, by inspection | Declared | None |
+| OpenCode with `--standalone` | Unsupported. The framework does not start it this way | 2.5.1, in this probe | Declared | None |
+
 ## Results by rule
 
 Correct / withheld / wrong, over all 123 live events, including the seven that

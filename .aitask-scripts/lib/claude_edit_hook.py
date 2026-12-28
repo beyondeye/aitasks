@@ -97,9 +97,12 @@ def _is_foreign(entry, project):
     return os.path.commonpath([here, os.path.realpath(path)]) != here
 
 
-def entries(settings, name, project):
-    """(exact, others): positions of every entry that runs our script."""
-    event_name, ours = fragment()
+def entries(settings, name, project, expected=None):
+    """(exact, others): positions of every entry that runs our script.
+
+    `expected` is the (event, group) that counts as exact. codex_edit_hook.py
+    passes its own; Codex hooks have the same shape."""
+    event_name, ours = expected or fragment()
     exact, others = [], []
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):

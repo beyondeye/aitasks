@@ -2,7 +2,8 @@
 
 Two entry points share this module, so they cannot disagree about a path:
 
-    capture  run by aitask_edit_hook.sh after a Claude Code Edit or Write
+    capture  run by aitask_edit_hook.sh after a finished edit in Claude Code
+             (Edit, Write) or Codex (apply_patch)
     lookup   run by aitask_who_edits.sh (`ait who-edits`), read-only
 
 Records live in the claim store (file_claims.py), one file per session and
@@ -33,8 +34,10 @@ import file_claims as fc                      # noqa: E402
 SCHEMA = 1
 KIND = "observed"
 PREFIX = "observed-"
-AGENT = "claudecode"
-TOOLS = ("Edit", "Write")
+AGENT, CODEX = "claudecode", "codex"
+#: The tools each supported agent reports.
+TOOLS = {AGENT: ("Edit", "Write"), CODEX: ("apply_patch",)}
+NAMES = {AGENT: "Claude Code", CODEX: "Codex"}
 LOCK_BRANCH = "refs/heads/aitask-locks"
 LOCK_REF = "refs/remotes/origin/aitask-locks"
 STORE_TIMEOUT_S = 1
@@ -42,7 +45,7 @@ GIT_TIMEOUT_S = 3
 FETCH_TIMEOUT_S = 5
 RECORDED_ROLES = ("main", "integration")
 LOCK_STATES = ("read", "several", "no_ref", "unreadable", "host_unknown",
-               "no_agent", "delivery_unverified")
+               "no_agent", "shared_service", "delivery_unverified")
 
 _TASK_RE = re.compile(r"\d+(?:_\d+)?")
 _TASK_BRANCH_RE = re.compile(r"refs/heads/aitask/t(\d+(?:_\d+)?)_")
@@ -162,24 +165,36 @@ def checkout_role(main, top):
     return "unknown"
 
 
-def resolve_destination(main, path):
-    """Where an absolute path really is, whatever directory the agent is in.
-
-    `role` is a checkout role, `outside` (not this repository) or `internal`
-    (Git's own files, the claim store, task data).
-    """
-    real = os.path.realpath(path)
-    dest = {"main": main, "checkout": "", "path": "", "role": "outside", "real": real}
-    parent = _existing_dir(real)
+def _place(main, parent):
+    """(role, checkout) of a directory: `outside`, `internal`, or "" with a checkout."""
     out = _line(git(parent, "rev-parse", "--path-format=absolute",
                     "--git-common-dir", "--is-inside-work-tree"))
     common, _, inside = (out or "").rpartition("\n")
     if not common or os.path.realpath(common) != os.path.realpath(
             _line(git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")) or ""):
-        return dest
+        return "outside", ""
     if inside != "true":
-        return {**dest, "role": "internal"}
-    top = os.path.realpath(_line(git(parent, "rev-parse", "--show-toplevel")) or "/")
+        return "internal", ""
+    return "", os.path.realpath(_line(git(parent, "rev-parse", "--show-toplevel")) or "/")
+
+
+def resolve_destination(main, path, known=None):
+    """Where an absolute path really is, whatever directory the agent is in.
+
+    `role` is a checkout role, `outside` (not this repository) or `internal`
+    (Git's own files, the claim store, task data). `known` is a dict that one
+    caller keeps for the paths of one event, so that each directory and each
+    checkout is asked about only once.
+    """
+    known = {} if known is None else known
+    real = os.path.realpath(path)
+    dest = {"main": main, "checkout": "", "path": "", "role": "outside", "real": real}
+    parent = _existing_dir(real)
+    if ("dir", parent) not in known:
+        known["dir", parent] = _place(main, parent)
+    place, top = known["dir", parent]
+    if place:
+        return {**dest, "role": place}
     if top == "/" or not real.startswith(top + "/"):
         return {**dest, "role": "internal"}
     rel = real[len(top) + 1:]
@@ -187,7 +202,9 @@ def resolve_destination(main, path):
     if first in (".git", fc.GATES_DIR) or top == os.path.join(main, ".aitask-data") \
             or (top == main and first in ("aitasks", "aiplans", ".aitask-data")):
         return {**dest, "role": "internal"}
-    return {**dest, "checkout": top, "path": rel, "role": checkout_role(main, top)}
+    if ("role", top) not in known:
+        known["role", top] = checkout_role(main, top)
+    return {**dest, "checkout": top, "path": rel, "role": known["role", top]}
 
 
 # --- who is running ---------------------------------------------------------------
@@ -225,8 +242,21 @@ def _agent_kind(pid):
     return base if base in ("codex", "opencode") else ""
 
 
-def acting_agent(pid=None):
-    """{pid, start} of the nearest agent above this process, if it is Claude Code.
+def _is_shared_service(pid):
+    """Is this Codex process its app-server? One such process can serve the
+    sessions of several panes, so its lock would say nothing about the edit."""
+    try:
+        exe = os.readlink("/proc/%d/exe" % pid)
+        with open("/proc/%d/cmdline" % pid, "rb") as fh:
+            argv = fh.read().split(b"\0")
+    except OSError:
+        return True  # not provably an agent with its own session
+    return "/app-server-daemon/" in exe or argv[1:2] == [b"app-server"]
+
+
+def acting_agent(expected=AGENT, pid=None):
+    """{pid, start} of the nearest agent above this process, if it is the expected
+    one. `shared` is added when that process serves several sessions.
 
     Nearest, so a nested agent never answers for the one that started it.
     """
@@ -237,7 +267,10 @@ def acting_agent(pid=None):
             return None
         kind = _agent_kind(pid)
         if kind:
-            return {"pid": pid, "start": stat[1]} if kind == AGENT else None
+            if kind != expected:
+                return None
+            shared = kind == CODEX and _is_shared_service(pid)
+            return {"pid": pid, "start": stat[1], **({"shared": True} if shared else {})}
         pid = stat[0]
     return None
 
@@ -431,7 +464,7 @@ def record_problem(owner, name, data):
     if not all(isinstance(v, str) and v for v in (agent, session, checkout)):
         return "identity"
     # isprintable() also rejects NUL and unpaired surrogates.
-    if agent != AGENT or not session.isprintable():
+    if agent not in TOOLS or not session.isprintable():
         return "identity"
     try:
         checkout.encode("utf-8")
@@ -451,7 +484,7 @@ def record_problem(owner, name, data):
             return "entry"
         if not fc.valid_ts(entry["at"]) or entry["lock_state"] not in LOCK_STATES:
             return "entry"
-        if entry["tool"] not in TOOLS or not _process_ok(entry):
+        if entry["tool"] not in TOOLS[agent] or not _process_ok(entry):
             return "entry"
         if any(entry[k] and not _TASK_RE.fullmatch(entry[k])
                for k in ("session_task", "lock_task")):
@@ -461,18 +494,23 @@ def record_problem(owner, name, data):
     return None
 
 
-def merge(old, session, checkout, path, entry, name):
-    """Replace one path's whole entry, and only with a later one."""
+def merge(old, session, checkout, paths, entry, name, agent=AGENT):
+    """Replace the whole entry of each path of one edit, and only with a later one.
+
+    All paths at once: each check reads the whole record, which can hold
+    thousands of paths, and the hook has a few seconds.
+    """
     if old is None:
-        old = {"schema": SCHEMA, "kind": KIND, "agent": AGENT, "session": session,
+        old = {"schema": SCHEMA, "kind": KIND, "agent": agent, "session": session,
                "checkout": checkout, "paths": {}}
     else:
         problem = record_problem(entry["lock_task"] or fc.UNTASKED, name, old)
         if problem:
             raise fc.ClaimStoreUnreadable("invalid_record:%s" % problem)
-    have = old["paths"].get(path)
-    if have is None or entry["at"] > have["at"]:
-        old["paths"][path] = entry
+    for path in paths:
+        have = old["paths"].get(path)
+        if have is None or entry["at"] > have["at"]:
+            old["paths"][path] = dict(entry)
     problem = record_problem(entry["lock_task"] or fc.UNTASKED, name, old)
     if problem:  # never store what a reader would refuse
         raise ValueError("unusable %s" % problem)
@@ -482,17 +520,30 @@ def merge(old, session, checkout, path, entry, name):
 # --- capture ----------------------------------------------------------------------
 
 
-def identity(main, session, project):
+def _installed(kind, project):
+    """Is this agent's hook entry exactly the shipped one? The Codex helper is
+    loaded only here: without it, lookups and Claude Code capture still work."""
+    if kind == CODEX:
+        import codex_edit_hook as helper
+    else:
+        helper = claude_edit_hook
+    return helper.status(project) == "installed"
+
+
+def identity(main, session, project, kind=AGENT):
     """The identity fields of one edit, read now."""
     entry = {"host": this_host(), "pid": 0, "start": "", "start_kind": "",
              "session_task": session_task(main, session), "lock_task": ""}
-    agent = acting_agent()
-    if agent:
+    agent = acting_agent(kind)
+    shared = bool(agent and agent.get("shared"))
+    if agent and not shared:
         entry.update(pid=agent["pid"], start=agent["start"], start_kind="proc")
     # A name needs the exact synchronous entry: an asynchronous callback can
     # arrive after the session has moved on to another task.
-    if claude_edit_hook.status(project) != "installed":
+    if not _installed(kind, project):
         return {**entry, "lock_state": "delivery_unverified"}
+    if shared:
+        return {**entry, "lock_state": "shared_service"}
     if not agent:
         return {**entry, "lock_state": "no_agent"}
     if not entry["host"]:
@@ -511,30 +562,98 @@ def identity(main, session, project):
     return {**entry, "lock_state": "read"}
 
 
-def capture(raw, project, epoch=None):
-    """Record one finished edit. Returns the owner, or "" when nothing applies."""
+_PATCH_FILE = re.compile(r"\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)")
+_PATCH_DONE = re.compile(r"(?m)^Success\. Updated the following files:$")
+
+
+def patch_paths(text):
+    """The paths a Codex patch names, both ends of a move included.
+
+    Only the marker lines are read. Content lines start with a space, `+`, `-`
+    or `@`, so they can never be taken for one. ValueError for anything else.
+    """
+    lines = [line.rstrip() for line in text.strip().split("\n")]
+    if len(lines) < 3 or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
+        raise ValueError("not a complete patch")
+    found = []
+    for line in lines[1:-1]:
+        m = _PATCH_FILE.fullmatch(line)
+        if m:
+            found.append(m.group(1))
+        elif line.startswith("***") and line != "*** End of File":
+            raise ValueError("an unknown line in the patch")
+    if not found:
+        raise ValueError("the patch names no file")
+    return list(dict.fromkeys(found))
+
+
+def edited_paths(payload, kind):
+    """The absolute paths one finished edit changed. [] when it does not apply."""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return []
+    if kind == AGENT:
+        target = tool_input.get("file_path")
+        return [target] if isinstance(target, str) and os.path.isabs(target) \
+            and "\0" not in target else []
+    text, cwd, response = (tool_input.get("command"), payload.get("cwd"),
+                           payload.get("tool_response"))
+    if payload.get("tool_target_is_remote") or not isinstance(text, str) \
+            or not isinstance(response, str) or not _PATCH_DONE.search(response):
+        return []
+    paths = patch_paths(text)
+    if not (isinstance(cwd, str) and os.path.isabs(cwd)):
+        return [p for p in paths if os.path.isabs(p)]
+    return [os.path.join(cwd, p) for p in paths]
+
+
+def _not_recorded(exc, where=""):
+    sys.stderr.write("aitask_edit_hook: this edit was not recorded%s (%s: %s)\n"
+                     % (" for " + shown(where) if where else "",
+                        type(exc).__name__, shown(exc)))
+
+
+def capture(raw, project, epoch=None, kind=AGENT):
+    """Record one finished edit. Returns the owner, or "" when nothing was stored."""
     payload = json.loads(raw)
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUse" \
-            or payload.get("tool_name") not in TOOLS:
+            or payload.get("tool_name") not in TOOLS[kind]:
         return ""
     session = payload.get("session_id")
-    tool_input = payload.get("tool_input")
-    target = tool_input.get("file_path") if isinstance(tool_input, dict) else None
-    if not isinstance(session, str) or not session or not isinstance(target, str) \
-            or not os.path.isabs(target) or "\0" in target:
+    if not isinstance(session, str) or not session:
+        return ""
+    targets = edited_paths(payload, kind)
+    if not targets:
         return ""
     main = fc.resolve_root(project)
-    dest = resolve_destination(main, target)
-    if dest["role"] not in RECORDED_ROLES:
+    known, checkouts = {}, {}
+    for target in targets:
+        # One path that cannot be stored must not cost the others.
+        try:
+            dest = resolve_destination(main, target, known)
+            dest["path"].encode("utf-8")
+        except (OSError, ValueError) as exc:
+            _not_recorded(exc, target)
+            continue
+        if dest["role"] in RECORDED_ROLES:
+            checkouts.setdefault(dest["checkout"], []).append(dest["path"])
+    if not checkouts:
         return ""
     entry = {"at": fc.now_ts(epoch), "tool": payload["tool_name"],
-             **identity(main, session, project)}
-    owner = entry["lock_task"] or fc.UNTASKED
-    name = record_name(AGENT, session, dest["checkout"])
-    fc.update_json(main, owner, name,
-                   lambda old: merge(old, session, dest["checkout"], dest["path"], entry, name),
-                   timeout_s=STORE_TIMEOUT_S)
-    return owner
+             **identity(main, session, project, kind)}
+    owner, stored = entry["lock_task"] or fc.UNTASKED, False
+    for checkout, paths in checkouts.items():
+        name = record_name(kind, session, checkout)
+
+        def add(old, checkout=checkout, paths=paths, name=name):
+            return merge(old, session, checkout, paths, entry, name, kind)
+        # A record that is busy or damaged must not cost the other checkout's.
+        try:
+            fc.update_json(main, owner, name, add, timeout_s=STORE_TIMEOUT_S)
+            stored = True
+        except (fc.ClaimStoreError, OSError) as exc:
+            _not_recorded(exc, checkout)
+    return owner if stored else ""
 
 
 # --- lookup: observed edits -----------------------------------------------------------
@@ -570,6 +689,7 @@ _NO_ANSWER = {
 _NO_LOCK = {
     "delivery_unverified": "the edit hook was not installed exactly as shipped",
     "no_agent": "the agent's process could not be identified",
+    "shared_service": "the session runs in a shared Codex service, not in its own process",
     "host_unknown": "this machine's name is unknown",
 }
 
@@ -751,6 +871,12 @@ def shown(text):
                    for c in str(text))
 
 
+def session_label(agent, session):
+    """Eight characters that tell sessions apart. A Codex id starts with the time,
+    so two sessions started within a minute share its first eight."""
+    return "…" + session[-8:] if agent == CODEX and len(session) > 8 else session[:8]
+
+
 def ago(ts, now):
     try:
         s = int(now - _epoch(ts))
@@ -795,9 +921,10 @@ def lookup(project, cwd, path, fetch=False):
         offline = LockHistory(main, commit)
     for obs in rows:
         level, task, reason = name_task(obs, offline, fetched, problem if fetch else None)
-        out.append("  %-6s %-10s Claude Code, session %s, %s, %s" % (
-            "t" + task if task else "no task", level, shown(obs["session"][:8]),
-            ago(obs["at"], now), liveness(obs)))
+        out.append("  %-6s %-10s %s, session %s, %s, %s" % (
+            "t" + task if task else "no task", level, NAMES[obs["agent"]],
+            shown(session_label(obs["agent"], obs["session"])), ago(obs["at"], now),
+            liveness(obs)))
         if reason:
             out.append("         reason: %s" % reason)
     if not rows:
@@ -846,24 +973,24 @@ def lookup(project, cwd, path, fetch=False):
 
 WHO_USAGE = """Usage: ait who-edits [--fetch] -- <path>
 
-Show who has been changing one file: edits seen by the opt-in Claude Code hook
-(ait setup --with-edit-capture), plan declarations, its Git state, and other
-task worktrees that change it too. Advisory and read-only.
+Show who has been changing one file: edits seen by the opt-in hooks for Claude
+Code (ait setup --with-edit-capture) and Codex (--with-codex-edit-capture), plan
+declarations, its Git state, and other task worktrees that change it too.
+Advisory and read-only.
 
   --fetch   also read the task locks on the remote (needed for "confirmed").
             Moves no ref. Without it nothing uses the network.
 """
 
 
-def main_capture(project):
+def main_capture(project, kind):
     """Always 0 and silent on stdout: an edit must never fail because of this."""
     try:
         stamp = os.environ.get("AIT_EDIT_HOOK_AT", "").replace(",", ".")
         epoch = float(stamp) if re.fullmatch(r"\d+\.\d+", stamp) else None
-        capture(sys.stdin.buffer.read(), project, epoch)
+        capture(sys.stdin.buffer.read(), project, epoch, kind)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write("aitask_edit_hook: this edit was not recorded (%s: %s)\n"
-                         % (type(exc).__name__, shown(exc)))
+        _not_recorded(exc)
     return 0
 
 
@@ -902,11 +1029,11 @@ def main(argv):
     env = offline_env()
     os.environ.clear()
     os.environ.update(env)
-    if len(argv) == 2 and argv[0] == "capture":
-        return main_capture(argv[1])
+    if len(argv) == 3 and argv[0] == "capture" and argv[2] in TOOLS:
+        return main_capture(argv[1], argv[2])
     if len(argv) >= 3 and argv[0] == "lookup":
         return main_lookup(argv[1], argv[2], argv[3:])
-    sys.stderr.write("usage: edit_observations.py capture <project> | "
+    sys.stderr.write("usage: edit_observations.py capture <project> <agent> | "
                      "lookup <project> <cwd> [--fetch] -- <path>\n")
     return 2
 

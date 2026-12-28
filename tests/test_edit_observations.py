@@ -27,6 +27,7 @@ for _p in (os.path.join(SCRIPTS, "lib"), SCRIPTS, os.path.join(TESTS_DIR, "lib")
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import codex_edit_hook                               # noqa: E402
 import edit_observations as eo                       # noqa: E402
 import file_claims as fc                             # noqa: E402
 
@@ -111,7 +112,7 @@ class Case(unittest.TestCase):
         owner = entry["lock_task"] or "_untasked"
         name = eo.record_name(eo.AGENT, session, checkout)
         return fc.update_json(self.main, owner, name, functools.partial(
-            lambda old: eo.merge(old, session, checkout, path, entry, name)))
+            lambda old: eo.merge(old, session, checkout, [path], entry, name)))
 
     def ask(self, path="src/a.py", cwd=None):
         with mock.patch.object(eo, "liveness", lambda o: "ended"):
@@ -317,7 +318,7 @@ class Capture(Case):
         self.settings.write_text(json.dumps({"hooks": {event: [group]}}))
         self.history((0, [lock("42")]))
         self.agent = mock.patch.object(eo, "acting_agent",
-                                       lambda: {"pid": 77, "start": "555"})
+                                       lambda *_: {"pid": 77, "start": "555"})
         self.agent.start()
         self.addCleanup(self.agent.stop)
 
@@ -372,7 +373,7 @@ class Capture(Case):
             self.assertEqual(self.entry("_untasked")["lock_state"], "delivery_unverified")
 
     def test_no_agent_several_locks_and_no_ref(self):
-        with mock.patch.object(eo, "acting_agent", lambda: None):
+        with mock.patch.object(eo, "acting_agent", lambda *_: None):
             self.assertEqual(self.run_capture(at=51), "_untasked")
             self.assertEqual(self.entry("_untasked")["lock_state"], "no_agent")
         self.history((0, [lock("42"), lock("43")]))
@@ -399,6 +400,281 @@ class Capture(Case):
             self.assertEqual(self.run_capture("aiwork/t70_big/src/a.py"), "42")
             (rec,) = fc.list_records(self.main, owner="42", prefix="observed-")[0]
             self.assertEqual(rec["checkout"], str(self.repo / "aiwork/t70_big"))
+
+
+SID = "019a0000-0000-7000-8000-00005e551001"
+DONE = "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nM x\n"
+
+
+#: The two events of one live Codex 0.179.0 session: (command, response). The
+#: other fields are in recorded_event(). Ids and the folder are replaced.
+RECORDED = (
+    ("*** Begin Patch\n*** Update File: $ROOT/src/one.txt\n@@\n-alpha one\n+alpha two\n"
+     "*** End Patch",
+     "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\n"
+     "M $ROOT/src/one.txt\n"),
+    ("*** Begin Patch\n*** Update File: $ROOT/src/old name.txt\n"
+     "*** Move to: $ROOT/src/new name.txt\n@@\n-bravo one\n+bravo two\n"
+     "*** Add File: $ROOT/src/made.txt\n+made\n*** Delete File: $ROOT/src/gone.txt\n"
+     "*** End Patch",
+     "Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\n"
+     "A $ROOT/src/made.txt\nM $ROOT/src/new name.txt\nD $ROOT/src/gone.txt\n"))
+
+
+def recorded_event(n, root):
+    command, response = (t.replace("$ROOT", root) for t in RECORDED[n])
+    return {"session_id": SID, "turn_id": "turn-1", "transcript_path": "/x/rollout.jsonl",
+            "cwd": root, "hook_event_name": "PostToolUse", "model": "gpt-6-luna",
+            "permission_mode": "bypassPermissions", "tool_name": "apply_patch",
+            "tool_input": {"command": command}, "tool_response": response,
+            "tool_target_is_remote": False, "tool_use_id": "call-%d" % n}
+
+
+def patch(*body):
+    return "\n".join(("*** Begin Patch",) + body + ("*** End Patch",))
+
+
+def update(path, *more):
+    return ("*** Update File: %s" % path,) + more + ("@@", "-a", "+b")
+
+
+class CodexCapture(Case):
+    def setUp(self):
+        super().setUp()
+        (self.repo / ".codex").mkdir()
+        with open(self.repo / ".gitignore", "a") as fh:
+            fh.write(".codex/\n")
+        self.commit()
+        self.config = self.repo / ".codex/config.toml"
+        self.config.write_text(codex_edit_hook.BLOCK)
+        self.history((0, [lock("42")]))
+        self.asked = []
+        agent = mock.patch.object(eo, "acting_agent", lambda kind: self.asked.append(kind)
+                                  or {"pid": 77, "start": "555"})
+        agent.start()
+        self.addCleanup(agent.stop)
+
+    def codex(self, *body, at=50, cwd=None, text=None, **over):
+        payload = {"hook_event_name": "PostToolUse", "tool_name": "apply_patch",
+                   "session_id": SID, "cwd": str(cwd or self.repo),
+                   "tool_input": {"command": patch(*body) if text is None else text},
+                   "tool_response": DONE, "tool_target_is_remote": False, **over}
+        return eo.capture(json.dumps(payload).encode(), self.main, T0 + at, eo.CODEX)
+
+    def stored(self):
+        """{checkout relative to the repository: {path: lock_task}}"""
+        found = {}
+        for rec in fc.list_records(self.main, prefix="observed-")[0]:
+            self.assertEqual(rec["data"]["agent"], "codex")
+            self.assertIsNone(eo.record_problem(rec["owner"], rec["name"], rec["data"]))
+            found[os.path.relpath(rec["checkout"], self.main)] = {
+                p: e["lock_task"] for p, e in rec["data"]["paths"].items()}
+        return found
+
+    def test_the_recorded_events(self):
+        for i in range(len(RECORDED)):
+            raw = json.dumps(recorded_event(i, self.main)).encode()
+            self.assertEqual(eo.capture(raw, self.main, T0 + 50 + i, eo.CODEX), "42")
+        self.assertEqual(self.stored(), {".": dict.fromkeys(
+            ("src/one.txt", "src/old name.txt", "src/new name.txt", "src/made.txt",
+             "src/gone.txt"), "42")})
+        self.assertEqual(self.asked, ["codex"] * 2)  # one identity for each event
+        text = "".join(p.read_text() for p in (self.repo / ".aitask-gates").rglob("*.json"))
+        for secret in ("alpha", "bravo", "rollout", "call-1", "turn-1"):
+            self.assertNotIn(secret, text)
+
+    def test_relative_paths_start_at_the_events_directory(self):
+        self.codex(*update("a.py"), cwd=self.repo / "src")
+        self.assertEqual(self.stored(), {".": {"src/a.py": "42"}})
+
+    def test_content_that_looks_like_a_marker(self):
+        self.codex(*update("src/a.py"), "+*** Add File: evil.py", " *** Delete File: no.py",
+                   "-*** End Patch", "", "*** End of File")
+        self.assertEqual(self.stored(), {".": {"src/a.py": "42"}})
+
+    def test_events_that_are_not_a_finished_local_patch(self):
+        for over in ({"tool_name": "Bash"}, {"tool_name": "Edit"}, {"session_id": ""},
+                     {"hook_event_name": "PreToolUse"}, {"tool_target_is_remote": True},
+                     {"tool_input": "x"}, {"tool_response": None},
+                     {"tool_response": "Exit code: 1\nOutput:\napply_patch verification failed"},
+                     {"tool_response": "not a Success. Updated the following files:"}):
+            self.assertEqual(self.codex(*update("src/a.py"), **over), "", over)
+        self.assertFalse((self.repo / ".aitask-gates").exists())
+
+    def test_damaged_patches(self):
+        whole = patch(*update("src/a.py"))
+        for text in ("", whole[:-4], whole[4:], patch(), patch("@@", "+x"),
+                     patch(*update("src/a.py"), "*** Rename File: b"),
+                     patch(*update("src/a.py"), "***Add File: b")):
+            with self.assertRaises(ValueError, msg=text):
+                self.codex(text=text)
+        self.assertFalse((self.repo / ".aitask-gates").exists())
+
+    def test_one_bad_path_does_not_cost_the_others(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.codex(*update("src/a.py"), "*** Delete File: nul\0byte",
+                       "*** Delete File: half\udc80pair", "*** Delete File: src/b.py",
+                       "*** Add File: /etc/elsewhere", "+x", "*** Add File: aitasks/t1_x.md", "+x")
+        self.assertEqual(self.stored(), {".": {"src/a.py": "42", "src/b.py": "42"}})
+        self.assertEqual(err.getvalue().count("this edit was not recorded"), 2)
+
+    def test_the_destination_decides_not_the_directory(self):
+        tree = self.repo / "aiwork/t60_x"
+        self.git("worktree", "add", "-q", "-b", "aitask/t60_x", str(tree))
+        # From the task's worktree: its own file is skipped, the shared one is not.
+        self.assertEqual(self.codex(*update("src/a.py"), cwd=tree), "")
+        self.assertEqual(self.stored(), {})
+        self.codex(*update("src/a.py"), *update(self.repo / "src/a.py"), cwd=tree, at=51)
+        self.assertEqual(self.stored(), {".": {"src/a.py": "42"}})
+        # From the shared root into the worktree, and a move out of it.
+        self.assertEqual(self.codex(*update("aiwork/t60_x/src/a.py"), at=52), "")
+        self.codex(*update("aiwork/t60_x/src/a.py", "*** Move to: src/moved.py"), at=53)
+        self.assertEqual(self.stored(), {".": {"src/a.py": "42", "src/moved.py": "42"}})
+
+    @contextlib.contextmanager
+    def integration(self):
+        """A confirmed integration checkout at aiwork/t70_big."""
+        (self.repo / "aitasks").mkdir()
+        (self.repo / "aitasks/t70_big.md").write_text(
+            "---\nstatus: Ready\nintegration_branch: aitask/t70_big\n"
+            "integration_base: main\nintegration_target: main\n---\n\nx\n")
+        self.git("worktree", "add", "-q", "-b", "aitask/t70_big", "aiwork/t70_big")
+        real = eo._helper
+        line = ("INTEGRATION:aitask/t70_big|main|main|parent=70|worktree=aiwork/t70_big|"
+                "cut=yes|wt=USABLE|landing=none|found=")
+        with mock.patch.object(eo, "_helper", lambda main, *a: line if a[0] ==
+                               "aitask_integration.sh" else real(main, *a)):
+            yield
+
+    def test_main_and_integration_checkout_in_one_patch(self):
+        with self.integration():
+            self.codex(*update("src/a.py"), *update("aiwork/t70_big/src/a.py"))
+        self.assertEqual(self.stored(), {".": {"src/a.py": "42"},
+                                         "aiwork/t70_big": {"src/a.py": "42"}})
+
+    def test_one_unavailable_record_does_not_cost_the_other_checkout(self):
+        places = {".": "src/a.py", "aiwork/t70_big": "aiwork/t70_big/src/a.py"}
+        real = fc.update_json
+        with self.integration():
+            for order in (list(places), list(places)[::-1]):
+                for lost in places:
+                    for how in ("busy", "damaged", "unwritable"):
+                        with self.subTest(order=order, lost=lost, how=how):
+                            shutil.rmtree(self.repo / ".aitask-gates", ignore_errors=True)
+                            name = eo.record_name("codex", SID, os.path.realpath(self.repo / lost))
+                            damaged = self.repo / ".aitask-gates/42/claims" / name
+                            if how == "damaged":
+                                damaged.parent.mkdir(parents=True)
+                                damaged.write_text("null")
+
+                            def update_json(root, owner, record, *a, **kw):
+                                if record == name and how == "busy":
+                                    raise fc.ClaimStoreBusy("busy")
+                                if record == name and how == "unwritable":
+                                    raise PermissionError("no")
+                                return real(root, owner, record, *a, **kw)
+                            err = io.StringIO()
+                            with mock.patch.object(fc, "update_json", update_json), \
+                                    contextlib.redirect_stderr(err):
+                                owner = self.codex(*(x for p in order for x in update(places[p])))
+                            if how == "damaged":
+                                self.assertEqual(damaged.read_text(), "null")
+                                damaged.unlink()
+                            kept = next(p for p in places if p != lost)
+                            self.assertEqual((owner, self.stored()),
+                                             ("42", {kept: {"src/a.py": "42"}}))
+                            self.assertEqual(err.getvalue().count("was not recorded for "), 1)
+                            self.assertIn(os.path.realpath(self.repo / lost) + " (", err.getvalue())
+
+    def test_a_large_patch_does_not_check_the_record_once_per_file(self):
+        """Each check reads the whole record, so it must not depend on the patch."""
+        self.codex(*(x for n in range(300) for x in update("src/old%d" % n)))
+        for files in (1, 60):
+            with mock.patch.object(eo, "record_problem", wraps=eo.record_problem) as check:
+                self.codex(*(x for n in range(files) for x in update("src/new%d" % n)), at=60)
+            self.assertLessEqual(check.call_count, 2, files)
+        self.assertEqual(len(self.stored()["."]), 360)
+
+    def test_each_file_of_a_patch_keeps_its_latest_edit(self):
+        self.codex(*update("src/a.py"), at=60)
+        self.codex(*update("src/a.py"), *update("src/b.py"), at=50)  # arrives late
+        self.codex(*update("src/b.py"), *update("src/c.py"), at=70)
+        [rec] = fc.list_records(self.main, prefix="observed-")[0]
+        self.assertEqual({p: e["at"] for p, e in rec["data"]["paths"].items()},
+                         {"src/a.py": fc.now_ts(T0 + 60), "src/b.py": fc.now_ts(T0 + 70),
+                          "src/c.py": fc.now_ts(T0 + 70)})
+
+    def test_no_owner_is_reported_when_nothing_was_stored(self):
+        with mock.patch.object(fc, "update_json", side_effect=fc.ClaimStoreBusy("busy")), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.codex(*update("src/a.py")), "")
+        self.assertIn("ClaimStoreBusy", err.getvalue())
+
+    def test_each_directory_is_asked_about_once(self):
+        with mock.patch.object(eo, "_place", wraps=eo._place) as place, \
+                mock.patch.object(eo, "checkout_role", wraps=eo.checkout_role) as role:
+            self.codex(*(line for n in range(20) for line in update("src/f%d" % n)))
+        self.assertEqual((place.call_count, role.call_count), (1, 1))
+        self.assertEqual(len(self.stored()["."]), 20)
+
+    def test_a_shared_service_names_nobody(self):
+        with mock.patch.object(eo, "acting_agent",
+                               lambda *_: {"pid": 77, "start": "555", "shared": True}):
+            self.assertEqual(self.codex(*update("src/a.py")), "_untasked")
+        text = self.ask()
+        self.assertRegex(text, r"no task +Codex, session …5e551001, 9 min ago")
+        self.assertIn("reason: the session runs in a shared Codex service", text)
+
+    def test_both_agents_on_one_file(self):
+        self.put()  # Claude Code
+        self.codex(*update("src/a.py"), at=60)
+        text = self.ask()
+        self.assertRegex(text, r"(?s)t42 +probably +Codex, session …5e551001.*"
+                               r"t42 +probably +Claude Code, session sess-1,")
+        self.assertEqual(text.count(", session "), 2)
+
+    def test_sessions_started_together_have_different_labels(self):
+        a, b = SID, SID[:-8] + "00000002"
+        self.assertEqual(a[:8], b[:8])
+        self.assertNotEqual(eo.session_label("codex", a), eo.session_label("codex", b))
+
+    def late(self, text):
+        """t42 is held at the edit, t43 when its callback finally arrives. What the
+        two lookups say."""
+        self.config.write_text(text)
+        origin = self.tmp / "origin.git"
+        self.git("init", "-q", "--bare", str(origin))
+        self.git("remote", "add", "origin", str(origin))
+        newest = self.history((0, [lock("42")]), (55, [lock("43")]))  # edited at 50
+        self.git("push", "-q", "origin", newest + ":" + eo.LOCK_BRANCH)
+        owner = self.codex(*update("src/a.py"), at=60)
+        with mock.patch.object(eo, "liveness", lambda o: "ended"):
+            return owner, ["\n".join(eo.lookup(self.main, self.main, "src/a.py", fetch=f))
+                           for f in (False, True)]
+
+    def test_a_late_callback_through_a_changed_entry_names_nobody(self):
+        for n, change in enumerate(("async = true\ntimeout = 5", "timeout = 60")):
+            with self.subTest(change):
+                if n:
+                    shutil.rmtree(self.repo / ".aitask-gates")
+                    shutil.rmtree(self.tmp / "origin.git")
+                    self.git("remote", "remove", "origin")
+                owner, answers = self.late(
+                    codex_edit_hook.BLOCK.replace("timeout = 5", change))
+                self.assertEqual(owner, "_untasked")
+                for text in answers:
+                    self.assertRegex(text, r"no task +Codex, session …5e551001")
+                    self.assertIn("not installed exactly as shipped", text)
+                    self.assertNotIn("t43", text)
+                    self.assertNotIn("t42", text)
+
+    def test_the_exact_entry_would_name_the_later_task(self):
+        """Control: why the exact entry is trusted only while Codex waits for it."""
+        owner, answers = self.late(codex_edit_hook.BLOCK)
+        self.assertEqual(owner, "43")
+        for text in answers:
+            self.assertRegex(text, r"t43 +probably +Codex")
 
 
 class Ancestry(Case):
@@ -431,6 +707,49 @@ class Ancestry(Case):
         inner, got = ask(self.tmp / "bin/claude", ver / "2.1.354")
         self.assertEqual(inner, got)
         self.assertEqual(ask(self.tmp / "bin/claude", self.tmp / "codex")[1], "-")
+
+    def fake(self, name, folder="fake"):
+        path = self.tmp / folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(shutil.which("bash"), path)
+        return path
+
+    def test_codex_and_its_shared_service(self):
+        code = ("import sys; sys.path.insert(0, %r); import edit_observations as e; "
+                "print(e.acting_agent(), e.acting_agent('codex'))"
+                % os.path.join(SCRIPTS, "lib"))
+        (self.tmp / "app-server").write_text('"%s" -c "$CODE"; :' % sys.executable)
+
+        def ask(*argv):
+            return subprocess.run([str(a) for a in argv], cwd=self.tmp, text=True, check=True,
+                                  capture_output=True, env={**os.environ, "CODE": code}).stdout
+        hook = (self.tmp / "app-server").read_text()
+        own = ask(self.fake("codex"), "-c", hook)
+        self.assertRegex(own, r"^None \{'pid': \d+, 'start': '\d+'\}$")
+        for shared in ((self.fake("codex"), "app-server"),
+                       (self.fake("codex", "packages/app-server-daemon/1"), "-c", hook)):
+            self.assertRegex(ask(*shared), r"^None .*'shared': True\}$")
+
+    def test_an_opencode_service_below_a_pane_that_holds_a_lock(self):
+        """Every OpenCode session shares one service. It may have been started from
+        a pane that holds a lock, so nobody above the plugin made the edit."""
+        event, group = eo.claude_edit_hook.fragment()
+        self.write(".claude/settings.json", json.dumps({"hooks": {event: [group]}}))
+        host = subprocess.run(["hostname"], text=True, capture_output=True).stdout.strip()
+        code = ("import json, sys; sys.path.insert(0, %r); import edit_observations as e; "
+                "print(e.capture(json.dumps({'hook_event_name': 'PostToolUse', "
+                "'tool_name': 'Edit', 'session_id': 'other', 'tool_input': "
+                "{'file_path': %r}}).encode(), %r))"
+                % (os.path.join(SCRIPTS, "lib"), self.main + "/src/a.py", self.main))
+        hook = '"%s" -c "$CODE"; :' % sys.executable
+        service = "%s -c '%s'; :" % (self.fake("opencode"), hook)
+        for script, owner in ((hook, "42"), (service, "_untasked")):
+            pane = subprocess.Popen(
+                [str(self.fake("claude")), "-c", "read -r go; " + script], text=True,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "CODE": code})
+            self.history((0, [lock("42", host=host, pid=pane.pid,
+                                   start=eo._proc_stat(pane.pid)[1])]))
+            self.assertEqual(pane.communicate("\n")[0].strip(), owner)
 
 
 class Lookup(Case):

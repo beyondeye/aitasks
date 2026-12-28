@@ -84,7 +84,7 @@ export PYTHONDONTWRITEBYTECODE=1
 # USER is read by the redaction check; a fixture must not name this user.
 OFFLINE_OUT="$RUN_TMPDIR/offline.log"
 python3 - "$PROJECT_DIR/tests/lib" "$DATA" "$RUN_TMPDIR" >"$OFFLINE_OUT" 2>&1 <<'PY'
-import copy, json, os, re, shutil, subprocess, sys
+import contextlib, io, copy, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
@@ -420,6 +420,50 @@ started, status, _ = batch("saved", lambda: None, ["a"])
 check("a later batch stays stopped until the change was looked at",
       (started, status) == ([], 1), started)
 (out / "guard_stop").unlink()
+
+
+class NamesLab:
+    out = tmp
+
+    @staticmethod
+    def guard():
+        return {}
+
+
+def names(passed=True, exercised=True, wrong=()):
+    return lambda: live.report_names(NamesLab, "names", {"wrong": list(wrong)}, {}, {},
+                                     passed, exercised)
+
+
+asked_a = "src/b.py   (checkout /x)\nObserved edits\nDeclared in plans\n"
+rows, bad = live.judge_rows(asked_a, "src/a.py", [])
+for name, scenario, want in (
+        ("a wrong name", names(passed=False, wrong=["x"]), (["one:claude"], 1)),
+        ("an answer for another path, with the right rows",
+         names(passed=rows == [], wrong=bad), (["one:claude"], 1)),
+        ("a missing name", names(passed=False), (["one:claude", "two:claude"], 1)),
+        ("a run that did not make the planned calls", names(exercised=False),
+         (["one:claude", "two:claude"], 1)),
+        ("a right run", names(), (["one:claude", "two:claude"], 0))):
+    with contextlib.redirect_stdout(io.StringIO()):
+        started, status, out = batch("names " + name, scenario, ["a"], ["one:claude", "two:claude"])
+    check(f"{name}: what the batch does next", (started, status) == want, (started, status))
+    check(f"{name}: it stays stopped only for a wrong one",
+          (out / "guard_stop").exists() == (len(want[0]) == 1))
+
+
+def patches_of(*groups):
+    return [{"destinations": [{"op": o, "token": t} for o, t in g]} for g in groups]
+
+
+planned = live.PLANNED_PATCHES
+check("the planned patches are recognized, in any order of files",
+      all(live.patch_groups([{"note": 1}, *patches_of(*(g[::-1] for g in want))]) == want
+          for want in planned.values()))
+check("the same files in single patches are not the planned ones",
+      all(live.patch_groups(patches_of(*([f] for g in want for f in g))) != want
+          for want in planned.values()))
+
 started, status, _ = batch("unsaved", raises(RuntimeError("no trial saved")), ["a", "b"])
 check("a guard change in a trial that never saved ends the batch",
       (started, status) == (["one:claude"], 1), started)
@@ -1061,6 +1105,16 @@ print(ask((A, *old[1:]), b, (A, *new[1:])))     # edits before and after the swi
 print(ask(new, b, old, path="src/after.txt"))
 print(ask(new, b, (A, "", "")), ask(new, b), ask(new, b, old, ("cccccccc", "201_51", "probably")))
 print(ask(new, b, old, (A, "999", "confirmed")), ask(new, b, (A, "201", "confirmed")))
+ids = [live.session_tag("codex", "019a0000-0000-7000-8000-0000%08d" % n) for n in (1, 2)]
+mixed = ("src/a.py   (checkout /x)\nObserved edits\n"
+         "  t202_51 confirmed  Codex, session %s, 1 min ago, ended\n"
+         "  no task            Codex, session %s, 1 min ago, ended\n         reason: x\n"
+         "  t202_52 probably   Claude Code, session %s, 2 min ago, ended\n         reason: x\n"
+         "Declared in plans\n" % (*ids, live.session_tag("claude", "aaaaaaaa-1111")))
+print(live.observed_rows(mixed) == ("src/a.py", [
+    [ids[0], "202_51", "confirmed"], [ids[1], "-", "none"], ["aaaaaaaa", "202_52", "probably"]]))
+print(live.judge_rows(mixed.replace("202_51", "202_52"), "src/a.py",
+                      [[ids[0], "202_51", "confirmed"]])[1])
 PY
 )"
 assert_eq "the right names pass" "True:0" "$(sed -n 1p <<<"$got")"
@@ -1071,6 +1125,9 @@ assert_eq "no name is not wrong, a missing row is not expected, a third session 
     "False:0 False:0 False:1" "$(sed -n 5p <<<"$got")"
 assert_eq "a parent task's number is judged too, as an extra row or in place of a child" \
     "False:1 False:1" "$(sed -n 6p <<<"$got")"
+
+assert_eq "rows of both agents are read, with their own session labels" "True" "$(sed -n 7p <<<"$got")"
+assert_contains "a wrong name on a Codex row is wrong" "confirmed 202_52" "$(sed -n 8p <<<"$got")"
 
 echo "=== Setup never sees the caller's home ==="
 got="$(python3 - "$PROJECT_DIR/tests/lib" "$RUN_TMPDIR/iso" <<'PY'
@@ -1320,6 +1377,44 @@ for name, change in (("a hook that recorded nothing", {"records": {}}),
           and got["added_medians"] == [70.0, 110.0] and got["off"]["n"] == 20, got["pairs"][0])
 got = ft.cost_figures([good[0], {**good[1], "records": {"f0": records["f0"]}}, *good[2:]])
 check("cost: a record without the hook drops the pair", got["added_medians"] == [70.0, 110.0])
+
+# --- the same figures from a Codex rollout ---
+
+
+def rollout(base, n=10, status="completed", changed=None):
+    out = []
+    def add(at, **part):
+        out.append(json.dumps({"timestamp": "2026-01-01T00:%02d:%06.3fZ" % (at // 60, at % 60),
+                               "payload": part}))
+    for i in range(n):
+        path = f"{ROOT}/f{i}"
+        text = f"*** Begin Patch\\n*** Update File: {path}\\n@@\\n-a\\n+b\\n*** End Patch"
+        add(i, type="custom_tool_call", call_id=f"c{i}", name="exec",
+            input=f'const r = await tools.apply_patch("{text}");')
+        add(i + .01, type="item_completed", item={
+            "type": "FileChange", "status": status, "changes": {changed or path: {}}})
+        add(i + base / 1e3, type="custom_tool_call_output", call_id=f"c{i}", output=[])
+    return "\n".join(out)
+
+
+zero = ft.seconds("2026-01-01T00:00:00Z")
+got = ft.codex_edits(rollout(100), ROOT)
+check("each Codex patch has its path, times and success",
+      [(r["path"], round(r["at"] - zero, 3), round(r["end"] - zero, 3), r["ok"]) for r in got[:2]]
+      == [("f0", 0, .1, True), ("f1", 1, 1.1, True)] and len(got) == 10, got)
+check("a patch that Codex did not report as done, or for another file, is not ok",
+      not any(r["ok"] for how in ({"status": "failed"}, {"changed": ROOT + "/other"})
+              for r in ft.codex_edits(rollout(100, **how), ROOT)))
+cut = ft.codex_edits(rollout(100, 1).rsplit("\n", 1)[0] + '\n{"timest', ROOT)
+check("a call without a result has no end", [r["end"] for r in cut] == [None], cut)
+on = {"pair": 0, "side": "on", "status": "installed", "calls": got,
+      "records": {r["path"]: {"at": r["at"] + .05, "lock_state": "read"} for r in got}}
+off = {"pair": 0, "side": "off", "status": "missing", "records": {},
+       "calls": ft.codex_edits(rollout(20), ROOT)}
+check("one Codex pair gives one difference",
+      [round(v) for v in ft.cost_figures([on, off])["added_medians"]] == [80])
+check("without records it gives none",
+      ft.cost_figures([{**on, "records": {}}, off])["added_medians"] == [])
 
 # --- the question window, without tmux or agents ---
 repo = top / "repo"

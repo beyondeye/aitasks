@@ -13,7 +13,7 @@ printed a wrong name. The trial is too small to rule out a rare one.
   edit for the work of a formatter.
 
 This tests the pilot: the opt-in Claude Code hook for `Edit` and `Write`, and the
-lookup. The evidence behind the naming rules is in `edit_hook_feasibility.md`.
+lookup. Codex was added later and is covered in [Codex](#codex). The evidence behind the naming rules is in `edit_hook_feasibility.md`.
 
 ## Setup
 
@@ -165,6 +165,68 @@ With the shipped hook alone, the window is only as long as that hook runs, about
 0.16 seconds per edit. It is not specific to this hook: any `PostToolUse` hook
 opens it. `ait who-edits` still named B correctly.
 
+## Codex
+
+Five live naming runs with Codex 0.179.0 (`gpt-6-luna`) on the same machine,
+2026-12-27. All printed names were right. The answers of agents and people were
+not tested again.
+
+| Run | Turns | Result |
+| --- | --- | --- |
+| Two Codex sessions on one file, one switches its task | 2 | As expected |
+| The same again | 2 | As expected |
+| Codex switches its task, Claude Code 2.1.354 (Haiku 5.5) edits the same file | 2 | As expected |
+| Three patches: several files, a move, a delete. Then one patch across the shared checkout and a task's own worktree | 2 | As expected |
+| One edit, Codex started without `--no-daemon`, as the framework does | 1 | As expected |
+| Hook on and off, one pair | 2 | Not measured, see below |
+| Event check before the code was written | 1 | The project hook ran twice for two good patches, and not for a failing one |
+
+All of the agreed 12 turns were spent. "As expected" means that every row, name and
+level matched.
+
+- **Task switch:** the edit before the switch kept the old task (`confirmed` with
+  `--fetch`). Edits after it named the new one as `probably`.
+- **Does Codex wait for its hook?** A second hook held the first session after its
+  edit while the harness moved it to another task. In all three runs the file of
+  the next edit was still unchanged right before the release. The rule that trusts
+  the shipped entry rests on this.
+- **Patches:** all six paths were `confirmed`, the old and the new name of the move
+  included. For the patch across two trees only the shared file was recorded.
+- **Framework launch:** the other runs passed `--no-daemon`, which the framework does
+  not. In the run without it no app-server ran below the pane, and the edit was
+  `confirmed`.
+- **Repeated or late callbacks:** only counted. Codex uses other call ids in its
+  hook than in its transcript, so single calls cannot be matched. In
+  the three runs with a task switch, calls and callbacks were equal in number.
+
+**Live cost: not measured.** With the hook on, 10 patches had a median of 249 ms
+(230 to 305 ms), at a system load of 16. The session without the hook put all its
+edits into one patch, so there is nothing to compare with.
+
+**Offline cost:** the whole hook, with a copy of this repository's lock branch, at a
+system load of about 3. Small records have 15 replays each, large ones 3:
+
+| Files in the patch | Files already in the session's record | p50 | Slowest |
+| --- | --- | --- | --- |
+| 1 | up to 1 | 139 ms | 227 ms |
+| 10 | up to 10 | 194 ms | 262 ms |
+| 50, each in its own folder | up to 50 | 321 ms | 425 ms |
+| 1 | 4000 | 189 ms | 227 ms |
+| 200, in 20 folders | 4000 | 275 ms | 368 ms |
+
+The hook is stopped after 5 seconds. The stored record is checked twice for each
+patch, whatever its size, because one check per file took longer than that.
+
+**An unaccepted hook stops Codex at its start.** With the shipped entry installed
+and not accepted, Codex started with the framework's arguments showed "Hooks need
+review" and waited: *Review hooks*, *Trust all and continue*, or *Continue without
+trusting (hooks won't run)*. No turn was used, nothing was accepted, and nothing was
+recorded. An agent started by the framework waits there as well.
+
+**Not tested live:** accepting the hook (the runs used Codex's flag that skips the
+question), Codex on its shared background service, an npm install of Codex, and
+headless `codex exec`.
+
 ## Offline checks
 
 These use no agent and are not live evidence. `bash tests/test_edit_hook_probe.sh`
@@ -184,9 +246,8 @@ runs them.
 
 - 12 agent sessions with lookups and one person. A rare wrong name can go unseen,
   and one person's view is not general.
-- One machine, Linux, Claude Code only, and a remote without network delay.
+- One machine, Linux, and a remote without network delay. The answers of agents and
+  the person were tested with Claude Code only.
 - Two sessions at a time, short tasks, and small files with one-line edits.
-- Claude's `Edit` and `Write` change one file per call, so partial patches, moves
-  and mixed calls do not arise. They would with other agents.
-- Not tested live: a project path with a space, a task switch (covered by
-  `edit_hook_feasibility.md`), and integration checkouts.
+- Not tested live: a project path with a space, and integration checkouts. A task
+  switch was tested with Codex, and for Claude Code in `edit_hook_feasibility.md`.
