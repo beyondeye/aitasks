@@ -1,5 +1,9 @@
 ---
-priority: medium-low
+priority: low
+priority_changed_at: 1798466477735-58125015
+priority_reasons: [enables_planned]
+priority_explanation: "Costs about half a second per question (measured 2026-12-28); the answers are correct. It matters more once backlog sweeps (t2525_4) exist, and is best done together with them."
+priority_verified_at: 2026-12-28 16:01
 effort: low
 depends: []
 issue_type: performance
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2525
 followup_kind: review_finding
 created_at: 2026-12-28 15:16
-updated_at: 2026-12-28 15:16
+updated_at: 2026-12-28 16:01
 ---
 
 ## Origin
