@@ -5,12 +5,12 @@ depends: [t1343_3]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [t1343_1, t1343_2, t1343_3, t1343_5]
+verifies: [t1343_1, t1343_2, t1343_3, t1343_5, t2652]
 premise_baseline: 10ce1cce01bc79f243293d9eb8ce979e052c076f @ 2026-12-18 12:53
 anchor: 1343
 followup_kind: manual_verification
 created_at: 2026-12-18 12:53
-updated_at: 2026-12-24 15:16
+updated_at: 2026-12-28 17:53
 ---
 
 ## Manual Verification Task
@@ -21,20 +21,38 @@ interactive checklist runner. Each item below must reach a
 terminal state (Pass / Fail / Skip) before the task can be
 archived; Defer is allowed but creates a carry-over task.
 
+## Before you start
+
+- **This checklist replaces the older wording in the inbox.** The first note there still says that added notes turn a mark into `?`. Since t2652 the workflow's closing notes no longer do that.
+- **Test failures:** other agents edit this checkout. Before you mark an automated check as failed, look whether an uncommitted change that is not part of this work causes it (`git status`, `./ait who-edits -- <file>`).
+- **Python test modules:** call pytest directly, as written below. `tests/run_all_python_tests.sh` runs the whole suite even when it is given single files.
+- **Scratch project** for the by-hand items 8 to 13. In the real project other running tasks have no approved list, so a card there can hardly ever read "clear".
+  1. Create a git repository in a new temporary directory and give it a local branch `aitask-locks` (an empty commit is enough). Without that branch every scan reads unknown.
+  2. Fill it with the committed code: `git archive main .aitask-scripts ait | tar -x -C <dir>`, run in this repository. Uncommitted work of other agents stays out this way.
+  3. Add `aitasks/metadata/project_config.yaml` with `tmux.minimonitor.session_bar: true`. The bar is off by default.
+  4. Add two tasks, 11 and 12, with `status: Implementing` and a current `updated_at`. Give each a plan whose `## Files to change` lists `a.py` (new), then run `./ait claims declare 11 --approved` and the same for 12.
+  5. Use a private tmux server. `tmux -L <name>` alone is not enough: the framework would still read the real `ait` server. Unset `TMUX` and `TMUX_PANE`, set `AITASKS_TMUX_SOCKET=<name>`, and point `TMUX_TMPDIR`, `XDG_RUNTIME_DIR` and `HOME` at new empty directories and `AITASKS_AGENT_MARKS_FILE` at a new path. Then start `tmux -L <name>` with these settings.
+  6. Open windows named `agent-pick-11` and `agent-pick-12` in the project directory. `sleep 3600` in them is enough. In a 40-column pane beside the first one, run `<real home>/.aitask/venv/bin/python .aitask-scripts/monitor/minimonitor_app.py`, by its full path because `HOME` has changed.
+  - `checkout()` in `tests/test_monitor_overlaps.py` builds the repository and the two tasks, and `LiveCase` in `tests/test_monitor_status_server_live.py` sets up the private tmux server and all of these variables.
+- **Approving a plan** in the scratch project means `./ait claims declare <id> --approved`, the command that the plan checkpoint runs.
+- **Timing:** a new overlap shows after about 5 s. Every other change can take up to about 30 s.
+
 ## Verification Checklist
 
-- [ ] [t1343_1] `bash tests/run_all_python_tests.sh --test-dir tests` restricted as needed, or run `tests/test_file_claims.py` directly; `bash tests/test_claims_cli.sh`; `bash tests/test_gate_codex_approvals.sh` (the projection refactor must not change it); `shellcheck .aitask-scripts/aitask_claims.sh`.
-- [ ] [t1343_1] On the real repository: `./ait claims scan` finishes in under 1 s and prints one `TASK:` line per locked task and a `SCAN:` line. Expect mostly `unknown`, since today's plans carry no list.
-- [ ] [t1343_2] `bash tests/test_claims_workflow.sh`, `bash tests/test_gate_codex_approvals.sh`, the existing `aitask_task_commit.sh` and archive tests, `./.aitask-scripts/aitask_skill_verify.sh`, the golden tests, `shellcheck .aitask-scripts/aitask_*.sh`.
-- [ ] [t1343_2] In `website/`: `python3 check_links.py --build`.
-- [ ] [t1343_2] By hand: commit a plan with a list through `aitask_task_commit.sh`, then `./ait claims show <id>` shows the entries as `proposed`; after the Checkpoint stamp they are `approved`.
-- [ ] [t1343_3] `bash tests/run_all_python_tests.sh --test-dir tests` (or the two test modules directly), including the row budget test at width 40.
-- [ ] [t1343_3] In `website/`: `python3 check_links.py --build`. Consider whether a docs screenshot marker is needed (`aidocs/framework/docs_screenshots.md`).
-- [ ] [t1343_3] By hand: with two live tasks approved on the same file, both rows show `⇄`, the bar shows `2⇄`, and `w` names the file.
-- [ ] [t1343_3] End to end, with no other overlapping or unverified live peers: remove the shared file from one plan and commit without approval; both rows turn ~.
-- [ ] [t1343_3] End to end: approve the revised plan through the Checkpoint; after the next successful refresh both rows show the clear mark.
-- [ ] [t1343_3] A minimonitor row at width 40 still shows at least 12 cells of the agent name with the mark present.
-- [ ] [t1343_2] An unexpected file recorded with `ait claims add` leaves the plan file unchanged and shows to a peer as proposed.
+- [ ] [t1343_1] `~/.aitask/venv/bin/python -m pytest tests/test_file_claims.py`, `bash tests/test_claims_cli.sh` and `bash tests/test_gate_codex_approvals.sh` pass. `shellcheck -S warning .aitask-scripts/aitask_claims.sh` prints nothing.
+- [ ] [t1343_1] On the real repository, `./ait claims scan` takes about 1 s and prints one `TASK:` line per task being worked on and one `SCAN:ok` line at the end. Many tasks read `unknown`, and the last field of each such line gives the reason.
+- [ ] [t1343_2] `bash tests/test_claims_workflow.sh`, `bash tests/test_task_commit_scoped.sh`, `bash tests/test_archive_folded.sh`, `bash tests/test_skill_render_task_workflow.sh` and `./.aitask-scripts/aitask_skill_verify.sh` pass. `shellcheck -S error .aitask-scripts/aitask_*.sh` prints nothing.
+- [ ] [t1343_5] `~/.aitask/venv/bin/python -m pytest tests/test_claims_overlap.py tests/test_monitor_overlaps.py` passes.
+- [ ] [t1343_3] `~/.aitask/venv/bin/python -m pytest tests/test_minimonitor_claims_mark.py tests/test_minimonitor_row_budget.py` passes. The second module checks that a list card at width 40 keeps at least 12 cells of the agent name when the mark stands beside the name.
+- [ ] [t1343_2, t1343_3] In `website/`: `python3 check_links.py --build` reports no broken link.
+- [ ] [t1343_2] By hand: commit a plan that has a `## Files to change` list through `./.aitask-scripts/aitask_task_commit.sh`. `./ait claims show <id>` then lists the files as `proposed`, and after the plan is approved as `approved`.
+- [ ] [t1343_3] Scratch project, both plans approved with `a.py`: the pinned card ends in a yellow `⇄ t12`, the list card of the other agent in `⇄ t11`, and the bar shows `2⇄`. `O` (capital) opens "t11 file overlaps", which names t12 and `a.py`.
+- [ ] [t2652] Continue: add a `## Final Implementation Notes` section at the end of the plan of 12. Both `⇄` marks stay, also after 30 s.
+- [ ] [t1343_3] Continue: replace `a.py` with `b.py` in the plan of 12 and do not approve it. Both cards change to a dim `?`, the counter leaves the bar, and `O` says "Unknown", names t12 as a task without a fully approved list and shows `a.py` under "Possible overlaps".
+- [ ] [t1343_3] Continue: approve the revised plan of 12. Both cards show no mark at all, which means "confirmed clear", and `./ait claims scan` reads `clear` for both.
+- [ ] [t1343_2] Continue: `./ait claims add 12 a.py` leaves the plan file unchanged. `./ait claims path a.py` lists 12 as `proposed` and 11 as `approved`, and both cards change back to `?`.
+- [ ] [t1343_5] Repeat the overlap, unapproved and approved steps with `AITASKS_MONITOR_SERVER=0` set for the minimonitor, so that it scans for itself. The marks are the same as with the shared server.
+- [ ] [t1343_5] On the real repository: run `ait monitor --restart-server` once, then open a new minimonitor beside a running agent. Its cards agree with `./ait claims scan`: `overlap` shows arrows and the task named there, `clear` shows nothing, `unknown` shows `?`.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
