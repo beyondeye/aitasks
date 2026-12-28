@@ -191,3 +191,47 @@ A kept fallback prints `WORKTREE_KEPT <reason> <path>`, then `BRANCH_KEPT skippe
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 12:17)
+- **Requested by user:** three findings, each reproduced first and each valid.
+  1. The task's own worktree can enclose the conventional path. With the task worktree at `aiwork`, `remove tA --force` deleted an independent clone at `aiwork/tA`.
+  2. A symlink at the conventional path, pointing to a clone with a registered worktree in it, was reported as `nested_worktree`, whose remedy moves a checkout. Only the link is in the way.
+  3. A clone inside a protected place was reported as `unsafe_path` without `--force` and as `unknown` with it. A symlink to such a clone lost `symlink_to_checkout` under `--force`.
+- **Changes made:**
+  1. `has_nested_registration` takes an optional extra path, checked by the same containment loop and kept apart from git's listing. `cmd_remove` passes the conventional directory's real location when `suggests_checkout` is true for it and it is not registered. The result is `unregistered_checkout` with the path of the inner checkout, and the task's worktree is kept. This also applies without `--force` (an ignored clone was deleted there too) and with `--branch`. A symlink inside the task's worktree that points outside it does not block the removal.
+  2. The nested refusal of a fallback goes through `keep_fallback`, so a symlink or a protected place decides the reason first. A nested checkout under the task's own worktree still answers `nested_worktree`.
+  3. The forced protected-path refusal uses the same reason selection when the fallback is a checkout. The refusal itself is unchanged.
+  - `task-abort.md` now uses the printed path for `unregistered_checkout` and says to get an enclosed checkout out first. `merge-broker.md` says where the path is, because its verdict carries none.
+- **Control:** the new assertions against the helper as it stood before this round gave 18 failures. All `[data]` failures were enclosed checkouts (finding 1). Findings 2 and 3 failed only on `[report]`, so nothing was deleted there.
+- **Files affected:** the helper and its test, `task-abort.md`, `merge-broker.md` and the generated files. The set of 12 files is unchanged.
+- **Concern resolutions:** no documentation page was touched.
+
+### Change Request 2 (2026-12-28 13:01)
+- **Requested by user:** two findings, both reproduced and valid.
+  1. An inner checkout whose name contains a newline broke the three-line answer, and a newline at the end of the name was dropped, so another path was reported.
+  2. The locked fixture did not check that the lock survives, which the approved plan requires.
+- **Changes made:**
+  1. `exact_canon_path` keeps the canonical path byte for byte. A kept path with a control character is reported as `unsafe_path`, and every `unsafe_path` is percent-encoded, as `resolve` already does. This is done once, where the line is built, so it also covers a repository whose own path contains a newline (found while checking, same broken answer).
+  2. The locked fixture checks the lock afterwards, in the style of Case 8.
+  - The "Malformed" entry in `task-abort.md` explains the encoding and what to do when git does not list the checkout, because `git worktree move` cannot help there.
+- **Control:** the new assertions against the helper as it stood before this round gave 9 failures, all `[report]`. No checkout was lost. The lock assertion passed at once: the behaviour was right and only untested.
+- **Files affected:** the helper, its test, `task-abort.md` and its three generated copies.
+- **Concern resolutions:** no documentation page was touched.
+- **Shared files:** t2510_5 is editing `merge-broker.md`, its generated copies and its golden file in the same checkout. The commit takes HEAD plus this task's one paragraph for those five files, and was tested in that form in a separate copy. The working files are left as they are.
+
+## Final Implementation Notes
+- **Actual work done:** `remove <task_name>` no longer deletes a checkout at `aiwork/<task_name>` that is not the task's own. The fallback has two guards: git's worktree listing (`holds_other_worktree`) and, directly before the `rm -rf`, the directory's own `.git` (`suggests_checkout`, which never follows the pointer). The same `.git` check protects an unregistered checkout at that path when the task's own worktree encloses it. New `WORKTREE_KEPT` reasons: `other_worktree`, `unregistered_checkout`, `symlink_to_checkout`. Every `unsafe_path` is percent-encoded. `task-abort.md` has a remedy for each reason, and `merge-broker.md` points to them. An ordinary leftover directory is still removed.
+- **Deviations from plan:** two review rounds widened it, see "Post-Review Changes": the enclosed checkout, one reason per state with and without `--force`, and exact, encoded paths. The plan's file list did not change.
+- **Files added during implementation:** None
+- **Issues encountered:**
+  - The three planned controls (pre-fix helper, no local guard, git call restored) gave the results in the plan's table, per assertion. Each review round has its own control.
+  - While I wrote the tests, a heredoc ended early at an inner `EOF`, and a few test lines ran as shell commands in the real checkout. Checked afterwards: no branch, worktree or file was changed. Later edits used script files.
+  - t2510_5 edited `merge-broker.md` and its generated copies in the same checkout during this task. Those five files were committed as HEAD plus this task's paragraph, tested in that form in a separate copy.
+- **Key decisions:**
+  - A fallback is never handed to `git worktree remove`. It is not in the listing, so that call could only succeed on a worktree registered since.
+  - Any `.git` counts as a checkout except a file that points to this repository's own git directory. An unreadable one counts too.
+  - Not covered: the race between the last check and the removal is narrowed, not closed. An unregistered checkout anywhere else inside the task's own worktree still goes with it, because only the conventional path is checked and nothing is scanned recursively.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
