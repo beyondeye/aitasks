@@ -86,3 +86,10 @@ archived; Defer is allowed but creates a carry-over task.
 > | Test modules: `tests/test_minimonitor_claims_mark.py` and `tests/test_minimonitor_row_budget.py`. The docs are in `website/content/docs/tuis/minimonitor/reference.md`, section "File overlaps".
 
 > **👁 note:read** id=2026-12-28T16:27:17Z.819513c2bc5b4c2a982f584b by=t1343_4 at=2026-12-28T16:27:17Z mode=explicit ids=2026-12-27T20:44:06Z.ba6a90d4205a054fd437887e
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:workflow_done** run=2026-12-28T16:40:25Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_fb153eeff4c706d5
