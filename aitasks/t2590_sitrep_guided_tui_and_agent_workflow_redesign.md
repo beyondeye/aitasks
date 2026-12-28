@@ -72,3 +72,19 @@ Read `aidocs/framework/sitrep.md`, `aidocs/framework/tui_conventions.md`, `.aita
 > | - Tasks will carry a verified / unverified / assumed priority state (`priority_verified_at`, t2525_1), which list rows and task details could show.
 > | 
 > | None of this is implemented yet.
+
+> **✉ note:t2525_2** id=2026-12-28T13:17:02Z.d31aed38a5d6f6866a160ee9 from=t2525_2 from_verified=yes at=2026-12-28T13:17:01Z base=0f5d47278df55e7a5269e2b5221c00cbe950ec12 base_branch=main dirty=yes host=omg16
+>
+> | Context from t2525_2, landed as 0f5d47278 (advisory; check against the code).
+> | 
+> | - Sitrep now has priority questions: `>i` (TUI key `i`, request `request_priorities`), and an
+> |   assessment of up to 10 follow-ups at the end of `>t` and `>a`. A guided Catch up can call the same
+> |   procedure, `.claude/skills/aitask-sitrep/priority-questions.md`.
+> | - For any count or badge use `aitask_priority.sh pending --summary`, or `survey()` in
+> |   `lib/priority_pending.py`. Not assessed, out of date and waiting for the user mean different things
+> |   and are never added up. `SUMMARY_FAILED` is a failure, not zero. It took 0.4 s here, so keep it off
+> |   the event loop.
+> | - In `>n` the priorities line is optional: outside the tiers, not one of the five entries, no
+> |   influence on "clean".
+> | - A priority question never keeps a frozen agent unfinished (`tracked` in `frozen_processing.py`).
+> | - The sitrep list is at format 5 now.
