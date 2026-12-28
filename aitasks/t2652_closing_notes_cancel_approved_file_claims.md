@@ -3,14 +3,15 @@ priority: medium-high
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [concurrency, aitask_monitormini]
 gates: [risk_evaluated]
-file_references: [.aitask-scripts/lib/file_claims.py]
 premise_baseline: fb33bd70abc398344eda24eb323c776f80e5d9f7 @ 2026-12-28 09:01
+file_references: [.aitask-scripts/lib/file_claims.py]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-28 09:01
-updated_at: 2026-12-28 09:02
+updated_at: 2026-12-28 09:03
 ---
 
 ## Problem
