@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-high
+priority_changed_at: 1798457104179-50422800
+priority_reasons: [user_facing]
+priority_explanation: "Low-effort fix with broad impact across the monitoring tools. Being notified immediately matters even for infrequent questions; by the code, the monitors otherwise notice a Codex question that offers \"Other\" only after its form expires (about 5 minutes)."
+priority_verified_at: 2026-12-28 13:25
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2281
 followup_kind: upstream_defect
 created_at: 2026-12-28 13:06
-updated_at: 2026-12-28 13:06
+updated_at: 2026-12-28 13:25
 ---
 
 ## Origin
