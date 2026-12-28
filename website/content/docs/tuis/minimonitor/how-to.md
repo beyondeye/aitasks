@@ -105,7 +105,7 @@ When several agents work in one checkout, two of them can edit the same file. Ea
 
 1. To see the files, press **O** in the minimonitor beside that agent. The dialog lists each overlapping task, its phase and the shared files.
 2. Decide what to do. Minimonitor never stops an agent, so this is up to you: let one of the two finish and commit first, tell both agents about the shared file, or leave it when the edits are far apart.
-3. For a `?`, the dialog gives the reason. Often a running task has no approved file list yet, because its agent is still planning. While one such task is running, no card can show the empty state, so expect `?` on most cards at first. It also returns when notes are added to an approved plan.
+3. For a `?`, the dialog gives the reason. Often a running task has no approved file list yet, because its agent is still planning. While one such task is running, no card can show the empty state, so expect `?` on most cards at first. It also returns when an approved plan is changed, but not when the agent adds its closing notes at the end.
 
 The mark compares what the plans list, not what the agents have edited, and an agent can edit a file its plan does not list. No mark therefore does not mean that a file is safe to edit. [`ait claims`]({{< relref "/docs/commands/claims" >}}) explains where the lists come from, and [File overlaps]({{< relref "/docs/tuis/minimonitor/reference" >}}#file-overlaps) has the rules.
 

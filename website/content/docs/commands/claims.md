@@ -49,7 +49,7 @@ A claim comes from one section of the plan file. File names anywhere else in the
 - **The task is resumed:** the list is read again. An unchanged plan stays approved.
 - **The task is aborted or archived:** the claim is removed.
 
-Approval belongs to the text you approved. When the plan changes later, for example when closing notes are added, its files count as proposed until the plan is approved again. Ticking a checkbox does not count as a change.
+Approval belongs to the text you approved. When the plan changes later, its files count as proposed until the plan is approved again. Two things do not count as a change: ticked checkboxes, and the notes the agent adds at the end of the plan during review and when it commits (`## Post-Review Changes` and `## Final Implementation Notes`).
 
 ### Commands
 

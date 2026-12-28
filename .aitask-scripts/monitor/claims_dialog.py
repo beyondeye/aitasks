@@ -30,7 +30,8 @@ _HEAD, _NOTE = "bold", "dim"
 #: ``:``. Source: ``file_claims.compute_verdicts`` / ``read_claim`` and
 #: ``claims_overlap.detail``. A reason that is not listed is shown as it is.
 #: Most reasons have more than one cause. A text says only what holds for all of
-#: them: `approval_unverified` is also a plan that was never approved,
+#: them: `approval_unverified` is a plan that was never approved, or one changed
+#: in more than its checkboxes and the closing sections at its end,
 #: `section_changed` also a changed blank line, `peer_unapproved` also a peer
 #: with one unapproved extra file, and `proposed_overlap` also two approved lists
 #: when one task may have stopped.

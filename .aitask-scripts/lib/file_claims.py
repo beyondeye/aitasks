@@ -46,7 +46,8 @@ import parallel_admission as pa                          # noqa: E402
 import parallel_admission_collect as pac                 # noqa: E402
 import workflow_phase                                    # noqa: E402
 from parallel_admission_vocab import encode_path         # noqa: E402
-from aitask_questions.projection import normalize_bookkeeping  # noqa: E402
+from aitask_questions.projection import (                # noqa: E402
+    CLOSING_HEADINGS, closed_plan_approved_text, normalize_bookkeeping)
 
 SCHEMA = 1
 DECLARED = "declared.json"
@@ -173,7 +174,8 @@ def intersection(a, b):
 # --- the list in a plan -------------------------------------------------------
 
 _HEADING_RE = re.compile(r"^(#{1,6})(?:[ \t]+(.*?))?[ \t]*#*[ \t]*$")
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# No backtick may follow a backtick fence on its line: "```x```" is inline code.
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?!.*`)|~{3,})")
 _BULLET_RE = re.compile(r"^[ \t]*[-*][ \t]+(.*?)[ \t]*$")
 _SPAN_RE = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)")
 _SECTION_TITLE = "Files to change"
@@ -918,6 +920,53 @@ def _record_problem(rec, task_id):
     return None
 
 
+def _adds_a_section(suffix):
+    """Does the text after the approved plan hold a first- or second-level
+    heading, outside real fences, that is not one of the closing ones?
+
+    plan_closed ends a fence at any marker and sees no indented heading, so it
+    can take such a section for sample code or prose. A second file list counts
+    inside a fence too: a fence in a list item can be misread here as well.
+    """
+    for _i, line, fenced in _lines_outside_fences(_lf(suffix)):
+        heading = re.sub(r"^ {1,3}", "", line)
+        if _is_section_heading(heading):
+            return True
+        if not fenced and _ends_section(heading) \
+                and heading.rstrip() not in CLOSING_HEADINGS:
+            return True
+    return False
+
+
+def _plan_view(rec, buf):
+    """``(section, matches, approval_ok)`` of a record against its plan's bytes.
+
+    ``matches``: the plan still has the section the record was declared from.
+    ``approval_ok``: the plan is the approved one, ticked checkboxes aside,
+    followed at most by the workflow's closing sections. This reads an approval
+    that is already recorded; it never makes one.
+    """
+    sec = parse_files_section(buf.decode("utf-8", errors="replace"))
+    matches = section_digest(sec) == rec.get("section_digest")
+    digest = rec.get("approved_plan_digest")
+    if not digest:
+        return sec, matches, False
+    if digest == plan_digest(buf):
+        return sec, matches, True
+    approved = closed_plan_approved_text(digest, buf)
+    if approved is None or _adds_a_section(
+            normalize_bookkeeping(buf)[len(approved):].decode("utf-8", errors="replace")):
+        return sec, matches, False
+    if not matches:
+        # When the list ends the approved plan, the closing sections change the
+        # blank lines after it. The list itself must still be the same one.
+        old = parse_files_section(approved.decode("utf-8", errors="replace"))
+        if section_digest(old) == rec.get("section_digest") and all(
+                old[key] == sec[key] for key in ("state", "reason", "entries")):
+            sec, matches = old, True
+    return sec, matches, True
+
+
 def _damage(root, rec, task_id, plan_rel=None, plan_bytes=None):
     """Why ``rec`` is damaged, by the rule ``read_claim`` applies, or None.
 
@@ -943,8 +992,8 @@ def _damage(root, rec, task_id, plan_rel=None, plan_bytes=None):
             return None, None
         except OSError as exc:
             return None, "plan_unreadable:%s" % type(exc).__name__
-    sec = parse_files_section(buf.decode("utf-8", errors="replace"))
-    if section_digest(sec) != rec.get("section_digest"):
+    sec, matches, _ = _plan_view(rec, buf)
+    if not matches:
         return None, None
     return _plan_consistency_problem(rec, sec), None
 
@@ -993,8 +1042,10 @@ def read_claim(root, task_id):
     """The effective claim of one task; never writes.
 
     ``state``: ``declared|partial|absent|stale|malformed|unreadable``. Entries
-    read ``approved`` only while the plan's normalized digest still equals the
-    approval digest; otherwise they all read ``proposed`` (``approval_unverified``).
+    read ``approved`` only while the plan is still the approved one: its
+    normalized digest equals the approval digest, or only the workflow's closing
+    sections follow the text that has it (``_plan_view``). Otherwise they all
+    read ``proposed`` (``approval_unverified``).
     ``approved`` is True only for a ``declared`` claim whose every entry reads
     approved (a sole ``none`` counts).
     """
@@ -1027,16 +1078,14 @@ def read_claim(root, task_id):
         if buf is None:
             state, reason = "stale", "plan_missing"
         else:
-            sec = parse_files_section(buf.decode("utf-8", errors="replace"))
-            if section_digest(sec) != rec.get("section_digest"):
+            sec, matches, approval_ok = _plan_view(rec, buf)
+            if not matches:
                 state, reason = "stale", "section_changed"
             else:
                 problem = _plan_consistency_problem(rec, sec)
                 if problem:
                     return _claim(task_id, "unreadable",
                                   "invalid_record:%s" % problem, rec)
-            digest = rec.get("approved_plan_digest")
-            approval_ok = bool(digest) and digest == plan_digest(buf)
     if state in ("stale", "malformed", "absent") or not approval_ok:
         for e in entries:
             e["state"] = "proposed"

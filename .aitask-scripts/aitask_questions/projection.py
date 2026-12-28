@@ -24,6 +24,9 @@ stand under it, so nothing may be implemented on it:
                         sections the workflow writes when the work is done
                         (CLOSING_HEADINGS). Verdict NOTES: enough to archive a
                         finished task, never enough to resume implementing.
+                        Declared file claims (lib/file_claims.py) also read an
+                        approval they already have through this shape; it
+                        grants them none.
 
 Spec: aidocs/codeagents/codex_questions.md, "Gate enforcement".
 """
@@ -240,3 +243,35 @@ def plan_closed(approved, live):
         elif not opened or re.match(r"#{1,2}(\s|$)", line):
             return False
     return opened and not fenced
+
+
+_CLOSING_RE = re.compile("|".join(re.escape(heading) for heading in CLOSING_HEADINGS))
+
+
+def closed_plan_approved_text(approved_digest, live):
+    """plan_closed for a caller that kept only the approved text's digest
+    (sha256 of its normalize_bookkeeping form).
+
+    Returns the approved text, normalized, when `live` is that text followed only
+    by closing sections, else None. The approved text is then a prefix of `live`
+    that ends in the blank run before a closing heading, so its digest finds it.
+    A heading in a fence or in prose is one more place to look, never a verdict:
+    plan_closed decides.
+    """
+    data = normalize_bookkeeping(live)
+    # Decoded, because plan_closed skips lines that are blank to str.strip():
+    # U+00A0 and U+2028 are, but not to bytes.rstrip().
+    text = data.decode("utf-8", "surrogateescape")
+    hasher, done = hashlib.sha256(), 0
+    for match in _CLOSING_RE.finditer(text):
+        part = text[done:match.start()]
+        body = part.rstrip()
+        hasher.update(body.encode("utf-8", "surrogateescape"))
+        for end in range(len(body), len(part) + 1):
+            if end > len(body):
+                hasher.update(part[end - 1].encode("utf-8", "surrogateescape"))
+            if hasher.hexdigest() == approved_digest:
+                approved = text[:done + end].encode("utf-8", "surrogateescape")
+                return approved if plan_closed(approved, data) else None
+        done = match.start()
+    return None

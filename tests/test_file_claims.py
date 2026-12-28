@@ -36,6 +36,7 @@ for _p in (LIB, SCRIPTS):
         sys.path.insert(0, _p)
 
 import bounded_run                                   # noqa: E402
+import claims_overlap                                # noqa: E402
 import file_claims as fc                             # noqa: E402
 import parallel_admission as pa                      # noqa: E402
 import parallel_admission_collect as pac             # noqa: E402
@@ -265,6 +266,37 @@ class ProjectionEquivalenceTests(unittest.TestCase):
             for live in (data, ticked, closed, glued, data + b"\n## New\n"):
                 self.assertEqual(projection.plan_covers(data, live), old_plan_covers(data, live))
                 self.assertEqual(projection.plan_closed(data, live), old_plan_closed(data, live))
+
+    BLANKS = ("\n", "\n\n\n", "\r\n\r\n", "\n\u00a0\n\n", "\n\u2028\n", "\n\x85\n",
+              "\n\x1c\n", "\n\u3000\n")
+
+    def test_the_approved_text_is_found_exactly_when_the_plan_is_closed(self):
+        note = b"## Final Implementation Notes\n\ndone\n"
+        found = 0
+        for data in self._corpus()[:300 + len(self.FIXTURE_PLANS)] + self.CRAFTED:
+            approved = projection.normalize_bookkeeping(data)
+            digest = hashlib.sha256(approved).hexdigest()
+            tails = [blank.encode() + note for blank in self.BLANKS]
+            tails += [b"\n## Post-Review Changes\n\n### Change Request 1\n\n" + note,
+                      b"\nprose\n\n" + note, b"\n" + note + b"\n## New\n", b"tail\n" + note,
+                      b"\n## New\n", b"tail\n", b""]
+            for tail in tails:
+                live = data + tail
+                for shown in (live, re.sub(rb"(?m)^(- \[) (\])", rb"\1x\2", live)):
+                    got = projection.closed_plan_approved_text(digest, shown)
+                    self.assertEqual(got, approved if projection.plan_closed(data, shown) else None,
+                                     (data[-80:], tail))
+                    found += got is not None
+        self.assertGreater(found, 0)
+
+    def test_every_blank_line_of_plan_closed_is_one_here(self):
+        approved = b"# Plan\n\nlast line\n"
+        digest = hashlib.sha256(approved).hexdigest()
+        for blank in self.BLANKS:
+            live = approved + blank.encode() + b"## Post-Review Changes\n\nx\n"
+            self.assertTrue(projection.plan_closed(approved, live), ascii(blank))
+            self.assertEqual(projection.closed_plan_approved_text(digest, live), approved,
+                             ascii(blank))
 
 
 # --- canonical paths and the parser -------------------------------------------------
@@ -807,6 +839,260 @@ class ScanTests(SeamMixin, unittest.TestCase):
         pairs = lines_of(lines, "PAIR:")
         self.assertIn("PAIR:11|13|proposed|extra.py", pairs)
         self.assertEqual([p for p in pairs if p.startswith("PAIR:12|13")], [])
+
+
+NOTES = "\n## Final Implementation Notes\n\n- **Actual work done:** all of it\n"
+REVIEW = ("\n## Post-Review Changes\n\n### Change Request 1 (2026-12-28 10:00)\n"
+          "- **Requested by user:** x\n\n### Change Request 2 (2026-12-28 11:00)\n"
+          "- **Changes made:** y\n")
+
+
+class ClosingNotesTests(SeamMixin, unittest.TestCase):
+    """The sections the workflow adds to a finished plan keep its approval; any
+    other change to the plan still ends it."""
+
+    STEPS = "\n## Steps\n\n- [ ] step\n\nlast line\n"
+    NESTED = "\n````\n```\n````\n"
+    MIXED = "\n~~~\n```\n~~~\n"
+    INLINE = "\n```x```\n"
+
+    def setUp(self):
+        super().setUp()
+        self.repo = Repo(self)
+        self.root = self.repo.root
+
+    def approve(self, tid, *items, steps=STEPS):
+        self.repo.task(tid, plan=section(*items) + steps)
+        fc.declare(self.root, tid, approved=True)
+
+    def text(self, tid):
+        return read_bytes(self.repo.plan_path(tid)).decode()
+
+    def write_plan(self, tid, text):
+        with open(self.repo.plan_path(tid), "wb") as fh:
+            fh.write(text if isinstance(text, bytes) else text.encode())
+
+    def append(self, tid, text):
+        self.write_plan(tid, self.text(tid) + text)
+
+    def scan(self):
+        return fc.scan(self.root, now=time.time())
+
+    def state(self, tid="11"):
+        claim = fc.read_claim(self.root, tid)
+        states = {e["state"] for e in claim["entries"]}
+        return claim["state"], claim["reason"], claim["approved"], states
+
+    APPROVED = ("declared", None, True, {"approved"})
+    UNVERIFIED = ("declared", "approval_unverified", False, {"proposed"})
+
+    def test_two_tasks_in_review_still_overlap(self):
+        shared = "tests/test_who_edits.sh"
+        self.approve("2554_5", "`%s` (new)" % shared, "`a.py` (new)")
+        self.approve("2644", "`%s` (new)" % shared, "`b.py` (new)")
+        self.append("2554_5", NOTES + REVIEW)
+        self.append("2644", REVIEW)
+        lines = self.scan()
+        for tid, peer in (("2554_5", "2644"), ("2644", "2554_5")):
+            fields = task_fields(lines, tid)
+            self.assertEqual((fields[1], fields[6]), ("overlap", "approved_overlap:" + peer))
+        self.assertEqual(lines_of(lines, "PAIR:"), ["PAIR:2554_5|2644|approved|" + shared])
+        # What minimonitor draws from the same scan.
+        shown = claims_overlap.summarize(claims_overlap.parse(lines))
+        self.assertEqual(shown["2554_5"], claims_overlap.Overlap("low", "2644", 0))
+        self.assertEqual(shown["2644"], claims_overlap.Overlap("low", "2554_5", 0))
+
+    def test_ticked_boxes_and_line_endings(self):
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                self.approve("11", "`a.py` (new)")
+                plan = self.text("11").replace("\n", newline)
+                self.write_plan("11", plan)
+                fc.declare(self.root, "11", approved=True)
+                self.write_plan("11", plan.replace("- [ ] step", "- [x] step")
+                                + (REVIEW + NOTES).replace("\n", newline))
+                self.assertEqual(self.state(), self.APPROVED)
+
+    def test_other_changes_still_end_the_approval(self):
+        stale = ("stale", "section_changed", False, {"proposed"})
+        cases = {
+            "text changed before the notes":
+                (lambda t: t.replace("last line", "other line") + NOTES, self.UNVERIFIED),
+            "text added before the notes":
+                (lambda t: t + "\nMore prose.\n" + NOTES, self.UNVERIFIED),
+            "a section after the notes":
+                (lambda t: t + NOTES + "\n## New Requirement\n\nx\n", self.UNVERIFIED),
+            "a title after the notes":
+                (lambda t: t + NOTES + "\n# New\n", self.UNVERIFIED),
+            "text glued to the last line":
+                (lambda t: t.rstrip() + " and more\n" + NOTES, self.UNVERIFIED),
+            "a heading glued to the last line":
+                (lambda t: t.rstrip() + NOTES.strip(), self.UNVERIFIED),
+            "a changed file list":
+                (lambda t: t.replace("`a.py` (new)", "`b.py` (new)") + NOTES, stale),
+            "a second file list in the notes":
+                (lambda t: t + NOTES + "\n" + section("`b.py` (new)"), stale),
+            # plan_closed takes the headings below for sample code or prose.
+            "a section between two nested samples":
+                (lambda t: t + NOTES + self.NESTED + "\n## New Requirement\n\nx\n"
+                 + self.NESTED, self.UNVERIFIED),
+            "a section between two samples with mixed markers":
+                (lambda t: t + NOTES + self.MIXED + "\n## New Requirement\n\nx\n"
+                 + self.MIXED, self.UNVERIFIED),
+            "a section indented by two spaces":
+                (lambda t: t + NOTES + "\n  ## New Requirement\n\nx\n", self.UNVERIFIED),
+            "a title indented by three spaces":
+                (lambda t: t + NOTES + "\n   # New\n", self.UNVERIFIED),
+            "a section between two lines of inline code":
+                (lambda t: t + NOTES + self.INLINE + "\n## New Requirement\n\nx\n"
+                 + self.INLINE, self.UNVERIFIED),
+            "a second file list between two lines of inline code":
+                (lambda t: t + NOTES + self.INLINE + "\n" + section("`b.py` (new)")
+                 + self.INLINE, stale),
+            "a CRLF section indented by one space":
+                (lambda t: t + NOTES + "\r\n ## New\r\n", self.UNVERIFIED),
+        }
+        for name, (change, want) in cases.items():
+            with self.subTest(name):
+                self.approve("11", "`a.py` (new)")
+                self.append("11", NOTES)
+                self.assertEqual(self.state(), self.APPROVED)
+                self.repo.plan("11", section("`a.py` (new)") + self.STEPS)
+                self.write_plan("11", change(self.text("11")))
+                self.assertEqual(self.state(), want)
+
+    def test_headings_that_are_no_new_section(self):
+        for name, added in {
+            "in a fence": "\n```markdown\n## Sample\n# Title\n```\n",
+            "in an indented fence": "\n- x\n  ```\n  ## Sample\n  ```\n",
+            "in an indented code block": "\n    ## Sample\n",
+            "a deeper level": "\n  ### Detail\n",
+            "nested samples without one": self.NESTED,
+            "inline code without one": self.INLINE + self.INLINE,
+            "in a tilde fence with a backtick in its info": "\n~~~ a`b\n## Sample\n~~~\n",
+        }.items():
+            with self.subTest(name):
+                self.approve("11", "`a.py` (new)")
+                self.append("11", REVIEW + added + NOTES + added)
+                self.assertEqual(self.state(), self.APPROVED)
+
+    def test_a_claim_never_approved_stays_so(self):
+        self.repo.task("11", plan=section("`a.py` (new)") + self.STEPS)
+        fc.declare(self.root, "11")
+        self.append("11", NOTES)
+        self.assertEqual(self.state(), self.UNVERIFIED)
+
+    def test_a_plan_approved_again_with_notes_in_it(self):
+        def approve_with_review():
+            self.approve("11", "`a.py` (new)")
+            self.append("11", REVIEW)
+            fc.declare(self.root, "11", approved=True)
+        approve_with_review()
+        self.append("11", NOTES)
+        self.assertEqual(self.state(), self.APPROVED)
+        # Text inside a section that was part of the approved plan changes it.
+        approve_with_review()
+        self.append("11", "\n### Change Request 3 (2026-12-28 12:00)\n- x\n")
+        self.assertEqual(self.state(), self.UNVERIFIED)
+
+    def test_a_closing_heading_in_a_fence_of_the_approved_plan(self):
+        fenced = "\n## Steps\n\n```markdown\n## Final Implementation Notes\n\nx\n```\n\nlast line\n"
+        self.approve("11", "`a.py` (new)", steps=fenced)
+        self.append("11", NOTES)
+        self.assertEqual(self.state(), self.APPROVED)
+        self.write_plan("11", self.text("11").replace("last line", "other line"))
+        self.assertEqual(self.state(), self.UNVERIFIED)
+
+    def test_a_runtime_entry_is_still_unapproved(self):
+        self.approve("11", "`shared.py` (new)")
+        self.approve("12", "`shared.py` (new)")
+        fc.add(self.root, "11", ["extra.py"])
+        self.append("11", NOTES)
+        self.assertEqual(self.state(), ("declared", "runtime_proposed", False,
+                                        {"approved", "proposed"}))
+        lines = self.scan()
+        self.assertEqual(lines_of(lines, "PAIR:"), ["PAIR:11|12|approved|shared.py"])
+        self.assertEqual(task_fields(lines, "11")[1], "overlap")
+
+    def test_clear_with_a_peer_in_review(self):
+        self.approve("11", "`a.py` (new)")
+        self.approve("12", "`b.py` (new)")
+        self.append("12", REVIEW + NOTES)
+        lines = self.scan()
+        self.assertEqual([task_fields(lines, t)[1] for t in ("11", "12")], ["clear", "clear"])
+        self.append("12", "\n## More\n")
+        fields = task_fields(self.scan(), "11")
+        self.assertEqual((fields[1], fields[6]), ("unknown", "peer_unapproved:12"))
+
+    def test_a_hidden_second_list_is_never_clear(self):
+        # The list parser takes the list after the bullet for fenced text, so
+        # only the approval tells.
+        bullet = ("\n- ```\n  ```\n\n", "\n  ```\n", "own_approval_unverified")
+        inline = (self.INLINE + "\n", self.INLINE, "own_section_changed")
+        for before, after, reason in (inline, bullet):
+            with self.subTest(before=before):
+                self.approve("11", "`a.py` (new)")
+                self.approve("12", "`b.py` (new)")
+                self.append("11", NOTES + before + section("`b.py` (new)") + after)
+                lines = self.scan()
+                self.assertEqual(
+                    [(f[1], f[6]) for f in (task_fields(lines, t) for t in ("11", "12"))],
+                    [("unknown", reason), ("unknown", "peer_unapproved:11")])
+
+    def test_path_rows_follow(self):
+        self.approve("11", "`a.py` (new)")
+        self.append("11", NOTES)
+        rows, gaps = fc.claims_for_path(self.root, "a.py")
+        self.assertEqual(([(r["task"], r["state"]) for r in rows], gaps), ([("11", "approved")], []))
+
+    # The list as the last section: the notes then change the blank lines after it.
+
+    def last_list(self, ending, separator="", notes=""):
+        head = "---\nTask: t11_x.md\n---\n\n## Files to change\n\n- `a.py` (new)"
+        self.write_plan("11", head + ending + separator + notes)
+
+    def approve_last_list(self, ending):
+        self.repo.task("11", plan="x")
+        self.last_list(ending)
+        fc.declare(self.root, "11", approved=True)
+
+    def test_a_list_that_ends_the_plan(self):
+        for ending in ("", "\n", "\n\n", "\r\n"):
+            for separator in ("\n", "\n\n", "\n\n\n", "\r\n\r\n"):
+                with self.subTest(ending=ending, separator=separator):
+                    self.approve_last_list(ending)
+                    self.last_list(ending, separator, NOTES.lstrip())
+                    self.assertEqual(self.state(), self.APPROVED)
+                    fc.declare(self.root, "11")
+                    self.assertEqual(self.state(), self.APPROVED)
+        self.write_plan("11", self.text("11").replace("`a.py`", "`b.py`"))
+        self.assertEqual(self.state(), ("stale", "section_changed", False, {"proposed"}))
+
+    def test_notes_that_add_to_such_a_list_are_refused(self):
+        # The approved plan ends in an open fence, so the notes' first fence
+        # marker closes it, and the line after it is one more file.
+        ending = "\n\n```\nsample\n"
+        self.approve_last_list(ending)
+        self.last_list(ending, "", NOTES + "\n```\n- `b.py` (new)\n\n```\n")
+        self.assertEqual(self.state(), ("stale", "section_changed", False, {"proposed"}))
+
+    def test_a_damaged_record_of_such_a_plan_is_refused_too(self):
+        self.approve_last_list("\n")
+        self.last_list("\n", "\n\n", NOTES.lstrip())
+        target = self.repo.p(".aitask-gates", "11", "claims", "declared.json")
+        rec = read_json(target)
+        rec["entries"] = []
+        with open(target, "w") as fh:
+            json.dump(rec, fh)
+        raw = read_bytes(target)
+        problem = "invalid_record:entry_missing"
+        claim = fc.read_claim(self.root, "11")
+        self.assertEqual((claim["state"], claim["reason"]), ("unreadable", problem))
+        for write in (lambda: fc.declare(self.root, "11"), lambda: fc.add(self.root, "11", ["y.py"])):
+            with self.assertRaises(fc.ClaimStoreUnreadable) as cm:
+                write()
+            self.assertEqual(str(cm.exception), problem)
+            self.assertEqual(read_bytes(target), raw)
 
 
 class StrictEnumerationTests(SeamMixin, unittest.TestCase):
@@ -1528,6 +1814,26 @@ class RestampTests(SeamMixin, unittest.TestCase):
         self.assertEqual(self.restamp(), (False, "snapshot_mismatch"))
         self.assertEqual(self.digest(), old)
         self.assertEqual(fc.read_claim(self.root, "11")["reason"], "approval_unverified")
+
+    def test_closing_sections_grant_nothing(self):
+        fc.declare(self.root, "11", approved=True)
+        target = self.repo.p(".aitask-gates", "11", "claims", "declared.json")
+        old = read_json(target)
+        with open(self.repo.plan_path("11"), "a") as fh:
+            fh.write(NOTES)
+        for run, want in ((lambda: self.restamp("NOTES"), (False, "NOTES")),
+                          (self.restamp, (False, "snapshot_mismatch")),
+                          (lambda: fc.declare(self.root, "11") and None, None)):
+            self.assertEqual(run(), want)
+            new = read_json(target)
+            for key in ("approved_at", "approved_plan_digest"):
+                self.assertEqual(new[key], old[key])
+            self.assertTrue(fc.read_claim(self.root, "11")["approved"])
+        # Never approved: the closing sections do not make up for it.
+        fc.clear(self.root, "11")
+        self.assertEqual(self.restamp("NOTES"), (False, "NOTES"))
+        self.assertIsNone(self.digest())
+        self.assertFalse(fc.read_claim(self.root, "11")["approved"])
 
     def test_doubt_falls_back(self):
         missing_db = tempfile.mkdtemp(prefix="fc_nodb_")

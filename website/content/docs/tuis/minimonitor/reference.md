@@ -97,7 +97,7 @@ A mark belongs to the task named on the card. A card keeps the task it first sho
 
 - A result counts for 30 seconds after its scan. When no newer one arrives, the mark turns to `?` at the next refresh after that.
 - The [shared status server]({{< relref "/docs/tuis/monitor/reference" >}}#the-shared-status-server) scans once for all minimonitors. A minimonitor without a server that does this scans by itself, with the same result. A server that was running before a framework update is such a case until you run `ait monitor --restart-server`.
-- Everything in [What a scan cannot tell you]({{< relref "/docs/commands/claims" >}}#what-a-scan-cannot-tell-you) holds for the mark too, above all that it shows what plans list and not what has been edited. Adding notes to an approved plan turns its task's mark to `?`. A file added during the work is not approved either: arrows stay, and an empty mark becomes `?`.
+- Everything in [What a scan cannot tell you]({{< relref "/docs/commands/claims" >}}#what-a-scan-cannot-tell-you) holds for the mark too, above all that it shows what plans list and not what has been edited. Changing an approved plan turns its task's mark to `?`. Ticked checkboxes and the [closing notes]({{< relref "/docs/commands/claims" >}}#when-a-claim-changes) at its end do not. A file added during the work is not approved either: arrows stay, and an empty mark becomes `?`.
 
 #### The overlap details
 

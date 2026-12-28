@@ -63,6 +63,7 @@ is free.
 - The section is a level-2 heading that is exactly `## Files to change`. It ends
   at the next level-1 or level-2 heading. A heading inside a fenced block
   (```` ``` ```` or `~~~`) does not count, and bullets inside a fence are ignored.
+  A line that starts with inline code in three backticks opens no fence.
 - Each `-` or `*` bullet's first code span is the path, taken literally, so
   spaces survive. After the span, only a `(new)` marker is read. Lines that are
   not bullets are ignored. Prose never creates a claim, even when it names a path
@@ -340,13 +341,34 @@ lock" or "clean".
   `unreadable` with reason `invalid_record:<problem>`, never as a smaller or
   empty declaration. So does a plan file that exists but cannot be read, and a
   store directory that cannot be searched.
-- Approval follows the plan text. Entries read `approved` only while the
-  plan's normalized digest equals `approved_plan_digest`. Otherwise every entry
+- Approval follows the plan text. Entries read `approved` in two cases: the
+  plan's normalized digest equals `approved_plan_digest`, or the plan is the
+  approved text followed only by the workflow's closing sections
+  (`## Post-Review Changes`, `## Final Implementation Notes`). Otherwise every entry
   reads `proposed` with reason `approval_unverified`. A stale, malformed or
   absent claim reads all-`proposed` as well. A claim counts as approved only when
   it is `declared`, its approval is verified, and every entry reads approved. A
   sole `none` counts. A runtime entry keeps the claim unapproved
   (`runtime_proposed`) until the plan lists it and is approved again.
+- The closing-sections case is `plan-closing-notes/v1` of
+  `aitask_questions/projection.py`. That rule compares texts, and the record holds
+  only a digest. `closed_plan_approved_text` therefore cuts the plan before each
+  closing heading until the part before the cut has the recorded digest. This
+  reads an approval that is already recorded: `declare`, `restamp` and
+  `approval-check` grant none because of it. When a plan was approved with closing
+  sections in it, a further closing section keeps the approval, and text added
+  inside an approved one ends it.
+- A claim is stricter than that rule about the added text. The rule ends a fence
+  at any fence marker and sees no indented heading, so it can take a new section
+  for sample code or prose. `_adds_a_section` reads the added text with the fence
+  rule of the list parser. Another first- or second-level heading outside a fence,
+  indented by up to three spaces, ends the approval of the claim. A second
+  `## Files to change` heading ends it inside a fence too. The verdict of
+  `approval-check` does not change.
+- When the file list is the approved plan's last section, closing sections change
+  the blank lines at its end, and the section digest no longer matches. The record
+  is then checked against the section of the recovered approved text, provided the
+  current plan still has the same list. A changed or second list reads `stale`.
 - `candidate_intent(root, plan_file, task_id=None)` returns a plan's list as
   `proposed` entries, resolved by the same rule as `declare`, so its `state`,
   `reason` and each entry's `resolved` match what a declaration of that plan
@@ -525,8 +547,41 @@ lines.
   `add` stays invisible to it. `ait who-edits` can show such an edit for one
   file, where the opt-in hook is installed.
 - Until t1719 lands, nothing warns before implementation starts.
-- Approval follows the plan text. Appended progress notes or closing sections
-  turn a task's rows `unknown` until its next approval.
+- Approval follows the plan text. Any change except ticked checkboxes and the
+  closing sections at the end, appended progress notes included, turns a task's
+  rows `unknown` until its next approval.
+- A claim can read `approval_unverified` although only closing sections were
+  added:
+  - blank lines at the end of the approved plan were removed at the same time, so
+    the digest no longer finds the approved text;
+  - the last line of the approved plan ends in spaces or tabs;
+  - the closing sections hold a nested code example that `plan-closing-notes/v1`
+    misreads, for example a four-backtick block with a three-backtick block and a
+    `##` heading inside it;
+  - the closing sections quote a `## Files to change` heading in a code block.
+
+  Approving the plan again restores the approval.
+- Two kinds of new section in the added text are not noticed, and the approval
+  stays: a heading written as a line of text underlined with `---` or `===`, and a
+  heading after a list item or quote whose code block opens on the bullet's own
+  line or is never closed. A second `## Files to change` heading is always noticed.
+- When the file list is the plan's last section, a claim can read `stale`
+  (`section_changed`) although the list is unchanged. It takes a plain `declare`
+  after the closing sections were added, and then another change to the blank
+  lines between the list and those sections. A plain `ait claims declare <id>`
+  restores the match and keeps the approval.
+- A declaration recorded before inline code in three backticks stopped opening a
+  fence can lack a file that the list has below such a line. While the section is
+  unchanged it reads `invalid_record:entry_missing`, and `declare` and `add`
+  refuse it. To recover:
+  1. Rewrite that line in the plan's `## Files to change` section, for example
+     with single backticks. The claim then reads `stale` and can be declared again.
+  2. Run a plain `ait claims declare <id>`. It adds the missing file as
+     `proposed`; no file is approved by this.
+  3. Have the plan approved in the normal way.
+
+  Files added with `ait claims add` are kept as `proposed`. `ait claims clear`
+  would drop them.
 - It covers the tasks of this machine's checkout. Claims made elsewhere are not
   visible.
 - A refresh can take its timeout plus the kill grace. A caller that cannot wait
