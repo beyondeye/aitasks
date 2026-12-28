@@ -247,14 +247,18 @@ class TestRunBounded(_TmpDirCase):
 
         def check(outcome, _elapsed, _deadline, _started):
             self.assertIsInstance(outcome, KeyboardInterrupt)
-            self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler,
+            self.assertIs(signal.getsignal(signal.SIGINT), interrupt,
                           "the SIGINT shield was not restored")
 
         previous = signal.signal(signal.SIGALRM, interrupt)
+        # Not the inherited handler: a shell's background job starts with SIGINT
+        # ignored. Not the default one: a shield that only resets would pass.
+        previous_int = signal.signal(signal.SIGINT, interrupt)
         try:
             with patch.dict(os.environ, {br.GRACE_ENV: "1"}):
                 pid = self._run_until_started(call, check, (0.5, 1, 2, 4))
         finally:
+            signal.signal(signal.SIGINT, previous_int)
             signal.signal(signal.SIGALRM, previous)
         self.assertTrue(_gone_within(pid), "KeyboardInterrupt left the child running")
 
