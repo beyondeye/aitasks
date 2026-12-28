@@ -83,3 +83,7 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2554_5/risk_evaluated_2026-12-28T08:24:33Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T08:25:14Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_f90a4ff49f4ad978
