@@ -1,5 +1,9 @@
 ---
-priority: medium-low
+priority: low
+priority_changed_at: 1798466477250-156a0253
+priority_reasons: [edge_case, cleanup]
+priority_explanation: "Only affects wording and the review's saved record. The entries concerned are follow-up tasks, which never keep a frozen agent unfinished. No lost entry is known."
+priority_verified_at: 2026-12-28 16:01
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-28 15:16
-updated_at: 2026-12-28 15:16
+updated_at: 2026-12-28 16:01
 ---
 
 ## Origin
