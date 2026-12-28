@@ -4,7 +4,7 @@ priority_changed_at: 1798449540149-707f6c39
 priority_reasons: [user_facing, enables_planned]
 priority_explanation: "Full setup is planned to offer a Codex hook (t2554_7). Each user's next Codex start then waits for a trust answer, and the monitor should show that agent only as idle."
 priority_verified_at: 2026-12-28 11:19
-effort: low
+effort: medium
 depends: []
 issue_type: bug
 status: Ready
@@ -14,7 +14,7 @@ folded_tasks: [1798]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-28 10:24
-updated_at: 2026-12-28 11:19
+updated_at: 2026-12-28 11:20
 ---
 
 ## Origin
@@ -27,28 +27,21 @@ Spawned from t2554_5 during Step 8b review.
 
 ## Diagnostic context
 
-Codex shows this screen at its start when the project's `.codex/config.toml` holds a hook that is new or changed and that the user has not accepted. It waits there before it reads the prompt, also when the framework started the agent. `ait setup --with-codex-edit-capture` adds such a hook. The session hook that `ait setup` installs for Codex is a project hook too, so it probably causes the same screen (not checked).
+Codex shows this screen at its start when the project's `.codex/config.toml` holds a hook that is new or changed and that the user has not accepted. It waits there before it reads the prompt, also when the framework started the agent. `ait setup --with-codex-edit-capture` adds such a hook. The session hook in `seed/codex_config.seed.toml`, which `ait setup` ships for Codex, is a project hook too. So the screen can probably appear without edit capture. That the session hook alone triggers it was not observed.
 
-Captured from Codex 0.179.0 on 2026-12-27, started with the framework's arguments. The text sits at the top of the pane, and the rest of the pane below it is blank:
-
-```text
-  Hooks need review
-  1 hook is new or changed.
-  Hooks can run outside the sandbox after you trust them.
-
-
-› 1. Review hooks
-  2. Trust all and continue
-  3. Continue without trusting (hooks won't run)
-
-  enter confirm · esc skip
-```
+Seen on Codex 0.179.0 on 2026-12-27, started with the framework's arguments. A heading says that hooks need review, followed by how many hooks are new or changed and a warning that trusted hooks can run outside the sandbox. After two blank rows come three numbered options: review the hooks, trust all of them and continue, or continue without trusting them. After one blank row, a single hint row names enter to confirm and esc to skip. The text sits at the top of the pane, and the rest of the pane below it is blank. The exact wording has to be captured again. Do not paste it into a task, plan or doc (rule 3 of `aidocs/framework/monitor_idle_and_prompt_detection.md`).
 
 None of the `codex` patterns matches this text. About one second before, the normal composer was visible for a moment.
 
 ## Suggested fix
 
 Add a pattern for this screen beside `codex_update_prompt`, which has the same shape: options at the top of the pane, one hint line, blank rows below (`skip_trailing_blank_rows`). Capture the screen again as a test fixture and add a negative case for the same text quoted in normal output. See `aidocs/framework/monitor_idle_and_prompt_detection.md`.
+
+## Resume screen to cover as well
+
+`codex resume` asks which working directory to use when it is started in another directory than the session's own. An agent that waits there is not shown as waiting for input either. Measured on Codex 0.160.0 on 2026-10-06 (note from t1902): the screen offers four numbered options (the session's or the current directory, once or always) and one hint row that names enter to continue, esc for the session's directory and ctrl+c to quit. Add a pattern, a captured fixture and negative cases for it like for the other screens. How it was reached is in the note under "Folded History".
+
+This makes four screens in this task: hook review, sign-in, directory trust and the resume directory.
 
 ## Merged from t1798: codex presession screens undetected
 
