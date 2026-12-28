@@ -146,9 +146,9 @@ Supported via WSL.
 <div class="row justify-content-center">
 <div class="col-lg-8">
 
+- **[v0.46.0: Spot agents that want the same files, Finish a frozen agent step by step, and Decide which follow-ups matter](blog/v0460-spot-agents-that-want-the-same-files-finish-a-frozen-agent-step-by-step-de/)** -- Dec 28, 2026
 - **[v0.45.0: All your frozen agents in one place, Review a frozen agent before you drop it, and See who's waiting for your review](blog/v0450-all-your-frozen-agents-in-one-place-review-a-frozen-agent-before-you-drop/)** -- Dec 18, 2026
 - **[v0.44.0: Re-pick a task with its history, One filter for every minimonitor, and Lighter monitoring](blog/v0440-re-pick-a-task-with-its-history-one-filter-for-every-minimonitor-lighter-m/)** -- Dec 11, 2026
-- **[v0.43.0: See how your work fits together, Ask sitrep what to do next, and Choose which agent runs sitrep](blog/v0430-see-how-your-work-fits-together-ask-sitrep-what-to-do-next-choose-which-ag/)** -- Dec 1, 2026
 
 [All releases &rarr;](blog/)
 
