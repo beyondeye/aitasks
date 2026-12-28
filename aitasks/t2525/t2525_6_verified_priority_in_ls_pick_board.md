@@ -87,3 +87,5 @@ user, adds the bash version with a test that both agree, malformed dates include
 > | The other caveat, `Placed by user (<date>): ...`, records a placement decision, not a priority. It is independent of the verified state.
 > | 
 > | The wording was judged by running fresh agents on two real trails (results in the t2525_8 plan). Examples steered them more than rules did, so a repeat of those previews after a rewording is worthwhile.
+
+> **👁 note:read** id=2026-12-28T15:15:02Z.071da877db8acc4e2b0ab7e3 by=t2525_6 at=2026-12-28T15:15:02Z mode=explicit ids=2026-12-24T16:41:35Z.fa50893e9ed77a89bf32565a
