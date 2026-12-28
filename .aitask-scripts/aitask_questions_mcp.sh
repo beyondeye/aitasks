@@ -22,7 +22,8 @@
 #   AIT_QUESTIONS_TIMEOUT      seconds one form stays open before the question
 #                              falls back to the prompt (default 300, max 900).
 #                              Must stay below the client's tool_timeout_sec.
-#   AIT_QUESTIONS_MULTISELECT  text (default) | native
+#   AIT_QUESTIONS_MULTISELECT  text (default) | native. Codex cannot answer a
+#                              native form; keep text for it.
 #   AIT_PYTHON                 interpreter to try first
 #
 # Spec: aidocs/codeagents/codex_questions.md

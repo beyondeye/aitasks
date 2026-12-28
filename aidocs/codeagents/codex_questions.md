@@ -480,10 +480,14 @@ differently.
 
 **An open form** is on screen. `codex_mcp_form` in
 `lib/agent_prompt_patterns.py` matches it by structure: the footer holds its
-whole line, is the last row on screen, and has the form's input widget
-directly above it (the last numbered option row, or the `›` answer row and one
-blank row). The footer text quoted in output above a normal composer is not a
-form. It is also a question-widget kind in `lib/workflow_phase.py`.
+whole line, is the last row on screen, and has the form's input widget directly
+above it (the last numbered option row, or the `›` answer row and one blank row
+or, from 0.179.0, one rule row). The footer is
+`enter to submit | esc to cancel`, with `f6 to decline` in the middle from
+0.179.0. A form with two fields (a choice with Other) has a different, two-row
+footer on 0.179.0 and is not matched. The footer text quoted in output above a
+normal composer is not a form. It is also a question-widget kind in
+`lib/workflow_phase.py`.
 
 **A question waiting at the prompt** can remain open after a timeout, failure
 or deferral. The server records its identity at the start of each form.
@@ -622,15 +626,78 @@ A longer one is refused and leaves the question pending.
 
 A `multi` question is presented one page per form. Each page submission is
 stored once; the selection accumulates across pages and survives timeouts and
-restarts; `all` and `none` act on the original full candidate set and are
-actions, never options. The final value is the complete selection in candidate
-order. An explicit empty selection is distinct from no response.
+restarts. The final value is the complete selection in candidate order. An
+explicit empty selection is distinct from no response.
 
-Two encodings exist. `text` (the default) takes one JSON object per page in a
-text field, e.g. `{"selected":["t12"],"action":"next"}`, and works from
-`2025-06-18` onward. `native` uses array schemas that need at least
-protocol `2025-11-25`. On an older protocol it returns `unsupported_shape`
-and leaves the question pending.
+`page_size` defaults to 6. The value is written into the stored question when it
+is opened, so its pages and page ids never move; a stored question without one
+has pages of 3. The spec digest covers the caller's own question, so repeating
+the same ask still finds it.
+
+### Replies
+
+Options are numbered across all pages. One parser (`selection.parse_reply`)
+reads a form reply and a `prompt_answer`, in this order:
+
+1. Text that starts with `{` is a JSON submission such as
+   `{"selected":["t12"],"action":"next"}`. Its `all` and `none` actions cover
+   the whole question.
+2. A reply word, whatever its case, quotes or final punctuation. Hyphens and
+   underscores count, so an option id `all_pages` is not the word `all pages`.
+   A word is the whole reply on one line, with no separator after it.
+3. List numbers: `1,3`, `1 3`, `1, 2 and 3`.
+4. Option ids or labels, exact first and then normalized, separated by commas,
+   semicolons or newlines. The beginning of a label is not enough. A name
+   without a letter, such as `1_3`, keeps its hyphens and underscores.
+
+| Word | Meaning |
+| --- | --- |
+| `all` | every option on this page; earlier picks stay |
+| `none` | nothing on this page; earlier picks stay. The explicit empty selection on a single page |
+| `done` | finish with what is selected; from page 2, when `allow_early_finish` is on |
+| `all pages` | every option of the question, then finish; only when there are several pages |
+| `both`, `neither` | `all`, `none` for a question with exactly two options on one page |
+
+A plain reply goes on to the next page, or finishes on the last one. A number in
+the question's range is always a list number, and a reply word always that word.
+An option with such an id or label is picked by its own number. The instructions
+say so when typing a label on the page would not pick its option. Their numeric
+example is one the page accepts; it is left out when no number is.
+
+Anything uncertain refuses the whole reply and records nothing:
+
+- a blank reply, an empty entry (`1,,3`) or an `and` with nothing beside it;
+- an unknown or ambiguous entry, or an option given twice or on another page;
+- a reply word combined with other entries;
+- a range of list numbers (`1-3`), even when an option has that name;
+- a reply that can be read in more than one way, because some of its entries
+  together are also one option's name. A name that holds a comma is accepted
+  when that is the only reading;
+- a total outside `min_selected` / `max_selected`, or a page answer after which
+  the minimum cannot be reached any more. JSON submissions are not subject to
+  that last check.
+
+### Forms
+
+`text` (the default encoding) works from `2025-06-18` onward. One or two options
+that fit on one page are a pick-list with a row for every allowed combination.
+Every other page is a one-line text field.
+
+Codex cuts a form that is taller than its pane at the bottom and cannot scroll
+it. The form therefore starts with "If choices are cut off, press Esc and answer
+in chat.", gives the instructions before the options, and shows how many options
+are selected but not which. Esc defers the question and keeps it open; F6
+declines it, which cancels it. `pending_page` carries the page in full for the
+agent to relay: `choices`, `how_to_answer` and `selected_so_far`.
+
+A refused reply shows the same form again with the reason, up to three times
+within the first form's deadline. After that the question waits at the prompt,
+with `invalid_form_response` and the `reason`.
+
+`native` uses array schemas that need at least protocol `2025-11-25`. On an older
+protocol it returns `unsupported_shape` and leaves the question pending. Do not
+use it with Codex, which has no widget for an array field and cannot answer the
+form (openai/codex#64806).
 
 ## Compatibility checks
 
@@ -645,6 +712,14 @@ scripted provider and the production launcher with a private state directory.
 With MCP 2026-07-28 enabled, Codex displayed a color choice and then a text
 field on resume. Scripted keystrokes submitted Green and Mint. The store
 recorded two `mcp_form` answers, one acceptance per question and one receipt.
+
+On 2026-12-28 the multi-select forms were run the same way in a 60-column pane
+with Codex CLI 0.179.0: pick-lists for one and two options, numbered replies, a
+second page, a refused reply shown again in the same call, the retry limit, and a
+form cut off at 24 rows, left with Esc and answered at the prompt. A scripted
+provider does not show how well a model relays the choices. In this version
+Codex keeps a client-held form on screen after its deadline. A reply typed there
+is a `stale_attempt` and is not recorded.
 
 ## Configuration
 

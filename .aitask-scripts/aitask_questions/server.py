@@ -15,8 +15,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import (ElicitRequest, ElicitRequestFormParams, ElicitResult,
                        InputRequiredResult, ToolAnnotations)
 
-from . import owner
-from .errors import QuestionError
+from . import owner, selection
+from .errors import QuestionError, ReplyRefused
 from .store import (DETAIL_FIELD, OTHER_ID, TEXT_LIMIT, Store, choice_options,
                     other_option)
 
@@ -37,7 +37,8 @@ cancel a live attempt. If one is live, report it and end the turn. Allow its
 deadline to expire and check on later user contact before chat recovery.
 A status request or unrelated steering is not an answer; use aitask_question_status \
 to recover context. Resume shows the remaining questions as forms and never repeats an \
-accepted one. A complete result carries a receipt. Before the action the answers \
+accepted one. For a multi question relay every line of pending_page.choices and \
+how_to_answer, and forward the user's exact words. A complete result carries a receipt. Before the action the answers \
 permit, call aitask_question_consume with that receipt and a stable name for the \
 action; proceed only on `claimed`, and on `duplicate` only after checking the action \
 is not already done. `stale_approval` or `conflict` means ask again with a new \
@@ -60,8 +61,40 @@ DETAIL_HINT = ("If you picked a listed option, enter a note or type none to cont
                "If you picked Other, enter your own answer.")
 OTHER_TITLE = "Your own answer"
 
+# Codex clips a form taller than its pane and cannot scroll it, so this is the
+# first line of a multi-select form. Esc defers the question (it stays open);
+# F6 would cancel it for good.
+CLIPPED_HINT = "If choices are cut off, press Esc and answer in chat."
+MAX_REPEATS = 3  # how often one form is shown again after a refused reply
 
-def form(question, page=None, multi_mode="native", part=None):
+
+def multi_text_form(question, page, problem=None):
+    """One multi page as a pick-list or a one-line reply. It shows how many
+    options are selected, never which, so it does not grow with the picks."""
+    lines = [CLIPPED_HINT]
+    if problem:
+        lines.append(f"Not recorded: {problem}.")
+    lines.append(question["text"])
+    answer = {"type": "string", "title": "Your answer"}
+    rows = selection.pick_list(question, page)
+    if rows:
+        answer["oneOf"] = [{"const": value, "title": title} for value, title, _ in rows]
+    else:
+        lines.append(page["how_to_answer"])
+        answer["minLength"] = 1
+    lines += page["choices"]
+    return "\n".join(lines), {"type": "object", "properties": {"answer": answer}, "required": ["answer"]}
+
+
+def multi_text_value(question, page, answer):
+    """A picked row as its submission; anything else is the user's typed reply."""
+    return next((submission for value, _, submission in selection.pick_list(question, page)
+                 if value == answer), answer)
+
+
+def form(question, page=None, multi_mode="native", part=None, problem=None):
+    if question["kind"] == "multi" and multi_mode == "text":
+        return multi_text_form(question, page, problem)
     if question["kind"] == "multi":
         message = (f"{question['text']}\nPage {page['index'] + 1}/{page['page_count']}. "
                    f"Selected so far (exact IDs): {page['selected_so_far']}\n" +
@@ -69,17 +102,12 @@ def form(question, page=None, multi_mode="native", part=None):
                    "\nNext saves this page and advances. Finish saves this page and completes. "
                    "All selects the entire original candidate set. None clears the entire selection. "
                    "All/None require no individually selected items.")
-        if multi_mode == "text":
-            message += '\nEnter JSON with exact IDs, for example {"selected":["id"],"action":"next"}. ' + \
-                       f"Allowed actions: {page['actions']}. An empty list must be explicit."
-            properties = {"answer": {"type": "string", "title": "Selection JSON", "minLength": 1}}
-        else:
-            properties = {
-                "selected": {"type": "array", "title": "Select items on this page",
-                             "minItems": 0, "maxItems": len(page["options"]),
-                             "items": {"anyOf": [{"const": o["id"], "title": o["label"]} for o in page["options"]]}},
-                "action": {"type": "string", "title": "Page action",
-                           "oneOf": [{"const": a, "title": a.capitalize()} for a in page["actions"]]}}
+        properties = {
+            "selected": {"type": "array", "title": "Select items on this page",
+                         "minItems": 0, "maxItems": len(page["options"]),
+                         "items": {"anyOf": [{"const": o["id"], "title": o["label"]} for o in page["options"]]}},
+            "action": {"type": "string", "title": "Page action",
+                       "oneOf": [{"const": a, "title": a.capitalize()} for a in page["actions"]]}}
         return message, {"type": "object", "properties": properties, "required": list(properties)}
     if part == "other_text":
         detail = {"type": "string", "title": OTHER_TITLE, "description": question["text"],
@@ -106,7 +134,7 @@ def form(question, page=None, multi_mode="native", part=None):
 def well_formed(content, schema):
     """A form reply's shape: only schema properties, every required one, and
     a string detail. Values are checked by the store (validate_answer,
-    selection.parse_submission); a native multi-select sends an array."""
+    selection.parse_reply); a native multi-select sends an array."""
     return (isinstance(content, dict) and set(content) <= set(schema["properties"])
             and set(schema["required"]) <= set(content)
             and isinstance(content.get(DETAIL_FIELD, ""), str))
@@ -171,42 +199,69 @@ def build_server(store, timeout, multi_mode="native"):
                    "part": part, "page": page_id}
         if saved and any(saved[k] != v for k, v in binding.items()):
             raise ToolError("form no longer matches its original question")
-        message, schema = form(question, page, multi_mode, part)
+        text_multi = question["kind"] == "multi" and multi_mode == "text"
         start = saved["start"] if saved else time.monotonic()
+        refused = saved["refused"] if saved else 0
+        message, schema = form(question, page, multi_mode, part)
         if not saved:
             store.transport_event(session_id, attempt_id, info)
+
+        def ask_modern():
+            request = ElicitRequest(params=ElicitRequestFormParams(
+                message=message, requested_schema=schema))
+            state = json.dumps({**binding, "start": start, "resolution": resolution, "refused": refused})
+            return InputRequiredResult(input_requests={attempt_id: request}, request_state=state)
+
         try:
-            if saved:
-                replies = ctx.input_responses or {}
-                if set(replies) != {attempt_id} or not isinstance(replies[attempt_id], ElicitResult):
-                    raise QuestionError("expected one elicitation reply for this attempt")
-                response = replies[attempt_id]
-            elif modern:
-                request = ElicitRequest(params=ElicitRequestFormParams(
-                    message=message, requested_schema=schema))
-                state = json.dumps({**binding, "start": start, "resolution": resolution})
-                return InputRequiredResult(input_requests={attempt_id: request}, request_state=state)
-            else:
-                with anyio.fail_after(timeout):
-                    response = await ctx.request_context.session.elicit_form(
-                        message, schema, related_request_id=ctx.request_id)
-            if response.action == "cancel":
-                result = store.cancel(session_id, defer=True, attempt_id=attempt_id)
-            elif response.action == "decline":
-                result = store.cancel(session_id, attempt_id=attempt_id)
-            elif not well_formed(response.content, schema):
-                result = store.fail(session_id, attempt_id, "invalid_form_response")
-            else:
+            if modern and not saved:
+                return ask_modern()
+            while True:
+                if saved:
+                    replies = ctx.input_responses or {}
+                    if set(replies) != {attempt_id} or not isinstance(replies[attempt_id], ElicitResult):
+                        raise QuestionError("expected one elicitation reply for this attempt")
+                    response = replies[attempt_id]
+                else:
+                    # Every repeat shares the first form's deadline.
+                    with anyio.fail_after(start + timeout - time.monotonic()):
+                        response = await ctx.request_context.session.elicit_form(
+                            message, schema, related_request_id=ctx.request_id)
+                if response.action == "cancel":
+                    result = store.cancel(session_id, defer=True, attempt_id=attempt_id)
+                    break
+                if response.action == "decline":
+                    result = store.cancel(session_id, attempt_id=attempt_id)
+                    break
+                if not well_formed(response.content, schema):
+                    result = store.fail(session_id, attempt_id, "invalid_form_response")
+                    break
                 content = response.content
-                if question["kind"] == "multi" and multi_mode == "native":
+                if text_multi:
+                    value, text = multi_text_value(question, page, content["answer"]), None
+                elif question["kind"] == "multi":
                     value, text = content, None
                 elif part == "other_text":
                     value, text = OTHER_ID, content[DETAIL_FIELD]
                 else:
                     value, text = content["answer"], content.get(DETAIL_FIELD)
-                result = store.submit(session_id, question["id"], value,
-                                      "mcp_form", attempt_id, page_id,
-                                      text=text)
+                try:
+                    result = store.submit(session_id, question["id"], value,
+                                          "mcp_form", attempt_id, page_id,
+                                          text=text)
+                    break
+                except ReplyRefused as exc:
+                    # Nothing was recorded and the attempt still stands: show
+                    # the same page again with the reason, within its deadline.
+                    if not text_multi:
+                        raise
+                    if refused >= MAX_REPEATS:
+                        result = {**store.fail(session_id, attempt_id, "invalid_form_response"),
+                                  "reason": str(exc)}
+                        break
+                    refused += 1
+                    message, schema = form(question, page, multi_mode, part, str(exc))
+                    if saved:
+                        return ask_modern()
         except TimeoutError:
             result = store.fail(session_id, attempt_id, "timeout")
         except anyio.get_cancelled_exc_class():
@@ -242,9 +297,10 @@ def build_server(store, timeout, multi_mode="native"):
         paths to bind (including plans); deleted are relative paths the reviewed
         change removes (a rename: old path in deleted, new path in artifacts).
         run names this skill run so another session's same question is left
-        alone; omit it when workflow is a task (t<id>). Multi supports page_size (default 3),
+        alone; omit it when workflow is a task (t<id>). Multi supports page_size (default 6),
         min_selected (default 0), max_selected and allow_early_finish (default true).
-        Multi is shown one page per form; see pending_page for IDs and actions.
+        Multi is shown one page per form with numbered options, or as a pick-list for
+        one or two options; see pending_page (choices, how_to_answer).
         A merge_approved checkpoint binds no files: pass merge_source (the branch
         being merged) and merge_into (the branch it lands on) instead.
         One form per call. Follow next_action. Never ask for security permissions.
@@ -304,8 +360,13 @@ def build_server(store, timeout, multi_mode="native"):
         Without an answer, re-present the next pending form (also resumes defer).
         With an accepted answer, show the next question. Conflict/stale/ambiguous
         answers stay stopped. Prior accepted questions are never repeated.
-        For multi, also provide the pending_page.page_id and exact user JSON
-        with selected IDs and action. Never infer empty selection from no input.
+        For multi, also provide pending_page.page_id and forward the user's exact
+        words ("1,3", "all", "none", an option name): never convert them to ids or
+        JSON. Before asking, relay EVERY line of pending_page.choices, with its
+        number and full description, then how_to_answer, unshortened: all and none
+        cover this page only, "all pages" the whole question. Never infer an empty
+        selection from no input. An accepted page returns resolved {question_id,
+        finished, selected}: tell the user which labels are recorded so far.
         allow_other choices: as_other=true records prompt_answer verbatim as
         the user's OWN answer (Other), with no option matching. Use it only
         when the message gives their own answer, or answers pending_part

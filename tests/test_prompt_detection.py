@@ -1218,6 +1218,48 @@ _MCP_FORM_MULTI = (
     "\n"
     "  enter to submit | esc to cancel\n")
 
+# The same forms captured live from Codex 0.179.0 in a 60-column pane: the
+# footer gained `f6 to decline`, a rule row replaced the blank row under the
+# answer row, and the option rows sit directly on the footer.
+_RULE_60 = "  " + "─" * 56 + "\n"
+_FOOTER_0179 = "  enter to submit | f6 to decline | esc to cancel\n"
+_MCP_FORM_CHOICE_0179 = (
+    "  Field 1/1 (1 required unanswered)\n"
+    "  Server: aitask_questions\n"
+    "\n"
+    "  Pick a color\n"
+    "  Blue:\n"
+    "  Green:\n"
+    "\n"
+    "  color\n"
+    "  Pick a color\n"
+    "  › 1. Blue\n"
+    "    2. Green\n" + _FOOTER_0179)
+_MCP_FORM_PICK_LIST_0179 = _MCP_FORM_CHOICE_0179.replace(
+    "  › 1. Blue\n    2. Green\n",
+    "    1. Blue\n    2. Green\n    3. Both\n  › 4. Neither\n")
+_MCP_FORM_TEXT_0179 = (
+    "  Field 1/1 (1 required unanswered)\n"
+    "  Server: aitask_questions\n"
+    "\n"
+    "  Name the sample\n"
+    "\n"
+    "  sample\n"
+    "  Name the sample\n" + _RULE_60 +
+    "  › Type your answer\n" + _RULE_60 + _FOOTER_0179)
+_MCP_FORM_MULTI_0179 = (
+    "  If choices are cut off, press Esc and answer in chat.\n"
+    "  Choose topics\n"
+    "  Reply with numbers, for example 1,3. Or: all, none.\n"
+    "  1. A\n"
+    "  2. B\n"
+    "  3. C\n"
+    "\n"
+    "  Your answer\n" + _RULE_60 +
+    "  › 1, 3\n" + _RULE_60 + _FOOTER_0179)
+_MCP_FORM_WRAPPED_0179 = _MCP_FORM_MULTI_0179.replace(
+    "  › 1, 3\n", "  › A very long topic name that needs a second row, and\n    another\n")
+
 
 def _check_codex_mcp_form_detected() -> None:
     """An open MCP form reports `codex_mcp_form` in both measured geometries.
@@ -1227,7 +1269,12 @@ def _check_codex_mcp_form_detected() -> None:
     window cannot see; later the footer sits 1-2 rows from the bottom.
     """
     for name, form in (("choice", _MCP_FORM_CHOICE), ("text", _MCP_FORM_TEXT),
-                       ("multi", _MCP_FORM_MULTI)):
+                       ("multi", _MCP_FORM_MULTI),
+                       ("choice 0.179", _MCP_FORM_CHOICE_0179),
+                       ("pick-list 0.179", _MCP_FORM_PICK_LIST_0179),
+                       ("text 0.179", _MCP_FORM_TEXT_0179),
+                       ("multi 0.179", _MCP_FORM_MULTI_0179),
+                       ("wrapped answer 0.179", _MCP_FORM_WRAPPED_0179)):
         for label, content in (
                 ("footer on the last row", form),
                 ("one blank row below", form + _blank_rows(1)),
@@ -1273,6 +1320,16 @@ def _check_codex_mcp_form_negative_controls() -> None:
         "answered form above later output":
             _MCP_FORM_CHOICE + "".join(f"• later output line {i}\n" for i in range(8)) + prompt_row,
     }
+    # Every control again with the 0.179.0 footer and answer box.
+    cases.update({f"{label} (0.179)": content
+                  .replace(_MCP_FORM_TEXT, _MCP_FORM_TEXT_0179)
+                  .replace(_MCP_FORM_CHOICE, _MCP_FORM_CHOICE_0179)
+                  .replace("enter to submit | esc", "enter to submit | f6 to decline | esc")
+                  for label, content in cases.items()})
+    cases["footer two rule rows under an answer row (0.179)"] = (
+        "  › Type your answer\n" + _RULE_60 * 2 + _FOOTER_0179)
+    cases["composer box with its status row (0.179)"] = (
+        "────\n› Ask Codex to do anything\n────\n  fake default · ~/proj\n")
     for label, content in cases.items():
         snap = _codex_snap(content, "codex")
         assert snap.awaiting_input_kind != "codex_mcp_form", (

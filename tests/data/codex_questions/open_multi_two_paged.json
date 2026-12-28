@@ -1,0 +1,50 @@
+{
+ "id": "de9da00f84c145b9a7dbb16f6586a656",
+ "opening": "first",
+ "body": {
+  "action": null,
+  "answers": {},
+  "artifacts": [],
+  "attempt": null,
+  "checkpoint": "check",
+  "deleted": [],
+  "events": [
+   {
+    "at": 1798451802.3623219,
+    "event": "opened"
+   }
+  ],
+  "id": "de9da00f84c145b9a7dbb16f6586a656",
+  "manifest": [],
+  "opening": "first",
+  "project": "@PROJECT@",
+  "questions": [
+   {
+    "id": "topics",
+    "kind": "multi",
+    "options": [
+     {
+      "description": "Description of topic 1",
+      "id": "topic-1",
+      "label": "Topic 1"
+     },
+     {
+      "description": "Description of topic 2",
+      "id": "topic-2",
+      "label": "Topic 2"
+     }
+    ],
+    "page_size": 1,
+    "text": "Choose topics"
+   }
+  ],
+  "receipt": null,
+  "run": "",
+  "schema": 1,
+  "selections": {},
+  "spec_digest": "3a4f682c99e674ec66a5f623ca63e113b51c329a08149c4353072c09b6982d2f",
+  "state": "pending",
+  "target": null,
+  "workflow": "run"
+ }
+}

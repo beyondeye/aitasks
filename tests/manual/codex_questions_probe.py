@@ -33,14 +33,14 @@ QUESTIONS = [
 MULTI_QUESTIONS = [{
     "id": "dependencies", "kind": "multi", "page_size": 3,
     "text": "Multi-select prototype: select sample dependencies across three pages. "
-            "Select two items on page 1 and Next; let page 2 time out; finish page 3 after recovery.",
+            "Select two items on page 1; let page 2 time out; finish page 3 after recovery.",
     "options": [{"id": f"task-{n}", "label": f"Task {n}",
                  "description": f"Sample dependency {n}; this does not change any real task."}
                 for n in range(1, 8)],
 }]
 
 
-def command(python, state_dir, timeout, outer_timeout, model=None, resume=None, multi_mode="native"):
+def command(python, state_dir, timeout, outer_timeout, model=None, resume=None, multi_mode="text"):
     # JSON strings/arrays are valid for these TOML string/array values. Arguments
     # reach exec directly as a list, never shell interpolation.
     settings = {
@@ -69,7 +69,7 @@ def main():
     parser.add_argument("--resume", help="Codex session ID from the previous probe, to test reconnection")
     parser.add_argument("--prepare", action="store_true", help="prepare fixture and print command only")
     parser.add_argument("--scenario", choices=["baseline", "multi"], default="baseline")
-    parser.add_argument("--multiselect-mode", choices=["native", "text"], default="native")
+    parser.add_argument("--multiselect-mode", choices=["native", "text"], default="text")
     args = parser.parse_args()
     if not 0.05 <= args.timeout <= 900 or args.outer_timeout <= 0:
         parser.error("timeout must be 0.05..900 and outer-timeout must be positive")
@@ -95,8 +95,9 @@ def main():
         "Do not poll, pick defaults, invent answers or perform any dependent work. "
         "On the next clearly relevant user answer, call resume with session_id, question_id and "
         "the exact user text as prompt_answer; this returns remaining forms. A status request or "
-        "unrelated steering is not an answer. For multi-select recovery, also forward the "
-        "pending_page.page_id and the user's exact JSON selected/action payload. "
+        "unrelated steering is not an answer. For multi-select recovery, relay every "
+        "pending_page.choices line and how_to_answer, then forward pending_page.page_id "
+        "and the user's exact words. "
         "Accepted pages advance with resume; they do not complete the whole question. "
         "On a complete receipt report all accepted answers and the full selected set "
         "and their channels; this test authorizes no implementation, commit, archive or security approval. "

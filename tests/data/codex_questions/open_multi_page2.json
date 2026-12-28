@@ -1,0 +1,100 @@
+{
+ "id": "75f44b548c3241b9be4f1590ee1b51a3",
+ "opening": "first",
+ "body": {
+  "action": null,
+  "answers": {},
+  "artifacts": [],
+  "attempt": null,
+  "checkpoint": "check",
+  "deleted": [],
+  "events": [
+   {
+    "at": 1798451802.360748,
+    "event": "opened"
+   },
+   {
+    "at": 1798451802.361079,
+    "event": "selection_page_accepted",
+    "page_id": "75f44b548c3241b9be4f1590ee1b51a3/topics/0",
+    "question_id": "topics",
+    "source": "codex_prompt_model_forwarded"
+   }
+  ],
+  "id": "75f44b548c3241b9be4f1590ee1b51a3",
+  "manifest": [],
+  "opening": "first",
+  "project": "@PROJECT@",
+  "questions": [
+   {
+    "id": "topics",
+    "kind": "multi",
+    "options": [
+     {
+      "description": "Description of topic 1",
+      "id": "topic-1",
+      "label": "Topic 1"
+     },
+     {
+      "description": "Description of topic 2",
+      "id": "topic-2",
+      "label": "Topic 2"
+     },
+     {
+      "description": "Description of topic 3",
+      "id": "topic-3",
+      "label": "Topic 3"
+     },
+     {
+      "description": "Description of topic 4",
+      "id": "topic-4",
+      "label": "Topic 4"
+     },
+     {
+      "description": "Description of topic 5",
+      "id": "topic-5",
+      "label": "Topic 5"
+     },
+     {
+      "description": "Description of topic 6",
+      "id": "topic-6",
+      "label": "Topic 6"
+     },
+     {
+      "description": "Description of topic 7",
+      "id": "topic-7",
+      "label": "Topic 7"
+     }
+    ],
+    "text": "Choose topics"
+   }
+  ],
+  "receipt": null,
+  "run": "",
+  "schema": 1,
+  "selections": {
+   "topics": {
+    "page": 1,
+    "selected": [
+     "topic-2"
+    ],
+    "submissions": {
+     "75f44b548c3241b9be4f1590ee1b51a3/topics/0": {
+      "raw": "{\"selected\": [\"topic-2\"], \"action\": \"next\"}",
+      "source": "codex_prompt_model_forwarded",
+      "value": {
+       "action": "next",
+       "selected": [
+        "topic-2"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "spec_digest": "4b2b797134ac7137b38b6c04d5ea7d887d6fbcfc6fe37f9ba173e494dcfd99fb",
+  "state": "pending",
+  "target": null,
+  "workflow": "run"
+ }
+}

@@ -105,7 +105,8 @@ question is still open:
    `a`, `an`, `the`, `and`, `to`, and `of` may be skipped.
    For example, `start` can select "Start implementation" and `approve st` can
    select "Approve and stop here". State the full `session_id` so the monitor
-   can find the waiting pane. Give the options in plain sentences.
+   can find the waiting pane. Give the options in plain sentences. For a
+   `multi` question relay the numbered page instead; see "Multi-select".
 3. **End your turn.** Do not poll `aitask_question_status` and do not re-ask
    in a loop.
 4. On the user's next message: if it clearly answers the pending question,
@@ -327,27 +328,40 @@ dependency; Codex must be restarted to load it.
 #### Multi-select
 
 A `kind: "multi"` question is shown one page per form; the server paginates
-(`page_size`, default 3) and accumulates the selection. Pass **every**
+(`page_size`, default 6) and accumulates the selection. Pass **every**
 candidate as an option with a stable id — task ids, file paths, guide paths —
 never only the labels, and never a truncated list.
 
 - Drop the source skill's own paging rows ("Show more", "Next page"): the
-  server's `next` action replaces them. Never pass a control as an option.
-- "Select all" / "None" rows in the source are the form's `all` / `none`
-  actions, not options. `all` means the original full candidate set.
+  server pages by itself. Never pass a control as an option.
+- "Select all" / "None" rows in the source are reply words, not options. A
+  source "Select all" is `all` when everything fits on one page and
+  `all pages` when there are several.
 - Set `min_selected` / `max_selected` when the source requires them.
-- Each form takes JSON such as `{"selected":["t12","t15"],"action":"next"}`;
-  the form message lists the page's ids and the allowed actions. The same JSON
-  is what the user types at the prompt after a timeout; forward it unchanged
-  as `prompt_answer` together with `pending_page.page_id`.
-- The final answer is the complete selection in candidate order. An explicit
-  `{"selected":[],"action":"finish"}` is an empty selection; a timeout, an
-  empty form or silence is not.
+- The form numbers the options across pages. The user replies with numbers
+  (`1,3`), option names, or a word: `all` and `none` cover **this page only**
+  and keep earlier picks, `all pages` selects everything and finishes, `done`
+  finishes with what is selected. One or two options on one page are shown as
+  a pick-list.
+- When the question waits at the prompt (a timeout, Esc, any other unanswered
+  form), relay **every** line of `pending_page.choices` with its number and
+  its full description, then `how_to_answer`, without shortening either. The
+  user may have pressed Esc because the form cut choices off. Say how many
+  options are already selected when there are any. Never ask for JSON or ids.
+- Forward the user's **exact** words as `prompt_answer` with
+  `pending_page.page_id`. Never turn them into ids or JSON; the server reads
+  them. On `invalid_prompt_answer`, give the `reason` and how to answer again.
+- After an accepted page tell the user the labels in `resolved.selected`, and
+  whether `resolved.finished` is true or another page follows.
+- The final answer is the complete selection in candidate order. `none` on a
+  single page is an explicit empty selection; a timeout, an empty form or
+  silence is not.
 - Keep the source skill's meaning for what unselected and unvisited items
   mean (inclusion lists versus exclusion lists) — that is decided by the
   skill, after the selection is complete.
 - Never emulate multi-select with one yes/no question per item, or with a
-  single-choice question. A skill that defines its own text fallback
+  single-choice question. This is about what you ask: the server's own
+  pick-list for one or two options still is a `multi` question. A skill that defines its own text fallback
   (`aitask-work-report`) may keep using it.
 
 If a result reports `unsupported_shape`, the question stays open: ask it in

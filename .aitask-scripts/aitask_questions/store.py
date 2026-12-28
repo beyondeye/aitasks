@@ -20,6 +20,7 @@ import uuid
 
 from .errors import OtherTextMissing, QuestionError
 from . import projection, selection
+from .selection import normalize as _normalize
 
 
 WAITING_STATES = ("awaiting-chat-answer", "deferred")  # answerable at the prompt
@@ -113,7 +114,6 @@ def validate_questions(questions):
 FILLER = frozenset({"a", "an", "the", "and", "to", "of"})  # may be left out of a label
 # These default-ignorable Hangul fillers are categorized as Unicode letters.
 HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
-_QUOTES = "\"'`“”‘’"
 REASON_LABELS = 20                # labels listed in a refusal reason
 
 # "Other" on a choice question (allow_other). The server adds the option; the
@@ -125,17 +125,6 @@ OTHER_DESCRIPTION = "None of the listed options: type your own answer."
 DETAIL_FIELD = "detail"
 NO_NOTE = "none"
 TEXT_LIMIT = 20000                # characters in any stored user text
-
-
-def _normalize(text):
-    """Case, spacing, `_`/`-`, surrounding quotes and trailing .!, removed."""
-    text = text.strip()
-    while True:
-        trimmed = text.strip(_QUOTES).strip().rstrip(".!,").strip()
-        if trimmed == text:
-            break
-        text = trimmed
-    return " ".join(text.casefold().replace("_", " ").replace("-", " ").split())
 
 
 def _matches_label_word(reply_word, label_word):
@@ -619,7 +608,10 @@ class Store:
                 self._save(conn, old_body)
             body = {"schema": 1, "id": uuid.uuid4().hex, "project": str(self.project),
                     "workflow": workflow, "checkpoint": checkpoint, "opening": opening, "run": run,
-                    "spec_digest": digest(spec), "questions": questions, "artifacts": artifacts,
+                    "spec_digest": digest(spec),
+                    # The digest covers the caller's own spec; the stored copy pins page sizes.
+                    "questions": [selection.with_page_size(q) for q in questions],
+                    "artifacts": artifacts,
                     "deleted": deleted, "action": action, "target": target,
                     "manifest": manifest, "answers": {}, "state": "pending",
                     "attempt": None, "receipt": None, "events": [], "selections": {}}
@@ -1035,16 +1027,27 @@ class Store:
                                "purpose": "answers_only_consume_before_dependent_action"}
 
     def _submit_selection(self, body, question, value, source, attempt_id, page_id):
-        submission = selection.parse_submission(value)
         state = self._selection(body, question["id"])
         old = state["submissions"].get(page_id)
         if old:
-            return self.view(body, outcome="duplicate" if old["value"] == submission else "conflict")
-        pending = [q["id"] for q in body["questions"] if q["id"] not in body["answers"]]
-        if not pending or pending[0] != question["id"]:
-            raise QuestionError("answer must address the current pending question")
-        if source == "mcp_form" and (not body["attempt"] or body["attempt"]["id"] != attempt_id):
-            return self.view(body, outcome="stale_attempt")
+            # Read a repeat against the page it answered, not the current one.
+            page = selection.page_at(question, body["id"], int(page_id.rsplit("/", 1)[1]),
+                                     state["selected"])
+        else:
+            pending = [q["id"] for q in body["questions"] if q["id"] not in body["answers"]]
+            if not pending or pending[0] != question["id"]:
+                raise QuestionError("answer must address the current pending question")
+            if source == "mcp_form" and (not body["attempt"] or body["attempt"]["id"] != attempt_id):
+                return self.view(body, outcome="stale_attempt")
+            page = selection.page_view(question, body["id"], state)
+            if page_id != page["page_id"]:
+                raise QuestionError("stale or missing page_id; inspect the pending page")
+        submission = selection.parse_reply(question, page, value, limits=not old)
+        if old:
+            if old["value"] != submission:
+                return self.view(body, outcome="conflict")
+            return self.view(body, outcome="duplicate",
+                             resolved=self._selected(question, state, question["id"] in body["answers"]))
         ordered, done = selection.advance(question, body["id"], state, page_id, submission)
         state["selected"] = ordered
         state["submissions"][page_id] = {"value": submission, "raw": value, "source": source}
@@ -1058,7 +1061,14 @@ class Store:
             self._complete(body)
         else:
             state["page"] += 1
-        return self.view(body, outcome="accepted")
+        return self.view(body, outcome="accepted", resolved=self._selected(question, state, done))
+
+    @staticmethod
+    def _selected(question, state, finished):
+        """What a multi question has recorded so far, for the agent to echo."""
+        return {"question_id": question["id"], "finished": finished,
+                "selected": [{"id": o["id"], "label": o["label"]} for o in question["options"]
+                             if o["id"] in state["selected"]]}
 
     def back_to_choices(self, session_id, question_id):
         """Withdraw a requested Other for exactly `question_id`, the current

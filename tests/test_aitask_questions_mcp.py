@@ -25,7 +25,7 @@ except ImportError as exc:  # the SDK ships with Codex setup, not the core venv
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".aitask-scripts"))
 from aitask_questions.store import Store
 from test_aitask_questions import questions
-from test_aitask_questions_selection import multi_question
+from test_aitask_questions_selection import multi_question, plain
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -996,6 +996,199 @@ class OtherMCPTests(unittest.TestCase):
                 self.assertEqual((result["answers"], result["receipt"], result["pending_page"]),
                                  ({}, None, page))
         anyio.run(scenario)
+
+
+CLIPPED = "If choices are cut off, press Esc and answer in chat."
+
+
+class PlainMultiMCPTests(unittest.TestCase):
+    """Plain multi-select replies, on a legacy and on the current protocol.
+
+    call() runs one tool call and answers each form it shows with the next
+    scripted reply, as Codex does: text, "ESC", or a callable that may wait.
+    """
+
+    PROTOCOLS = ("2025-06-18", "2026-07-28")
+
+    def setUp(self):
+        MCPTests.setUp(self)
+
+    def each(self, scenario, timeout="10"):
+        async def run(protocol):
+            self.forms, self.replies, self.protocol = [], [], protocol
+
+            async def callback(ctx, params):
+                return await self.answer(params)
+            params = StdioServerParameters(command=sys.executable,
+                args=["-m", "aitask_questions.server", "--project", str(self.project),
+                      "--state-dir", str(self.project / protocol), "--timeout", timeout,
+                      "--multiselect-mode", "text"],
+                env={"PYTHONPATH": str(ROOT / ".aitask-scripts")})
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write, elicitation_callback=callback) as self.session:
+                    if protocol == "2026-07-28":
+                        await self.session.discover()
+                    else:
+                        with patch("mcp.client.session.LATEST_HANDSHAKE_VERSION", protocol):
+                            await self.session.initialize()
+                    self.assertEqual(self.session.protocol_version, protocol)
+                    await scenario()
+        for protocol in self.PROTOCOLS:
+            with self.subTest(protocol=protocol):
+                anyio.run(run, protocol)
+
+    async def answer(self, params):
+        self.forms.append(params)
+        reply = self.replies.pop(0)
+        if callable(reply):
+            reply = await reply()
+        if reply == "ESC":
+            return types.ElicitResult(action="cancel")
+        return types.ElicitResult(action="accept", content={"answer": reply})
+
+    async def call(self, name, args, *replies):
+        self.replies, self.forms = list(replies), []
+        result = await self.session.call_tool(name, args, allow_input_required=True)
+        while isinstance(result, types.InputRequiredResult):
+            (key, request), = result.input_requests.items()
+            result = await self.session.call_tool(
+                name, args, allow_input_required=True, request_state=result.request_state,
+                input_responses={key: await self.answer(request.params)})
+        self.assertEqual(self.replies, [])
+        return data(result)
+
+    async def ask(self, question, *replies, opening="first"):
+        return await self.call("aitask_question_ask", {
+            "workflow": "plain", "checkpoint": "multi", "opening": opening,
+            "questions": [question]}, *replies)
+
+    async def resume(self, state, *replies, answer=None):
+        args = {"session_id": state["session_id"]}
+        if answer is not None:
+            args.update(question_id="topics", prompt_answer=answer,
+                        page_id=state["pending_page"]["page_id"])
+        return await self.call("aitask_question_resume", args, *replies)
+
+    def field(self, index=-1):
+        return self.forms[index].requested_schema["properties"]["answer"]
+
+    def test_plain_and_json_replies_through_form_and_prompt(self):
+        async def scenario():
+            for n, (text, value) in enumerate((
+                    ("1,3", ["o1", "o3"]), ("all", ["o1", "o2", "o3", "o4", "o5"]), ("none", []),
+                    ('{"selected":["o2"],"action":"finish"}', ["o2"]))):
+                state = await self.ask(plain(5), text, opening=f"form-{n}")
+                self.assertEqual((state["state"], state["answers"]["topics"]["value"]), ("complete", value))
+                self.assertEqual((self.field()["title"], self.field()["minLength"]), ("Your answer", 1))
+                lines = self.forms[0].message.split("\n")
+                self.assertEqual(lines[:4], [CLIPPED, "Choose topics",
+                                             "Reply with numbers, for example 1,3. Or: all, none.",
+                                             "1. Topic 1: About topic 1"])
+                state = await self.ask(plain(5), "ESC", opening=f"prompt-{n}")
+                self.assertEqual((state["state"], state["answers"]), ("deferred", {}))
+                state = await self.resume(state, answer=text)
+                self.assertEqual((state["state"], state["answers"]["topics"]["value"]), ("complete", value))
+                self.assertEqual([o["id"] for o in state["resolved"]["selected"]], value)
+        self.each(scenario)
+
+    def test_pick_list_for_one_and_two_options(self):
+        async def scenario():
+            for count, row, value in ((1, "first", ["o1"]), (1, "none", []), (2, "second", ["o2"]),
+                                      (2, "both", ["o1", "o2"]), (2, "neither", [])):
+                state = await self.ask(plain(count), row, opening=f"{count}-{row}")
+                self.assertEqual(state["answers"]["topics"]["value"], value)
+                self.assertNotIn("minLength", self.field())
+                self.assertEqual(self.forms[0].message.split("\n")[0], CLIPPED)
+            self.assertEqual([o["title"] for o in self.field()["oneOf"]],
+                             ["Topic 1", "Topic 2", "Both", "Neither"])
+            # One option per page cannot be a pick-list: it takes typed replies.
+            state = await self.ask(plain(2, page_size=1, allow_early_finish=False), "1", opening="paged")
+            self.assertNotIn("oneOf", self.field())
+            state = await self.resume(state, "2")
+            self.assertEqual(state["answers"]["topics"]["value"], ["o1", "o2"])
+        self.each(scenario)
+
+    def test_refused_reply_is_shown_again_in_the_same_call(self):
+        async def scenario():
+            state = await self.ask(plain(5), "1,9", "1,2")
+            self.assertEqual(state["answers"]["topics"]["value"], ["o1", "o2"])
+            first, second = (form.message.split("\n") for form in self.forms)
+            self.assertEqual(second[0], CLIPPED)
+            self.assertTrue(second[1].startswith('Not recorded: "9" is not an option here'), second[1])
+            self.assertEqual(second[:1] + second[2:], first)
+        self.each(scenario)
+
+    def test_retry_cap_leaves_the_question_open_with_the_reason(self):
+        async def scenario():
+            state = await self.ask(plain(5), "bad", "bad", "bad", "worse")
+            self.assertEqual(len(self.forms), 4)
+            self.assertEqual((state["state"], state["transport_outcome"], state["answers"], state["receipt"]),
+                             ("awaiting-chat-answer", "invalid_form_response", {}, None))
+            self.assertIn('"worse"', state["reason"])
+            self.assertEqual((await self.resume(state, answer="2"))["answers"]["topics"]["value"], ["o2"])
+        self.each(scenario)
+
+    def test_repeats_share_the_first_deadline(self):
+        async def late():
+            await anyio.sleep(1.2)
+            return "1"
+
+        async def slow_typo():
+            await anyio.sleep(1)
+            return "bad"
+
+        async def scenario():
+            start = time.monotonic()
+            state = await self.ask(plain(5), slow_typo, late)
+            self.assertLess(time.monotonic() - start, 4)
+            self.assertEqual(len(self.forms), 2)
+            self.assertEqual((state["state"], state["answers"], state["receipt"]),
+                             ("awaiting-chat-answer", {}, None))
+            # The legacy server closes the form itself; a current client holds
+            # it, so there the store refuses the late reply.
+            self.assertEqual((state.get("transport_outcome"), state.get("outcome")),
+                             ("timeout", None) if self.protocol == "2025-06-18" else (None, "stale_attempt"))
+        self.each(scenario, timeout="2")
+
+    def test_later_page_shows_a_count_and_no_selected_label(self):
+        async def scenario():
+            lengths = []
+            for picks in ("1", "all"):
+                state = await self.ask(plain(14), picks, opening=picks)
+                await self.resume(state, "ESC")
+                message = self.forms[0].message
+                self.assertEqual(message.split("\n")[0], CLIPPED)
+                self.assertIn(f"Selected so far: {1 if picks == '1' else 6}.", message)
+                for n in range(1, 7):
+                    self.assertNotIn(f"About topic {n}\n", message + "\n")
+                lengths.append(len(message))
+            self.assertEqual(*lengths)
+        self.each(scenario)
+
+    def test_esc_on_page_two_then_a_reply_in_chat(self):
+        async def scenario():
+            question = plain(14)
+            question["options"][8]["description"] = "long " * 300
+            state = await self.resume(await self.ask(question, "2"), "ESC")
+            self.assertEqual(state["state"], "deferred")
+            page = state["pending_page"]
+            self.assertEqual(page["selected_so_far"], ["o2"])
+            self.assertEqual(page["choices"][2], "9. Topic 9: " + ("long " * 300).strip())
+            self.assertIn("Your earlier picks stay.", page["how_to_answer"])
+            state = await self.resume(state, "none", answer="7,9")
+            self.assertEqual([o["label"] for o in state["resolved"]["selected"]],
+                             ["Topic 2", "Topic 7", "Topic 9"])
+            self.assertEqual(state["answers"]["topics"]["value"], ["o2", "o7", "o9"])
+        self.each(scenario)
+
+    def test_refused_prompt_reply_gives_the_reason_and_the_choices(self):
+        async def scenario():
+            state = await self.ask(plain(5), "ESC")
+            state = await self.resume(state, answer="1-3")
+            self.assertEqual((state["outcome"], state["answers"]), ("invalid_prompt_answer", {}))
+            self.assertIn('"1-3" is a range, list each number', state["reason"])
+            self.assertEqual(len(state["pending_page"]["choices"]), 5)
+        self.each(scenario)
 
 
 if __name__ == "__main__":

@@ -351,9 +351,12 @@ PROMPT_PATTERNS_BY_AGENT: dict[str, list[PromptPattern]] = {
         #    pane - is therefore not a form;
         #  * the form's input widget sits directly above it: either the last
         #    numbered option row (choice; footer on the next row, measured) or
-        #    the `›` answer row followed by exactly one blank row (text and
-        #    multi-select; any wrapped continuation rows of the typed answer
-        #    are indented under it).
+        #    the `›` answer row followed by exactly one blank row or, from
+        #    0.179.0, one full rule row `────` (text and multi-select; any
+        #    wrapped continuation rows of the typed answer are indented
+        #    under it).
+        # 0.179.0 also added `| f6 to decline` to the footer. Both forms are
+        # accepted. A form with two fields has another footer and is not matched.
         #
         # KNOWN LIMIT: a geometry-faithful reproduction of an option row or
         # answer row plus footer as the very last rows of a pane is the form as
@@ -373,8 +376,8 @@ PROMPT_PATTERNS_BY_AGENT: dict[str, list[PromptPattern]] = {
         # `aitask_questions/waiting.py`).
         PromptPattern("codex_mcp_form",
                       re.compile(r"(?m)^[ \t]*(?:(?:›[ \t]+)?\d+\.[ \t]+\S[^\n]*\n"
-                                 r"|›[ \t]+\S[^\n]*\n(?:[ \t]+\S[^\n]*\n)*[ \t]*\n)"
-                                 r"[ \t]*enter to submit \| esc to cancel[ \t]*\s*\Z"),
+                                 r"|›[ \t]+\S[^\n]*\n(?:[ \t]+[^\s─][^\n]*\n)*[ \t]*─*[ \t]*\n)"
+                                 r"[ \t]*enter to submit \| (?:f6 to decline \| )?esc to cancel[ \t]*\s*\Z"),
                       skip_trailing_blank_rows=True),
         # The exec-approval dialog's footer, measured at distance 1. Deliberately
         # NOT a NATIVE_KIND_PHASE key — a tool confirmation carries no workflow
