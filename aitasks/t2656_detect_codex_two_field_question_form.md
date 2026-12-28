@@ -17,8 +17,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 13:06
-updated_at: 2026-12-28 13:26
+updated_at: 2026-12-28 17:56
 ---
 
 ## Origin
@@ -72,3 +73,8 @@ This list comes from reading the code. Only the pattern was tested against the c
 ## Suggested fix
 
 Capture both fields in a narrow and a wide pane, then accept those footers in `codex_mcp_form` with the same structural anchors and negative controls as the one-field footer. `tests/test_prompt_detection.py`, `tests/test_workflow_phase.py` and `tests/test_shadow_approval.py` cover the pattern. Update "Monitor recognition" in `aidocs/codeagents/codex_questions.md`.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T15:56:34Z status=pass attempt=1 type=human
