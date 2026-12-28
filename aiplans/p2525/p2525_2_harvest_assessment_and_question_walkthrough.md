@@ -367,3 +367,163 @@ Then Step 9 (Post-Implementation) of the task workflow: commit, archive, push of
 ### Planned mitigations
 - timing: pre-phase | name: pin_resolve_run_before_refactor | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: resolve --run refactor | desc: Compare resolve --run answers for all harvested runs before and after the refactor
 - timing: post-phase | name: trial_priority_questions_on_sample_run | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: skill text behaviour | desc: Fresh-agent trial of the final skill text on harvested sample runs, including >a alone, >n and two >i passes
+
+## Final Implementation Notes
+
+- **Actual work done:** Built as planned. `lib/priority_pending.py` owns which harvested follow-ups
+  are eligible, their state, the stored assessment and its freshness (`survey`, `out_of_date`,
+  `settled`, `next_batch`, `asking_order`); `aitask_priority.sh` has the verbs `pending`, `keep` and
+  `settle`. The list has the `priority:` ref (format 5) with `priority-apply`; refresh closes or marks
+  these questions; frozen processing counts them as `tracked`. The skill has `>i`, an assessment
+  batch at the end of `>t` and `>a`, and the optional line in `>n`; the TUI has key `i`. The last
+  check before a stored question lives in `aitask-priority/ask-and-save.md` only.
+- **Deviations from plan:**
+  - `priority_changed_at` is stored as a digest (`marker`), not as the value itself.
+  - The stored fields are printed only by `pending <ids>`; the order comes from `pending --questions`.
+  - Dismissing the follow-up's own task item also settles its open priority question.
+  - `tests/test_sitrep_skill_contract.sh` needed no edit; the check of the command that `>n` names is
+    in `test_priority_pending.py` (`SkillTextTests`).
+  - One small fix came with format 5: the migration keeps the revisions of the previous generation.
+- **Files added during implementation:** `.aitask-scripts/sitrep_tui/sitrep_tui_app.py`,
+  `website/content/docs/workflows/sitrep.md`, and the fixture files
+  `tests/fixtures/sitrep/{expected_check_sources.txt,expected_list.txt,store/next_id,store/next_rev,store_v4/*}`.
+- **Issues encountered:** The live trial found several unclear passages in the skill text, all
+  corrected: a re-assessment that is not stored beside an outdated stored one, counts of 0 left out,
+  `>i` stopping after assessing, and the optional line leaking into the greeting.
+- **Key decisions:** A question is reused only while priority, description, `depends`, and the status,
+  level and confirmation date of every task named in the reasoning are unchanged, for 7 days.
+  Only a new decision marker (`priority_changed_at`) beside a confirmed priority closes a question as
+  decided. Exemptions from the last check depend on where the assessment comes from (stored or not), never on
+  when it was made.
+- **Risk mitigations:** `pin_resolve_run_before_refactor`: `resolve --run` and `order` answered
+  identically before and after the refactor on a copy of the live list. `trial_priority_questions_on_sample_run`:
+  two rounds in scratch projects passed: `>t`, `>a` alone, `>n` without questions, two `>i` passes
+  (the second by a new agent on stored questions only), standalone `/aitask-priority`, and changes of
+  a blocker and of `depends` between two questions. The frozen agent was really dropped while 12
+  questions were still waiting. After each review change the affected scenarios were run again on the
+  changed text; the results are under the Change Requests below.
+- **Documentation review:** `skills/aitask-sitrep.md` level ok, prose 1 finding, claims ok;
+  `skills/aitask-priority.md`, `tuis/sitrep/how-to.md`, `workflows/sitrep.md` level, prose and claims
+  ok; `tuis/sitrep/reference.md` level ok, prose 1 finding, claims ok. Reader test not run on any
+  (none is a beginner page). The one finding on both pages: lists written before this task use an em
+  dash as connector; left, outside this task. The review corrected statements that the sitrep agent
+  never commits, because `>i` saves and commits a confirmed priority.
+- **Upstream defects identified:**
+  - `.claude/skills/aitask-sitrep/SKILL.md.j2:1633 — the ">n" direction tier treats a direction that has only situation text as one with a record, and names Refresh where only ">d" can help`
+  - `.aitask-scripts/lib/plain_words_store.py:122 — a saved plain-words description reads "fresh" although a related task it describes changed, for example a blocker that is now done`
+  - `.claude/skills/aitask-sitrep/SKILL.md.j2:643 — the ">a" step 5 rule for items recovered from an interrupted review also matches follow-up items the harvest itself wrote`
+  - `.claude/skills/aitask-sitrep/SKILL.md.j2:754 — the explanation of "found=0" is wrong for identity files`
+  - `.aitask-scripts/lib/priority_assess.py:679 — "context" lists a task that is marked Done but not archived yet nowhere, neither as IN_FLIGHT nor as RECENT, so an assessment can miss that a blocker just finished`
+- **Follow-up after landing:** `pending <id>` judges every follow-up to answer for one task; see Change
+  Request 3. A task for it, and a note to t2525_4.
+- **Notes for sibling tasks:** Use `priority_pending.survey()` or `pending --summary` for any count or
+  list of these follow-ups; never derive eligibility again. The three counts mean different things and
+  are never added up. t2525_3 adds its preference line to `render`/`parse` of the stored passage.
+  t2525_4 gets reuse through `assess.md` (`pending <ids>`) and the check through `ask-and-save.md`.
+  Running sitrep TUIs and monitors must be restarted after landing (format 5).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 10:25)
+- **Requested by user:** five review concerns to verify and, where valid, address. All five were
+  valid.
+- **Changes made:**
+  1. A task turned into a manual verification task after its assessment is settled: it leaves the
+     questions, and refresh or `settle` closes its question (rule in `settled`, shared by both).
+  2. A stored assessment is used only when its bytes match the fingerprint in its name (existing
+     reader `sitrep_focus._retained_bytes`) and it is about that task. Otherwise it is out of date
+     and the task is assessed again. The design doc said `unverified` for this case; corrected.
+  3. The directions tier of `>n` goes by `UNASSIGNED:<n>` alone, so a list with only priority
+     questions counts as clean and `>n` goes on with `>p`.
+  4. `pending <id>` answers `SETTLED` with "the question was dismissed" (or the follow-up), so a
+     question dismissed while it was queued is left out. A task named to `/aitask-priority` is still
+     assessed.
+  5. The trials were repeated on the final wording, with a priority-only `>n` case and a question
+     dismissed between two questions added (results below).
+- **Files affected:** `lib/priority_pending.py`, `lib/sitrep_refresh.py`,
+  `aitask-sitrep/{SKILL.md.j2,priority-questions.md}`, `aitask-priority/{assess,ask-and-save}.md`, the
+  three goldens, `aidocs/framework/sitrep.md`, `tests/test_priority_pending.py`. Each new regression
+  fails with its fix removed.
+- **Also changed after a first rerun, before the final round:** `>p` names `>d` only when there is something to group; `>d` says
+  that `UNASSIGNED` leaves priority questions out; `assess.md` explains `OUTDATED:`;
+  `aitask_priority.sh --help` names `pending`, `keep` and `settle`.
+- **Final trial round** (fresh agents, texts frozen before the start and compared after the end), all
+  passed: `>n`, `>t` (10 assessed, 1 left), `>a`, `>n` in one session with nothing asked about
+  priorities and no task changed; a first `>i` pass in which a blocker finished and a `depends` changed
+  between questions; a second `>i` pass by a new agent on stored questions only, stopped at the fourth;
+  standalone `/aitask-priority` with a blocker finishing in between; `>n` with only priority questions
+  open (clean, no `>d`, optional line, then `>p`); and a question dismissed while it was queued (left
+  out, not assessed again). The real drop of the frozen agent was not repeated: that code did not change
+  after round 2, and `test_frozen_processing.py` covers it.
+
+### Change Request 2 (2026-12-28 11:35)
+- **Requested by user:** three review concerns to verify and, where valid, address. All three were
+  valid.
+- **Changes made:**
+  1. `keep --named` takes `<id>=<status>/<level>/<state>`, and `_named_as_shown` compares the state
+     (`verified`, `unverified`, `assumed`) too, so a blocker confirmed at the same level while the
+     assessment runs answers `CHANGED`. Accepted limit: a repeat confirmation of a level that was
+     already confirmed is not noticed at that moment. No stored field changed for this.
+  2. The passage holds a digest of `priority_changed_at` (absence included) as `marker`. A confirmed
+     priority closes a question only when that marker differs; with the same one the question goes out
+     of date. So that such a question cannot get stuck, `keep` accepts a confirmed task while its own
+     open question carries the same marker. The broader token still decides freshness.
+  3. `SETTLED_ALL` counts the closures the writer accepted, not the attempts.
+- **Files affected:** `lib/priority_pending.py`, `aitask_priority.sh` (help),
+  `aitask-sitrep/priority-questions.md`, `aitask-priority/assess.md`, `aidocs/framework/sitrep.md`,
+  `tests/test_priority_pending.py` (same-level confirmation, marker with and without a previous value,
+  refresh, stale revision). Each new regression fails with its fix removed.
+- **Checks:** the four affected test modules (269 passed), render, contract and skill checks. The full
+  Python suite last passed before this round; since then only `priority_pending.py`, a help line and
+  the texts changed.
+- **Trials repeated on the changed wording** (fresh agents, text compared before and after), all
+  passed: `>t`, `>a`, `>n` in one session; a first `>i` pass with a blocker finishing in between;
+  standalone `/aitask-priority`; `>n` and `>i` with only stored questions, one dismissed while queued.
+  Every `--named` value was accepted at the first try. A `depends` change before a question did not
+  occur in this round; Change Request 1 covers it.
+- **Seen in a trial, addressed in Change Request 3:** an agent mentioned an unfinished task only under
+  `UNCHECKED:` and `OTHER:`, not in `--named`, so the question stayed valid when that task finished.
+
+### Change Request 3 (2026-12-28 12:20)
+- **Requested by user:** two blocking concerns and one follow-up, to verify and address where valid.
+  All three were valid.
+- **Changes made:**
+  1. `assess.md` and `priority-questions.md` ask for every identifiable task whose status could change
+     the recommendation, another level or a reported uncertainty, also when it is mentioned only there.
+     Instructions only: no ids are read out of the text, and nothing new is stored.
+  2. A confirmed task whose open question has a damaged assessment reads `unchecked`
+     (`decision_unknown`); refresh reports `unverified`. It is neither closed nor asked. A confirmed
+     task without a question is left out as before, and a damaged assessment of an unconfirmed task is
+     still assessed again.
+- **Follow-up, no code change here:** `pending <id>` judges every follow-up to answer for one task (103
+  task lookups, 0.4 s on this repository). Proposed: an optional filter of requested ids before
+  `_judge`, with discovery and eligibility still shared. Create a task for it once this one has landed,
+  and tell t2525_4, whose sweeps would gain most.
+- **Files affected:** `lib/priority_pending.py`, `lib/sitrep_refresh.py`,
+  `aitask-sitrep/priority-questions.md`, `aitask-priority/assess.md`, `aidocs/framework/sitrep.md`,
+  `tests/test_priority_pending.py`.
+- **Checks:** the four affected test modules (272 passed), render, contract, refresh and skill checks.
+  The regressions for the damaged assessment fail with their fix removed.
+- **Trials repeated on the changed wording** (fresh agents, text compared before and after), all
+  passed: the failing first `>i` pass twice, `>t` / `>a` / `>n` in one session, and standalone
+  `/aitask-priority`. In both repeats the blocker that was missing before was in `--named`, and its
+  completion made the question go out of date before it was asked. A `depends` change between two
+  questions was caught too.
+- **Side effect:** more named tasks mean more repeated assessments. Two tasks that name each other
+  (duplicates) are assessed again once, when the first of them is confirmed.
+
+### Change Request 4 (2026-12-28 13:35)
+- **Requested by user:** one blocking concern to verify and address where valid (it was), and the
+  follow-up of Change Request 3 kept outside this implementation.
+- **Changes made:** the shared check in `ask-and-save.md` names
+  `UNCHECKED:<id>|decision_unknown` before its general rule: the queued question is left out with an
+  explanation, neither assessed again nor asked. A task the user names is still assessed anew
+  (`assess.md`, unchanged).
+- **Files affected:** `aitask-priority/ask-and-save.md`, `tests/test_priority_pending.py` (confirmed
+  through the real `save` and damaged between two questions; the exception stands before the general
+  rule).
+- **Trial on the final wording** (fresh agent, standalone `/aitask-priority`): the third task was
+  confirmed and its assessment damaged during the first question. It was left out with the reason, and
+  only one question was asked.
+- **Full Python suite on the final code:** passed. The next review round raised only the slow lookup
+  for one named task again, confirmed as a follow-up after the commit; nothing was changed for it.
