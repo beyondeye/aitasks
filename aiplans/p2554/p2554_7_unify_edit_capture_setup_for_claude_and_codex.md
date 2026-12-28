@@ -140,3 +140,41 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 12:50)
+- **Requested by user:** (1a, blocking) A failed write of the Codex skill wrappers ends the setup before the Claude Code question. Guard those writes, offer Claude Code only, then pass the failure on. Only this failure, with one regression case. (2, follow-up) The full-setup preservation check drops the whole `PostToolUse` list, so it cannot see a lost handler of the user's own.
+- **Changes made:** Both were verified and fixed.
+  - 1a: reproduced against HEAD (HEAD asks about Claude Code before `cp` fails, the new order did not). `setup_codex_cli` keeps the status of the first failed `mkdir` or `cp` for `.agents/skills/`, calls `offer_edit_capture` with a local `CODEX_SETUP_ACCEPTED=0`, says why setup stops, and returns that status.
+  - 2: `others` now leaves out only setup's own entry, and both files start with an unrelated handler for the same event.
+- **Files affected:** `.aitask-scripts/aitask_setup.sh`, `tests/test_codex_edit_capture_setup.sh`
+- **Controls:** without the offer, without the local 0, and with an install that loses the user's handler, the new checks fail (3 each).
+- **Left for later in this round, fixed in Change Request 3:** a read-only `.codex/instructions.md`, and a file in place of the `.codex/rules` folder.
+
+### Change Request 2 (2026-12-28 13:05)
+- **Requested by user:** (blocking) A read-only `AGENTS.md` or `CLAUDE.md` ends the setup before both questions, while HEAD asked about Claude Code first. Move both updates after the questions, keep them unconditional and keep their failure reporting, and cover both files with one parameterized test.
+- **Changes made:** Reproduced for both files. In `setup_code_agents`, `update_agentsmd` and `update_claudemd_git_section` now run directly after `offer_edit_capture` and before OpenCode's setup. After OpenCode, a malformed `opencode.json` would have cost the project these updates.
+- **Files affected:** `.aitask-scripts/aitask_setup.sh`, `tests/test_codex_edit_capture_setup.sh`
+- **Control:** the new cases fail on the version before this change (4 checks).
+- **Side effect:** when the Codex setup itself fails and ends the run, the two instruction files are updated on the next run. Before, they were updated ahead of it.
+
+### Change Request 3 (2026-12-28 13:35)
+- **Requested by user:** (1, blocking) A read-only `.codex/instructions.md` or a file in place of `.codex/rules` ends the setup before the Claude Code question. Share the fallback or reorder, without switching off errexit broadly or weakening the instruction writer's own error stop. (2, follow-up) The instruction file test depends on English system messages.
+- **Changes made:** Both were verified and fixed.
+  - 1: the fallback is now the helper `_codex_setup_failed <status> <what>`. All unguarded writes of `setup_codex_cli` use it: the skill wrappers, the `.codex` folder (found while checking), `.codex/instructions.md` and `.codex/rules/`. `insert_aitasks_instructions` is unchanged and runs in a subshell with its own errexit. The simple form, `insert ... || rc=$?`, was measured: after a failed `awk` it goes on, empties the file and reports success.
+  - 2: the test now checks the file name and the order. It passes with `LC_ALL=en_US.utf8 LANGUAGE=de`.
+- **Files affected:** `.aitask-scripts/aitask_setup.sh`, `tests/test_codex_edit_capture_setup.sh`
+- **Controls:** the version before this change fails 9 checks, the simple form of the instruction write fails 4.
+- **Behaviour:** after any of these failures Codex is not offered, because its setup is incomplete.
+
+## Final Implementation Notes
+- **Actual work done:** `offer_edit_capture` asks about Claude Code and Codex in one section, both default No, and installs each accepted hook at once through `setup_edit_capture`. `setup_code_agents` now runs in this order: Claude Code permissions, session hook, Codex setup, edit capture questions, `AGENTS.md` and `CLAUDE.md`, OpenCode, pruning. Codex is asked about only when its setup was accepted in the same run (`CODEX_SETUP_ACCEPTED`) and its config exists. The Codex message for `hooks = false` names both requirements, also for the standalone flag. Help, two website pages and one contributor document describe the new behaviour.
+- **Deviations from plan:** Moving the call later exposed the Claude Code question to failures that used to come after it. Three review rounds closed this: `_codex_setup_failed` asks about Claude Code when a write of the Codex setup fails, and the two instruction files are now updated after the questions. The documentation also says that setup leaves a settings file uncommitted if it already had uncommitted changes.
+- **Files added during implementation:** None
+- **Issues encountered:** `insert ... || rc=$?` switches off errexit inside the called function. After a failed `awk`, the instruction writer then went on and emptied the file. It runs in a subshell with its own errexit instead. A test must not put a fake program in `$RUN_TMPDIR/bin`, because that folder is on the test's `PATH` for good.
+- **Key decisions:** After a failed Codex setup, Codex is not offered, because its setup is incomplete. The instruction files are updated before OpenCode's setup, so a malformed `opencode.json` cannot cost the project these updates.
+- **Documentation review:** `website/content/docs/commands/setup-install.md`: level=findings:1, prose=findings:1, reader=not-run(not-beginner), claims=ok; both findings are in older text about other features and were left. `website/content/docs/commands/who-edits.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok. `aidocs/framework/adding_a_new_codeagent.md`: level=findings:1 (no depth field, like the other contributor documents, left), prose=ok, reader=not-run(untagged), claims=ok.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_setup.sh:5758 — merge_opencode_settings ends the whole ait setup on a malformed opencode.json: the Python call in an unguarded assignment fails under set -e, before any message names the file`
+- **Notes for sibling tasks:** The live check asked for by t2554_6 worked: in a session started after edit capture was turned on here, the first Edit of a tracked file showed up in `ait who-edits` as `t2554_7 probably`, and as `confirmed` with `--fetch`. Edits made through shell scripts were not recorded, as documented. For setup changes, `tests/test_codex_edit_capture_setup.sh` drives the real `setup_code_agents` at a terminal; `full <answer>...` and `codex_fails` are the helpers to reuse. Detecting the Codex review screen in the monitor stays with t2653.
