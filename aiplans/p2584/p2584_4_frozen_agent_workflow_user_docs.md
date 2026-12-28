@@ -316,3 +316,43 @@ None identified.
 Work is on the current branch, so there is nothing to merge. Commit
 `documentation: Document the guided frozen-agent workflow (t2584_4)`, then run
 the gates and archive through the shared workflow's Step 9.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 16:40)
+- **Requested by user:** six review concerns about wrong or incomplete claims in the new text.
+- **Changes made:** all six were checked against the code, confirmed and fixed. One related gap was fixed too: "Needs a decision" also holds items whose state is unknown.
+- **Files affected:** `tuis/sitrep/how-to.md`, `tuis/sitrep/reference.md`, `tuis/frozenagent/reference.md`, `workflows/sitrep.md`
+- **Concern resolutions:**
+  - Retention: fixed in the sitrep how-to. A confirmed restore or re-pick deletes the output too; links the viewer's guidance on copying it out.
+  - Next-step order: fixed in the sitrep reference. Inspect is split into linked items (before Decide) and session items (after it), as in `_next`; Triage needs an item that is still the harvest's own.
+  - Finished rule: fixed. The full rule of `_finish` is in the sitrep reference under "When an agent is finished"; the how-to, workflow and frozenagent summaries agree with it.
+  - Dialog staleness: fixed in "Drop confirmation". The state is read once and does not follow later changes.
+  - Unknown reasons: fixed. The sitrep table gained the registry, instance-changed, failed-check and sitrep-session reasons; the two dialog-only ones (timeout, no record id) are under "Drop confirmation".
+  - `checking` row: fixed. Another word may take its place once the check ends.
+
+### Change Request 2 (2026-12-28 16:55)
+- **Requested by user:** two concerns about guarantees that were too broad in the sitrep reference.
+- **Changes made:** both were checked against the code, confirmed and fixed. The general sentence "Every key re-checks the item first" was narrowed for the same reason.
+- **Files affected:** `tuis/sitrep/reference.md`
+- **Concern resolutions:**
+  - Drop re-check: fixed. It names the five facts `drop_facts` compares and says that a changed task title or status does not stop the drop.
+  - `v` / `t` re-checks: fixed. A table separates `v` on an item's details, `v` on a frozen agent and `t` on a frozen agent.
+
+### Change Request 3 (2026-12-28 17:05)
+- **Requested by user:** one concern about the wording for a target that changes before a retried Enter.
+- **Changes made:** checked against `agent_request_delivery.py` and its tests, confirmed and fixed.
+- **Files affected:** `tuis/sitrep/reference.md`
+- **Concern resolutions:**
+  - Retry after an earlier Enter: fixed. The column is "What stops the request", the text says no further Enter is pressed, and the `unknown` result sends the reader to the agent's conversation first.
+
+## Final Implementation Notes
+- **Actual work done:** all ten pages were edited as planned. Eight are committed: the sitrep overview, how-to and reference, the frozenagent how-to and reference, the sitrep and freeze-and-restore workflows, and the aitask-sitrep skill page.
+- **Still open:** `tuis/monitor/reference.md` and `tuis/minimonitor/reference.md` are edited but not committed, because t2651 has uncommitted edits in both. This task's part is: the `k` row, the frozen-agent sentence under "Harvest (h)" and the `Enter` row of the `F` dialog in the monitor page, and the `k` row in the minimonitor page. Each links to "Drop confirmation". Once t2651 has landed, check whether its commit already took these lines along; commit what is left, then finish the task. `review_approved` is deliberately not recorded yet, so that a resumed session does not archive the task without them.
+- **Deviations from plan:** the skill page lists every write the sitrep agent makes without asking (`>a` harvest, `>w`, `>ns`, the Q&A log, priority recommendations), because the old sentence was wrong for more than the harvest.
+- **Files added during implementation:** None
+- **Issues encountered:** three review rounds found guarantees that were wider than the code. See "Post-Review Changes".
+- **Key decisions:** the full "finished" rule is in the sitrep reference only; other pages summarise and link. The two unknown reasons that only a dialog shows are in the frozenagent reference.
+- **Documentation review:** the eight committed pages: level=ok, prose=ok, claims=ok, reader=not-run(not-beginner), no unresolved findings. The two monitor pages had the same results before t2651 changed them, and need a new review before their commit.
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:** a "nothing happens when X changed" sentence must name exactly what the code compares (`drop_facts`, `changed_since`), and a claim about a check must say when it runs.
