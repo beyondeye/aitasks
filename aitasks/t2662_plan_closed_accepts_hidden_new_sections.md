@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798467479478-2bf7651c
+priority_reasons: [edge_case]
+priority_explanation: "Only plans approved through Codex's own question form go through this check, and only after the work is done and reviewed. None of 573 saved plans with closing notes was found to hide a new section or was turned away wrongly (2026-12-28). File claims, where the gap could hide a shared file, are already fixed."
+priority_verified_at: 2026-12-28 16:17
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-28 16:04
-updated_at: 2026-12-28 16:04
+updated_at: 2026-12-28 16:17
 ---
 
 ## Origin
