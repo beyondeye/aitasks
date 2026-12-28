@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: enhancement
@@ -56,3 +58,5 @@ Extend `tests/test_edit_capture_setup.sh` and `tests/test_codex_edit_capture_set
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-28T10:11:41Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T10:29:48Z status=pass attempt=1 type=human
