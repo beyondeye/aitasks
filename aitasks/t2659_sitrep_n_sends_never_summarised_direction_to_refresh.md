@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798466476787-5dd355b2
+priority_reasons: [edge_case]
+priority_explanation: "Costs one extra step, and only for a new line of work without a summary. On 2026-12-28 all 13 had one. The sitrep redesign (t2590) and the skill review (t2470) will probably rework this advice."
+priority_verified_at: 2026-12-28 16:01
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-28 15:16
-updated_at: 2026-12-28 15:16
+updated_at: 2026-12-28 16:01
 ---
 
 ## Origin
