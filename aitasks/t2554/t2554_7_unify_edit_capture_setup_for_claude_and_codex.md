@@ -43,3 +43,5 @@ Extend `tests/test_edit_capture_setup.sh` and `tests/test_codex_edit_capture_set
 > | If the row is missing or names another task, tell the user and look for the cause before more data is collected. Useful first checks: `./ait setup --edit-capture-status`, whether the session started after the commit, and whether the edit went through Edit or Write and not through the shell.
 > | 
 > | t2554_6 now waits for this task and checks the collected data as a whole.
+
+> **👁 note:read** id=2026-12-28T09:37:46Z.b76e14367f2a1d32925157f6 by=t2554_7 at=2026-12-28T09:37:46Z mode=explicit ids=2026-12-28T09:22:54Z.c3268a9ff49e621f0ac434ec
