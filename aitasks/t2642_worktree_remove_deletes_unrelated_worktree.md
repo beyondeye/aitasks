@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 19:09
-updated_at: 2026-12-25 11:02
+updated_at: 2026-12-28 11:49
 ---
 
 ## Origin
@@ -41,3 +42,8 @@ Add the conventional directory only when it is not registered for another branch
 > | One caller takes exactly the route described here: the abort procedure, `.claude/skills/task-workflow/task-abort.md` line 157, runs `aitask_task_worktree.sh remove <task_name> --force` without `--branch`, and the text below it says to run it unconditionally.
 > | 
 > | So a fix in the helper also protects an abort. A fix that only passes `--branch` at the callers would have to include this one. Line numbers are as of commit 064c2691b.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T09:49:19Z status=pass attempt=1 type=human
