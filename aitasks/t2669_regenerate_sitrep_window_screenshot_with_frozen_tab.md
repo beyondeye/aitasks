@@ -29,3 +29,16 @@ Replay `website/screenshots/scenes/sitrep_window.yaml` through the `aitask-docs-
 ## Verification
 - `cd website && python3 check_screenshots.py` and `python3 check_links.py --build` pass.
 - The tab bar in the new SVG matches the tabs named in `tuis/sitrep/_index.md`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_4** id=2026-12-28T20:59:37Z.f171e52d0d623a5cfc32bcb8 from=t2584_4 at=2026-12-28T20:59:37Z base=06d26f3abc0303aac10228cc4cd1638e731e11ea base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2584_4, which created this task. Two things its text lacks:
+> | 
+> | 1. The picture is behind by more than the Frozen tab. Commit ab88c656d (t2583, 2026-12-21) also changed the styling of the sitrep TUI's title, status and situation zones, after the last capture on 2026-12-16. So the header should look different in a new capture; that is expected and not a recipe problem. The current SVG already shows the Directions tab (`Directions 0`). Only the recipe's `illustrates` text leaves Directions out.
+> | 
+> | 2. The sitrep redesign t2590 will probably change this screen again. As of 2026-12-28 it is Ready, not started, and not split into children. Check its state before you capture: if it is in progress or about to start, one capture after it may be enough. This is a suggestion about timing, not a dependency.
+> | 
+> | Not checked: whether the `sitrep_window` recipe still replays without repair.
