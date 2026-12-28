@@ -54,3 +54,23 @@ Resolve the actual destination independently of the actor. Test the shared root 
 If the parent split is incomplete, use this direct chat request before doing child work.
 
 > Recover the t2554 split directly from aiplans/p2554_live_agent_edit_attribution_and_comment_policy.md without picking a child. Reconcile the approved child table only.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2554_5** id=2026-12-28T08:10:10Z.8e0f63cc4da3824d426a6d16 from=t2554_5 from_verified=yes at=2026-12-28T08:10:10Z base=093605367b8d59e1ba74bce5fce99968ed852f8a base_branch=main dirty=yes host=omg16
+>
+> | Codex capture landed in 093605367. State of the matrix, as I measured it on 2026-12-27/28. The details are in aidocs/framework/edit_attribution_evaluation.md ("Codex") and in the archived plan of t2554_5.
+> | 
+> | Supported and checked live: Codex 0.179.0 `apply_patch` (add, change, delete, move, several files, one patch across the shared checkout and a task's own worktree), a task switch, and Codex beside Claude Code on one file. Five naming runs, all rows as expected.
+> | 
+> | Not covered, or not tested:
+> | - OpenCode is unsupported. Its sessions normally share one service process. Only an offline test covers this.
+> | - Codex on its shared app-server: listed without a task, offline test only.
+> | - Codex installed through npm: untested, probably listed without a task.
+> | - Headless `codex exec` and headless Claude Code with the shipped hook: untested.
+> | - Accepting the hook in Codex's own "Hooks need review" dialog: untested. The live runs used the flag that skips it.
+> | - Live time added by the Codex hook: not measured. The session without the hook put ten edits into one patch. Only offline figures exist.
+> | - A single repeated or late Codex callback cannot be matched, because its call ids differ between hook and transcript.
+> | 
+> | Harness: `who_edits:codex`, `who_edits_mixed:codex` and `who_edits_patches:codex` in tests/lib/edit_hook_live.py, `cost_codex:codex` in tests/lib/edit_field_trial.py. A naming run now fails unless every row matches, a wrong name ends the batch, and the patch run is inconclusive when the agent did not make the planned patches. All 12 agreed turns of t2554_5 are spent, so more live runs need a new agreement with the user.
