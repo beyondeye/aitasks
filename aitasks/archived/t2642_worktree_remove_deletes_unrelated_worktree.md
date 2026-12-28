@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [task-workflow, worktree, git]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 600
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 19:09
-updated_at: 2026-12-28 11:49
+updated_at: 2026-12-28 13:16
+completed_at: 2026-12-28 13:16
+archival_id: arc_6e78ad3af8d9e1fa
 ---
 
 ## Origin
@@ -57,3 +59,14 @@ Add the conventional directory only when it is not registered for another branch
 > **✅ gate:review_requested** run=2026-12-28T09:55:48Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-28T11:15:04Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-28T11:16:40Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:89617d0e36a0c0b1
+
+> **✅ gate:risk_evaluated** run=2026-12-28T11:16:40Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2642/risk_evaluated_2026-12-28T11:16:40Z-risk_evaluated-a1.log`
