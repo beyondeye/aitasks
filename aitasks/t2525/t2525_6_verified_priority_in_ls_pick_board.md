@@ -1,5 +1,7 @@
 ---
 priority: medium-high
+risk_code_health: medium
+risk_goal_achievement: low
 effort: high
 depends: [t2525_1, t2525_8]
 issue_type: feature
@@ -74,7 +76,9 @@ user, adds the bash version with a test that both agree, malformed dates include
 - With filters in both directions, every Ready task appears in exactly one of the
   two results.
 - At the same priority, no `unverified` task is listed above a `verified` or
-  `assumed` one in `ait ls`.
+  `assumed` one in `ait ls`. This holds separately among unblocked and among blocked
+  tasks: unblocked tasks stay first, so an unblocked `unverified` task is listed above
+  a blocked `verified` one (decided by the user at plan review).
 - `ait ls` and the board agree on the state of every task in a fixture that covers
   all three states and a malformed value.
 
@@ -100,3 +104,5 @@ user, adds the bash version with a test that both agree, malformed dates include
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-28T20:01:14Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T21:14:45Z status=pass attempt=1 type=human
