@@ -9,7 +9,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [test_infrastructure]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -21,7 +21,9 @@ anchor: 2525
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 19:05
-updated_at: 2026-12-27 13:07
+updated_at: 2026-12-28 11:44
+completed_at: 2026-12-28 11:44
+archival_id: arc_14518919d91f5f6d
 ---
 
 ## Origin
@@ -50,3 +52,14 @@ Compare with the handler that was in place before the call instead of with `defa
 > **✅ gate:review_requested** run=2026-12-28T09:38:28Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-28T09:43:54Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-28T09:44:23Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:96face22c8ce13ed
+
+> **✅ gate:risk_evaluated** run=2026-12-28T09:44:23Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2639/risk_evaluated_2026-12-28T09:44:23Z-risk_evaluated-a1.log`
