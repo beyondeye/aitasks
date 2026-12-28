@@ -1,0 +1,10 @@
+{
+  "backend": "local",
+  "created_at": 1798464080,
+  "current": "sha256:25a14e03b3bc6b05840f0db46baac60a5c387af991cdbd0d8c8c396672a41006",
+  "handle": "art:t2542.1-spikebundle",
+  "updated_at": 1798464080,
+  "versions": [
+    "sha256:25a14e03b3bc6b05840f0db46baac60a5c387af991cdbd0d8c8c396672a41006"
+  ]
+}
