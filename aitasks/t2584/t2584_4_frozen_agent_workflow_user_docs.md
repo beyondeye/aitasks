@@ -3,17 +3,17 @@ priority: medium
 effort: medium
 depends: [t2584_3, t2584_2]
 issue_type: documentation
-status: Implementing
+status: Ready
 labels: [sitrep, frozen_agents, documentation]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-assigned_to: dario-e@beyond-eye.com
+plan_approved_at: 2026-12-28 13:00
 anchor: 2584
 created_at: 2026-12-21 22:52
-updated_at: 2026-12-27 09:11
+updated_at: 2026-12-28 13:00
 ---
 
 ## Context
