@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798487632553-27541f15
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "Only an edit by hand that leaves the tmux: section empty triggers it. Nothing in the framework writes one, and none of 9 registered projects has one (2026-12-28). Then monitor, minimonitor and the shadow launch fail with an unclear error until it is filled or removed. No data is lost."
+priority_verified_at: 2026-12-28 21:53
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1159
 followup_kind: upstream_defect
 created_at: 2026-12-28 19:00
-updated_at: 2026-12-28 19:00
+updated_at: 2026-12-28 21:53
 ---
 
 ## Origin
