@@ -44,3 +44,21 @@ Follow up on t1343_3. The shared status server from t1343_5 compares declaration
 > | - Your text expects measurements of unknown marks from t1343_3. That work is now its own task, t2650 (`measure_unknown_overlap_marks`). It needs about a week of use, so its numbers cannot exist before 2027-01-03. Its body holds a first baseline: 15 tasks, all unknown, with the reasons counted.
 > | - Levels are chosen only in `.aitask-scripts/lib/claims_overlap.py`. Minimonitor only draws them. A new level also needs one row in the mark table `CLAIM_LEVELS` in `.aitask-scripts/monitor/monitor_shared.py`. Until then minimonitor shows a level it does not know as `?`.
 > | - The `O` view explains scan reasons in `.aitask-scripts/monitor/claims_dialog.py`. One reason can have several causes: `approval_unverified` also covers a plan that was never approved, and `proposed_overlap` also covers two approved lists when one of the tasks may have stopped. A text may only claim what holds for every cause. New reasons need the same care.
+
+> **✉ note:t1343_3** id=2026-12-28T07:01:46Z.de6f0e7ee8255f682d61ba81 from=t1343_3 at=2026-12-28T07:01:46Z base=fb33bd70abc398344eda24eb323c776f80e5d9f7 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: findings on unknown marks from 2026-12-28, sent now at the user's request. My note of 2026-12-27 said that numbers have to wait for t2650. These do not.
+> | 
+> | One scan of 15 tasks, all unknown. Of the 12 with a live agent:
+> | - 7 have no recorded file list (6 `own_no_declaration`, 1 `own_absent`). While one of them runs, no other task can read `clear`.
+> | - 4 read `own_approval_unverified`. In all four the plan still equals its approved version, followed only by the workflow's closing sections. So closing notes caused every such case that day.
+> | - 1 is approved but reads `peer_unapproved` because of the other 11.
+> | 
+> | The closing notes hid a real overlap. t2554_5 and t2644 both have `tests/test_who_edits.sh` in their approved lists, and both cards showed `?`. With an in-memory patch that ignores the closing sections, the same scan reported `overlap` for both and an `approved` pair.
+> | 
+> | This is now a separate bug task, t2652, with that pair as its regression case. It keeps the approval when only closing sections were added. What it may mean for your work:
+> | - If t2652 lands first, tasks in review keep their approved lists, so there will be more confirmed overlaps at that stage. Your comparison of old and new warnings needs a baseline from after that fix.
+> | - Two of the four tasks (t2457, t2525_2) would still be unknown after it, because they added files with `ait claims add` (`own_runtime_proposed`). t2652 leaves that rule alone.
+> | - Comparing only the file list instead of the whole plan was turned down in the parent plan's review (concern "Same list, rewritten plan stays approved").
+> | 
+> | Limits: this is one moment on one machine, and the numbers change with every scan. t2650 will send you its measurements over several days.
