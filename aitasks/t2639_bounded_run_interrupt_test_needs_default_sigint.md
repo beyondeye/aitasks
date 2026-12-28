@@ -48,3 +48,5 @@ Compare with the handler that was in place before the call instead of with `defa
 > **✅ gate:plan_approved** run=2026-12-27T11:07:43Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T09:38:28Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-28T09:43:54Z status=pass attempt=1 type=human
