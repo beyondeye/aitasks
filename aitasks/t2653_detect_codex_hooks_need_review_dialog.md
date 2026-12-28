@@ -1,5 +1,9 @@
 ---
 priority: medium
+priority_changed_at: 1798449540149-707f6c39
+priority_reasons: [user_facing, enables_planned]
+priority_explanation: "Full setup is planned to offer a Codex hook (t2554_7). Each user's next Codex start then waits for a trust answer, and the monitor should show that agent only as idle."
+priority_verified_at: 2026-12-28 11:19
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: upstream_defect
 created_at: 2026-12-28 10:24
-updated_at: 2026-12-28 10:24
+updated_at: 2026-12-28 11:19
 ---
 
 ## Origin
