@@ -1,0 +1,33 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [setup, opencode]
+gates: [risk_evaluated]
+anchor: 1343
+followup_kind: upstream_defect
+created_at: 2026-12-28 15:14
+updated_at: 2026-12-28 15:14
+---
+
+## Origin
+
+Spawned from t2554_7 during Step 8b review.
+
+## Upstream defect
+
+- `.aitask-scripts/aitask_setup.sh:5758 — merge_opencode_settings ends the whole ait setup on a malformed opencode.json: the Python call in an unguarded assignment fails under set -e, before any message names the file`
+
+## Diagnostic context
+
+Found while placing the edit capture questions in `setup_code_agents`. With `opencode.json` containing only `{` and OpenCode's setup accepted, Python raises `JSONDecodeError`, the assignment `merged="$(…)"` fails and `set -e` ends the run with exit status 1. The user sees a Python traceback that does not name the file. Everything after OpenCode's setup is skipped, including `prune_retired_skills` and setup's question about committing the framework files.
+
+t2554_7 only avoided the effect on its own questions, by asking them before OpenCode's setup. The defect itself is unchanged.
+
+The Codex merge handles the same situation: `apply_codex_config` runs inside an `if`, and a failed merge leaves `.codex/config.toml` unchanged with a warning.
+
+## Suggested fix
+
+Guard the merge like the Codex one: on failure, warn with the file name, leave `opencode.json` unchanged and let setup go on. The function also writes the result with a plain `echo … > "$dest_file"`. Check whether a failed write there needs the same treatment. `tests/test_codex_edit_capture_setup.sh` has a case with a malformed `opencode.json` that can serve as a starting point; it accepts any exit status today.
