@@ -50,6 +50,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".aitask-scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/review_loop_fixtures.py (t2195)
 
+import codex_mcp_form_fixtures as mcp_fx  # noqa: E402
 import review_loop_fixtures as fx  # noqa: E402
 from monitor.ansi_utils import strip_ansi  # noqa: E402
 from monitor.tmux_monitor import (  # noqa: E402
@@ -1274,7 +1275,10 @@ def _check_codex_mcp_form_detected() -> None:
                        ("pick-list 0.179", _MCP_FORM_PICK_LIST_0179),
                        ("text 0.179", _MCP_FORM_TEXT_0179),
                        ("multi 0.179", _MCP_FORM_MULTI_0179),
-                       ("wrapped answer 0.179", _MCP_FORM_WRAPPED_0179)):
+                       ("wrapped answer 0.179", _MCP_FORM_WRAPPED_0179),
+                       ("whole field 1", mcp_fx.FIELD_1_FORM),
+                       ("whole field 2", mcp_fx.FIELD_2_FORM),
+                       *mcp_fx.OPEN_FORMS.items()):
         for label, content in (
                 ("footer on the last row", form),
                 ("one blank row below", form + _blank_rows(1)),
@@ -1330,15 +1334,89 @@ def _check_codex_mcp_form_negative_controls() -> None:
         "  › Type your answer\n" + _RULE_60 * 2 + _FOOTER_0179)
     cases["composer box with its status row (0.179)"] = (
         "────\n› Ask Codex to do anything\n────\n  fake default · ~/proj\n")
+    # The packed footer: two fields, narrow panes, and rows cut in a short pane.
+    option, answer = "  › 1. Blue\n", "  › Type your answer\n" + _RULE_60
+    tail = "  f6 to decline\n  esc to cancel\n"
+    footer = "  enter to submit answer | ←/→ to navigate fields\n  f6 to decline | esc to cancel\n"
+    error = "Answer required fields before submitting."
+    cut = "  option 1/3 | enter to subm\n"
+    cases.update({
+        "two-field footer quoted inside a sentence":
+            "• It ends with `enter to submit answer | ←/→ to navigate fields | f6 to\n"
+            "  decline | esc to cancel` at the bottom.\n" + prompt_row,
+        "two-field footer above the composer": "• Its last rows:\n\n" + footer + "\n" + prompt_row,
+        "two-field footer as the last rows under prose": "• Its last rows:\n\n" + footer,
+        "two-field form quoted above the composer": mcp_fx.FIELD_1_FORM + "\n" + prompt_row,
+        "closed two-field form": mcp_fx.FIELD_1_FORM + mcp_fx.CLOSED_FORM,
+        "footer without its last hint": option + "  enter to submit answer\n  ←/→ to navigate fields\n  f6 to decline\n",
+        "two-field submit without a navigation hint": option + "  enter to submit answer\n" + tail,
+        "two-field footer typed into the answer row":
+            "  › enter to submit answer | ←/→ to navigate fields | f6 to decline | esc to cancel\n",
+        "option count without a submit hint": option + "  option 1/3\n" + tail,
+        "cut submit hint without an option row": "  prose\n\n" + cut + tail,
+        "cut submit hint without the option count": option + "  enter to subm\n" + tail,
+        "cut submit hint without the decline row": option + "  option 1/3 | enter t\n  esc to cancel\n",
+        "cut submit hint without the cancel row": option + "  option 1/3 | enter t\n  f6 to decline\n",
+        "cut submit hint alone": option + cut,
+        "cut submit hint with prose below": option + cut + "  some prose\n" + tail,
+        "cut submit hint above the composer": option + cut + tail + prompt_row,
+        "text that is not a cut submit hint": option + "  option 1/3 | enter to subs\n" + tail,
+        "cut last row without the option count":
+            option + "  enter to submit | f6 to decline | esc to ca\n",
+        "submit token that goes on": option + "  option 1/3 | enter to submitter\n" + tail,
+        "numbered prose above the footer":
+            "  1. First do this\n  then explain that\n" + _FOOTER_0179,
+        "words after the submit token": option + "  option 1/3 | enter to submit a bug report\n",
+        "submit token alone": option + "  option 1/3 | enter to submit\n",
+        "shorter than the measured cut submit hint": option + "  option 12/12 | ent\n" + tail,
+        "cut submit hint `enter` without the decline row":
+            option + "  option 100/100 | enter\n  esc to cancel\n",
+        "cut submit hint `enter to subm` without the decline row":
+            option + "  option 100/100 | enter to subm\n  esc to cancel\n",
+        "cut submit hint `enter to submi` without the cancel row":
+            option + "  option 100/100 | enter to submi\n",
+        "cut submit hint `enter` without the option count": option + "  enter\n" + tail,
+        "cut error `Answe` without the submit footer":
+            option + "  option 100/100 | Answe\n" + tail,
+        "option count under a text answer": answer + "  option 1/3 |" + _FOOTER_0179[1:],
+        "error alone": option + f"  option 1/3 | {error}\n",
+        "error without a submit hint": option + f"  option 1/3 | {error}\n" + tail,
+        "cut error without a submit hint": option + "  option 1/3 | Answer\n" + tail,
+        "other text in the error's place": option + "  option 1/3 | Answer whatever\n" + tail,
+        "other text in the error's place, with a submit footer":
+            option + "  option 1/3 | Answer whatever\n  enter to submit\n" + tail,
+        "cut error row without the submit row":
+            option + "  Answer required fields bef\n" + tail,
+        "cut error row without the cancel row":
+            option + "  Answer required fields bef\n  enter to submit\n  f6 to decline\n",
+        "cut error row without an option row":
+            "  prose\n\n  Answer required fields bef\n" + footer,
+        "cut error row under a text answer":
+            answer + "  Answer required fields bef\n" + footer,
+        "cut error row above the composer":
+            option + "  Answer required fields bef\n" + footer + "\n" + prompt_row,
+        "other text in the error row": option + "  Answer the question first\n" + footer,
+    })
+    # Only a count with three digits on both sides can lose the decline row.
+    submi = "  option 1/5 | enter to submi\n"
+    cases["one-digit `enter to submi` without the decline row"] = option + submi + "  esc to cancel\n"
+    cases["two-digit `enter to submi` without the decline row"] = (
+        option + submi.replace("1/5", "99/100") + "  esc to cancel\n")
+    # A short-pane form whose footer goes on, without its last row.
+    for name in ("short pane, field 1, 60 columns", "short pane, error, 76 columns",
+                 "short pane, error, 100 columns"):
+        whole = mcp_fx.OPEN_FORMS[name]
+        cases[f"{name}, last row missing"] = "\n".join(whole.splitlines()[:-1]) + "\n"
     for label, content in cases.items():
         snap = _codex_snap(content, "codex")
         assert snap.awaiting_input_kind != "codex_mcp_form", (
             f"{label}: must not read as an open form, got {snap.awaiting_input_kind!r}")
     # Scoped to Codex: the same rows on another agent's pane are not this kind.
     for command in ("claude", "opencode"):
-        snap = _codex_snap(_MCP_FORM_CHOICE, command)
-        assert snap.awaiting_input_kind != "codex_mcp_form", (
-            f"{command} pane must not report codex_mcp_form")
+        for form in (_MCP_FORM_CHOICE, mcp_fx.FIELD_1_FORM, mcp_fx.FIELD_2_FORM):
+            snap = _codex_snap(form, command)
+            assert snap.awaiting_input_kind != "codex_mcp_form", (
+                f"{command} pane must not report codex_mcp_form")
 
 
 def _check_question_waiting_at_prompt_from_durable_state() -> None:

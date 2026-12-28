@@ -21,6 +21,7 @@ SCRIPTS = os.path.join(ROOT, ".aitask-scripts")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(SCRIPTS, "lib"))
 
+import codex_mcp_form_fixtures as mcp_fx  # noqa: E402
 import shadow_approval as S  # noqa: E402
 import shadow_approval_fixtures as F  # noqa: E402
 from shadow_approval_stub import command_dir_without_codex, path_with_codex_stub, write_stub_codex  # noqa: E402
@@ -119,6 +120,13 @@ class ParseTests(unittest.TestCase):
     def test_question_widget_is_not_an_approval(self):
         rec = self.check(F.QUESTION_WIDGET, "NONE", "question_widget")
         self.assertEqual(rec["AGENT"], "codex")
+
+    def test_mcp_form_is_not_an_approval(self):
+        for name, form in (("whole field 1", mcp_fx.FIELD_1_FORM),
+                           ("whole field 2", mcp_fx.FIELD_2_FORM),
+                           *mcp_fx.OPEN_FORMS.items()):
+            with self.subTest(name):
+                self.assertEqual(self.check(form, "NONE", "mcp_form")["AGENT"], "codex")
 
     def test_other_agents_unsupported(self):
         self.assertEqual(self.check(F.CLAUDE_PERMISSION, "UNSUPPORTED")["AGENT"], "claude")

@@ -45,7 +45,9 @@ PROBE = SCRIPTS / "lib" / "pane_state_probe.py"
 
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import codex_mcp_form_fixtures as mcp_fx  # noqa: E402
 import pane_state_probe as psp  # noqa: E402
 from monitor.prompt_patterns import PromptPattern  # noqa: E402
 
@@ -80,6 +82,13 @@ class ClassifierTests(unittest.TestCase):
     def test_askuserquestion_is_waiting(self):
         c = _pane("claude", "some transcript\n" + ASK_BODY)
         self.assertEqual(psp.probe("%5", client=c), "waiting_claude_askuserquestion")
+
+    def test_codex_two_field_form_is_waiting(self):
+        for form in (mcp_fx.FIELD_1_FORM, mcp_fx.FIELD_2_FORM):
+            self.assertEqual(psp.probe("%5", client=_pane("codex", form)),
+                             "waiting_codex_mcp_form")
+        closed = mcp_fx.FIELD_1_FORM + mcp_fx.CLOSED_FORM
+        self.assertEqual(psp.probe("%5", client=_pane("codex", closed)), "active")
 
     def test_plain_output_is_active(self):
         self.assertEqual(psp.probe("%5", client=_pane("claude", PLAIN_BODY)), "active")

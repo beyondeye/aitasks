@@ -479,15 +479,49 @@ Two states mean "this pane is waiting on the user", and they are detected
 differently.
 
 **An open form** is on screen. `codex_mcp_form` in
-`lib/agent_prompt_patterns.py` matches it by structure: the footer holds its
-whole line, is the last row on screen, and has the form's input widget directly
-above it (the last numbered option row, or the `›` answer row and one blank row
-or, from 0.179.0, one rule row). The footer is
-`enter to submit | esc to cancel`, with `f6 to decline` in the middle from
-0.179.0. A form with two fields (a choice with Other) has a different, two-row
-footer on 0.179.0 and is not matched. The footer text quoted in output above a
-normal composer is not a form. It is also a question-widget kind in
-`lib/workflow_phase.py`.
+`lib/agent_prompt_patterns.py` matches it by structure: the footer fills whole
+rows, ends on the last row on screen, and has the form's input widget directly
+above it (the last visible numbered option with the rows its label wraps onto,
+or the `›` answer row and one blank row or, from 0.179.0, one rule row). The
+footer text quoted in output above a normal composer is not a form. It is also
+a question-widget kind in `lib/workflow_phase.py`.
+
+The footer is a list of hints. Codex 0.179.0 packs them into one to four rows,
+depending on the pane width. A refused submit can add one more row above them.
+
+| Form | Hints |
+| --- | --- |
+| One field | `enter to submit`, `f6 to decline`, `esc to cancel` |
+| Two fields, option list | `enter to submit answer`, `←/→ to navigate fields`, `f6 to decline`, `esc to cancel` |
+| Two fields, note or typed answer | `enter to submit all`, `^p / ^n change field`, `f6 to decline`, `esc to cancel` |
+
+- The footer captured on 0.167.2, without `f6 to decline`, is accepted too.
+- `^p` is the Linux label. Codex's source has `⌃p` for macOS and `ctrl+p` for
+  other systems; the pattern accepts these, but they were not captured.
+- After a refused submit the list starts with
+  `Answer required fields before submitting.` In a pane under 48 columns that
+  row is cut, and is accepted only under an option list with the whole
+  submit footer below it.
+- In a pane too short for every option, the first row starts with
+  `option 1/3 | ` and is cut at the pane edge. With the submit hint whole, the
+  remaining hints must follow it, or a one-row footer must still show its decline
+  or cancel hint. In a narrow pane the cut can fall inside the submit hint
+  (`option 100/100 | enter`). It is accepted only when the decline and cancel
+  hints below it are whole. The exception is `enter to submi` after a count with
+  three digits on both sides, which needs only the cancel hint: with
+  `option 100/100` in 35 columns the decline hint is on the cut row.
+
+These open forms are not recognized:
+
+- Two fields in a very narrow pane: the longer hints are cut inside their rows,
+  under 26 columns for the option list and under 24 for the text field.
+- In a short pane so narrow that less than `enter` is left of the submit hint
+  (`option 12/12 | ent` in 22 columns).
+- The detection window is the last six rows. A last option label that wraps onto
+  too many rows (four, in a 30-column pane) or a long typed answer pushes the
+  option or answer row out of it.
+- The errors Codex shows for number fields are not in the pattern. The question
+  server has no number fields.
 
 **A question waiting at the prompt** can remain open after a timeout, failure
 or deferral. The server records its identity at the start of each form.
@@ -720,6 +754,11 @@ form cut off at 24 rows, left with Esc and answered at the prompt. A scripted
 provider does not show how well a model relays the choices. In this version
 Codex keeps a client-held form on screen after its deadline. A reply typed there
 is a `stale_attempt` and is not recorded.
+
+On 2026-12-28 the form footers were captured with Codex CLI 0.179.0 and a scripted
+provider, in panes of 18 to 200 columns, tall and short: both fields of a choice
+with Other, one-field forms, lists of 12 and 100 options, wrapped labels and a refused
+submit. `tests/codex_mcp_form_fixtures.py` holds the last rows of these screens.
 
 ## Configuration
 

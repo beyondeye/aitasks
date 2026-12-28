@@ -24,8 +24,13 @@ from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / ".aitask-scripts"
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
+sys.path.insert(0, str(SCRIPTS_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import codex_mcp_form_fixtures as mcp_fx  # noqa: E402
 import workflow_phase as wp  # noqa: E402
+from agent_prompt_patterns import all_patterns  # noqa: E402
+from monitor.monitor_core import COMPARE_MODE_STRIPPED, PaneCategory, _classify_one  # noqa: E402
 
 FM = ("---\npriority: medium\neffort: low\nstatus: Implementing\n"
       "issue_type: feature\n{extra}---\n\n# Demo\n\n")
@@ -95,6 +100,13 @@ def codex_mcp_form_screen(question: str, *, gap: int = 8,
             f"{filler}\n"
             "\n"
             "  enter to submit | esc to cancel")
+
+
+def codex_two_field_screen(form: str):
+    """A builder for one field of a choice with Other, measured live (0.179.0)."""
+    def screen(question: str, *, preamble: str = "") -> str:
+        return preamble + form.replace("Pick or type", question)
+    return screen
 
 
 def opencode_question_screen(question: str, *, gap: int = 6,
@@ -323,6 +335,8 @@ class CrossAgentTierATest(unittest.TestCase):
     CASES = (
         ("codex", "codex_question", codex_question_screen),
         ("codex", "codex_mcp_form", codex_mcp_form_screen),
+        ("codex", "codex_mcp_form", codex_two_field_screen(mcp_fx.FIELD_1_FORM)),
+        ("codex", "codex_mcp_form", codex_two_field_screen(mcp_fx.FIELD_2_FORM)),
         ("opencode", "opencode_question", opencode_question_screen),
     )
 
@@ -346,6 +360,21 @@ class CrossAgentTierATest(unittest.TestCase):
             self.assertEqual((sig.phase, sig.source),
                              ("REVIEW", "workflow-prompt"), agent)
             self.assertEqual(wp.stage_of(sig.phase), "IMPLEMENT", agent)
+
+    def test_detected_two_field_form_reaches_the_phase(self):
+        """The other tests here are handed the kind. This one asks the monitor's
+        classifier, so a form it does not detect falls back to the ledger."""
+        for form in (mcp_fx.FIELD_1_FORM, mcp_fx.FIELD_2_FORM):
+            screen = codex_two_field_screen(form)(REVIEW_Q)
+            seen = _classify_one(screen, COMPARE_MODE_STRIPPED, all_patterns(),
+                                 PaneCategory.AGENT, "codex")
+            sig = wp.phase_signal(task_text=task_text(PLAN_RUN),
+                                  screen_text=screen,
+                                  awaiting_input=seen.awaiting_input,
+                                  awaiting_input_kind=seen.awaiting_input_kind,
+                                  agent="codex")
+            self.assertEqual((sig.phase, sig.source),
+                             ("REVIEW", "workflow-prompt"))
 
     def test_stale_anchor_not_awaiting_is_suppressed(self):
         """The whole point of the currency gate: an answered checkpoint survives

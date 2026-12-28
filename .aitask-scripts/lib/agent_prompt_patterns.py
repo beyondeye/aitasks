@@ -70,6 +70,45 @@ _TRUST_NO = (r"^[ \t]*(?:❯[ \t]*)?"
              r"No, (?:exit(?: Claude Code)?|continue without these permissions)[ \t]*$")
 
 
+# The footer of a Codex MCP form (`codex_mcp_form`, which explains the anchors).
+# It is one list of hints that Codex packs into as many rows as the pane width
+# needs, so any two hints are separated by ` | ` or by a row break.
+_FORM_SEP = r"(?: \| |[ \t]*\n[ \t]*)"
+_FORM_ERROR = r"Answer required fields before submitting\."
+# The ctrl label depends on the platform: `^p` on Linux, `⌃p` on macOS, `ctrl+p`
+# elsewhere (only the first was captured; the others are from Codex's source).
+_FORM_NAV = (r"(?:←/→ to navigate fields"
+             r"|(?:\^|⌃|ctrl\+)p / (?:\^|⌃|ctrl\+)n change field)")
+_FORM_END = rf"(?:f6 to decline{_FORM_SEP})?esc to cancel"
+_FORM_SUBMIT = (rf"enter to submit(?: (?:answer|all){_FORM_SEP}{_FORM_NAV})?"
+                rf"{_FORM_SEP}{_FORM_END}")
+_FORM_FOOTER = rf"(?:{_FORM_ERROR}{_FORM_SEP})?{_FORM_SUBMIT}"
+# A pane too short for every option puts `option N/M | ` in front of the first
+# row after the packing, so that row is cut at the pane edge.
+_FORM_FOOTER_CUT = (
+    rf"option \d+/\d+ \| (?:(?:{_FORM_ERROR} \| )?(?:"
+    # The submit token is whole. The rest of the row may be cut, so either the
+    # remaining hints follow whole, or a one-row footer still shows one of them.
+    rf"enter to submit\b(?:[^\n]*\n[ \t]*(?:{_FORM_NAV}{_FORM_SEP})?{_FORM_END}"
+    r"|(?=[^\n]*\| (?:f6 to declin|esc to c))[^\n]*\S)"
+    # The cut falls inside the submit hint: decline and cancel must follow whole.
+    rf"|enter(?: t(?:o(?: s| su| sub| subm| submi)?)?)?[ \t]*"
+    rf"\n[ \t]*(?:{_FORM_NAV}{_FORM_SEP})?f6 to decline{_FORM_SEP}esc to cancel"
+    # `option 100/100` in 35 columns: decline was on the cut row, so only cancel
+    # is left. It takes three digits on both sides, and no shorter prefix can
+    # lose the decline hint this way.
+    r"|(?<=\d{3}/\d{3} \| )enter to submi[ \t]*\n[ \t]*esc to cancel)"
+    # The error has the row, whole or cut (down to `Answe` in 26 columns): the
+    # complete submit footer must follow.
+    rf"|Answe(?:r(?: r(?:e[^\n]*)?)?)?[ \t]*\n[ \t]*{_FORM_SUBMIT})"
+    # A tall pane under 48 columns cuts the error too, with no `option N/M`.
+    rf"|Answer required fields[^\n]*\n[ \t]*{_FORM_SUBMIT}")
+# A wrapped option label is indented under its text: 7 columns for one-digit
+# options, 8 for two-digit ones. Numbered prose is indented less.
+_FORM_LABEL_ROWS = r"(?:[ \t]{7,}[^\s─][^\n]*\n)*"
+_FORM_ANSWER_ROWS = r"(?:[ \t]+[^\s─][^\n]*\n)*"
+
+
 # Claude's tool-permission dialog question, alone on its line.
 #
 # ONE LITERAL for two different roles: this file's KIND selection
@@ -335,28 +374,39 @@ PROMPT_PATTERNS_BY_AGENT: dict[str, list[PromptPattern]] = {
         # An MCP elicitation form — what the framework's own `aitask_questions`
         # server shows for an attended workflow question (t2281), and what any
         # other MCP server's form looks like too. Measured live against 0.167.2
-        # (three captures, choice / free text / paginated multi-select): the
-        # footer is the dialog's last row in all three.
+        # and 0.179.0 (one and two fields, panes of 26 to 200 columns, tall and
+        # short): the footer is the end of the dialog in all of them.
         #
         # Anchored on the form's STRUCTURE, not on the footer phrase (rule 3 of
         # monitor_idle_and_prompt_detection.md). Three things must hold together:
-        #  * the footer holds its whole line. The rows above it are the asking
+        #  * the footer fills whole rows. The rows above it are the asking
         #    agent's prose and, for text questions, the user's own typing, so a
         #    substring match could be forged from inside the dialog;
-        #  * the footer is the LAST row on screen (`\Z`, trailing blank rows
+        #  * the footer ends on the LAST row on screen (`\Z`, trailing blank rows
         #    aside). An open form replaces the composer, so nothing is drawn
         #    below it; once the form closes the composer and its status row
         #    are back underneath. A footer quoted in output above a normal
         #    composer - the agent explaining the form, or this file shown in a
         #    pane - is therefore not a form;
         #  * the form's input widget sits directly above it: either the last
-        #    numbered option row (choice; footer on the next row, measured) or
+        #    visible numbered option row, with the rows its label wraps onto, or
         #    the `›` answer row followed by exactly one blank row or, from
         #    0.179.0, one full rule row `────` (text and multi-select; any
         #    wrapped continuation rows of the typed answer are indented
         #    under it).
-        # 0.179.0 also added `| f6 to decline` to the footer. Both forms are
-        # accepted. A form with two fields has another footer and is not matched.
+        #
+        # The footer's own grammar is in the `_FORM_*` fragments above: 0.179.0
+        # added `f6 to decline`, a form with two fields (a choice with Other)
+        # adds a navigation hint, a refused submit puts an error first, and a
+        # pane too short for every option adds `option N/M`, which is accepted
+        # under an option row only.
+        #
+        # NOT MATCHED, by the shared 6-line window: a last option whose label
+        # wraps so often that its number row is outside it (four label rows in a
+        # 30-column pane), and a typed answer that long. Below 26 columns
+        # (24 for the text field) the longer two-field hints are cut inside
+        # their rows. An error about a number field is not recognised either;
+        # our own forms have none.
         #
         # KNOWN LIMIT: a geometry-faithful reproduction of an option row or
         # answer row plus footer as the very last rows of a pane is the form as
@@ -375,9 +425,11 @@ PROMPT_PATTERNS_BY_AGENT: dict[str, list[PromptPattern]] = {
         # from the server's durable state instead (monitor_core,
         # `aitask_questions/waiting.py`).
         PromptPattern("codex_mcp_form",
-                      re.compile(r"(?m)^[ \t]*(?:(?:›[ \t]+)?\d+\.[ \t]+\S[^\n]*\n"
-                                 r"|›[ \t]+\S[^\n]*\n(?:[ \t]+[^\s─][^\n]*\n)*[ \t]*─*[ \t]*\n)"
-                                 r"[ \t]*enter to submit \| (?:f6 to decline \| )?esc to cancel[ \t]*\s*\Z"),
+                      re.compile(rf"(?m)^[ \t]*(?:"
+                                 rf"(?:›[ \t]+)?\d+\.[ \t]+\S[^\n]*\n{_FORM_LABEL_ROWS}"
+                                 rf"[ \t]*(?:{_FORM_FOOTER}|{_FORM_FOOTER_CUT})"
+                                 rf"|›[ \t]+\S[^\n]*\n{_FORM_ANSWER_ROWS}[ \t]*─*[ \t]*\n"
+                                 rf"[ \t]*{_FORM_FOOTER})[ \t]*\s*\Z"),
                       skip_trailing_blank_rows=True),
         # The exec-approval dialog's footer, measured at distance 1. Deliberately
         # NOT a NATIVE_KIND_PHASE key — a tool confirmation carries no workflow
