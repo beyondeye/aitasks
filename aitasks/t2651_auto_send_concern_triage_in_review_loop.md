@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [shadow, aitask_monitormini, review_loop, ait_settings]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1159
 created_at: 2026-12-28 08:47
-updated_at: 2026-12-28 08:47
+updated_at: 2026-12-28 08:48
 ---
 
 Make the minimonitor auto-recheck loop (`L`) send `>ct` (cost-benefit triage) to the shadow by itself when a review raises costly concerns.
