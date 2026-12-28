@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798491539734-628a79af
+priority_reasons: [cleanup, user_facing]
+priority_explanation: "Only one website picture is behind: it lacks the Frozen tab and the header styling of 2026-12-21. The page's text is correct. The sitrep redesign (t2590) will probably change this screen again, so the picture may be best redone after it."
+priority_verified_at: 2026-12-28 22:58
 effort: low
 depends: []
 issue_type: documentation
@@ -8,7 +12,7 @@ labels: [sitrep, website]
 anchor: 2584
 followup_kind: carry_over
 created_at: 2026-12-28 22:16
-updated_at: 2026-12-28 22:16
+updated_at: 2026-12-28 22:58
 ---
 
 ## Context
