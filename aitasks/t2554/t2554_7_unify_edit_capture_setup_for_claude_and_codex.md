@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 11:15
-updated_at: 2026-12-28 11:38
+updated_at: 2026-12-28 12:11
 ---
 
 ## Goal
@@ -50,3 +51,8 @@ Extend `tests/test_edit_capture_setup.sh` and `tests/test_codex_edit_capture_set
 > | t2554_6 now waits for this task and checks the collected data as a whole.
 
 > **👁 note:read** id=2026-12-28T09:37:46Z.b76e14367f2a1d32925157f6 by=t2554_7 at=2026-12-28T09:37:46Z mode=explicit ids=2026-12-28T09:22:54Z.c3268a9ff49e621f0ac434ec
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-28T10:11:41Z status=pass attempt=1 type=human
