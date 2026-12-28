@@ -75,3 +75,7 @@ Extend `tests/test_edit_capture_setup.sh` and `tests/test_codex_edit_capture_set
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2554_7/risk_evaluated_2026-12-28T13:14:54Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-28T13:15:40Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_4aa55d0ebbf84318
