@@ -46,12 +46,12 @@ ATTRIBUTION. Which todo items belong to this freeze?
              origin names this record's task or its usable window. It may belong
              to an earlier session: it is listed, it is never the target of a
              next action, and while undecided it makes ``finished`` unknown.
-Task and watch items are ``tracked``: handed off, shown, never blocking. An
-item is decided when it is `done` or `dismissed`; state `unknown` is not
+Task and watch items are ``tracked``: handed off, shown, never blocking. So is a
+pending priority question (a ``priority:`` ref), however it is connected to this
+agent: it is about a follow-up task and can be answered long after the agent is
+gone. An item is decided when it is `done` or `dismissed`; state `unknown` is not
 decided. A record with no task and no usable window cannot be attributed:
-unknown(attribution_missing). A deferred question about a follow-up task (for
-example its priority) is not distinguishable from an open decision about the
-session, so it counts as one; :func:`_attribute` is where an exemption goes.
+unknown(attribution_missing).
 
 FINISHED = yes needs all of: harvest certified or not needed, review done, every
 link decided, nothing outstanding, no undecided candidate, attribution possible
@@ -586,7 +586,7 @@ def _attribute(rec, store, links: tuple, marker_items: tuple, data: bytes,
             for key, value in ctx.origin)
         if not (num in marked or related or named):
             continue
-        if item.kind not in _DECISION_KINDS:
+        if item.kind not in _DECISION_KINDS or st.parse_priority_ref(item.ref):
             out.tracked.append(_ref(item))
             continue
         if item.state in DECIDED:

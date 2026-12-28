@@ -109,7 +109,7 @@ class Refusals(unittest.TestCase):
         self.assertRefusedAt(self.text.replace("DO NOT EDIT", "do not edit", 1), 1)
 
     def test_future_format(self):
-        self.assertRefusedAt(self.text.replace("format=4", "format=5"), 2)
+        self.assertRefusedAt(self.text.replace("format=5", "format=6"), 2)
 
     def test_stray_blank_line_names_its_line(self):
         lines = self.text.split("\n")
@@ -139,7 +139,7 @@ class Refusals(unittest.TestCase):
 
 
 class FormatVersions(unittest.TestCase):
-    """todo.md format 4 (t2335_1): reads formats 1 to 3, writes format 4."""
+    """todo.md format 5: reads formats 1 to 4, writes format 5."""
 
     V1 = os.path.join(os.path.dirname(__file__), "fixtures", "sitrep",
                       "store_v1", "todo.md")
@@ -155,11 +155,11 @@ class FormatVersions(unittest.TestCase):
         s = _store(_item(1))
         s.format = 1
         self.assertIn("todo format=1 -->", st.render_todo(s).split("\n")[1])
-        self.assertIn("todo format=4 -->", st.empty_text("todo").split("\n")[1])
+        self.assertIn("todo format=5 -->", st.empty_text("todo").split("\n")[1])
 
     def test_v1_with_a_push_ref_is_refused_at_the_item_line(self):
         s = _store(_item(1), _item(2, kind="action", ref="push:main@abcdef1"))
-        text = st.render_todo(s).replace("todo format=4", "todo format=1")
+        text = st.render_todo(s).replace("todo format=5", "todo format=1")
         lineno = text.split("\n").index(s.items[2].line()) + 1
         with self.assertRaises(st.FormatError) as cm:
             st.parse_todo(text, "todo.md")
@@ -184,11 +184,50 @@ class FormatVersions(unittest.TestCase):
     V3 = os.path.join(os.path.dirname(__file__), "fixtures", "sitrep",
                       "store_v3", "todo.md")
 
-    def test_current_fixture_is_v4_and_round_trips(self):
-        with open(os.path.join(FIXTURE, "todo.md"), encoding="utf-8") as fh:
+    V4 = os.path.join(os.path.dirname(__file__), "fixtures", "sitrep",
+                      "store_v4", "todo.md")
+
+    def test_v4_fixture_round_trips_as_v4(self):
+        with open(self.V4, encoding="utf-8") as fh:
             text = fh.read()
         parsed = st.parse_todo(text)
         self.assertEqual(parsed.format, 4)
+        self.assertEqual(st.render_todo(parsed), text)
+
+    def test_older_formats_with_a_priority_ref_are_refused_at_the_item_line(self):
+        s = _store(_item(1), _item(2, kind="question", ref="priority:t42_3"))
+        text = st.render_todo(s)
+        self.assertEqual(st.parse_todo(text).items[2].ref, "priority:t42_3")
+        lineno = text.split("\n").index(s.items[2].line()) + 1
+        for fmt in (1, 2, 3, 4):
+            with self.subTest(fmt), self.assertRaises(st.FormatError) as cm:
+                st.parse_todo(text.replace("todo format=5", f"todo format={fmt}"),
+                              "todo.md")
+            self.assertIn(f"todo.md:{lineno}: priority refs need format=5",
+                          str(cm.exception))
+
+    def test_priority_ref_grammar_and_kind(self):
+        self.assertEqual(st.parse_priority_ref("priority:t12_3"), "12_3")
+        self.assertIsNone(st.parse_priority_ref("recover:t12"))
+        for bad in ("priority:12", "priority:T12", "priority:t0", "priority:t1_0",
+                    "priority:t1_2_3", "priority:x#1", "priority:"):
+            with self.subTest(bad), self.assertRaises(st.RequestError):
+                st.normalize_ref(bad)
+        s = _store(_item(1, kind="task", ref="priority:t42"))
+        with self.assertRaises(st.FormatError) as cm:
+            st.parse_todo(st.render_todo(s))
+        self.assertIn("priority: ref needs kind=question", str(cm.exception))
+
+    def test_a_priority_question_is_no_unassigned_line_of_work(self):
+        s = _store(_item(1), _item(2, kind="question", ref="priority:t42"),
+                   _item(3, kind="question"))
+        self.assertEqual(st.unassigned_items(s), [1, 3])
+
+    def test_current_fixture_is_v5_and_round_trips(self):
+        with open(os.path.join(FIXTURE, "todo.md"), encoding="utf-8") as fh:
+            text = fh.read()
+        parsed = st.parse_todo(text)
+        self.assertEqual(parsed.format, 5)
         self.assertEqual(st.render_todo(parsed), text)
         d = parsed.directions["sitrep"]
         self.assertEqual((d.rank, d.freshness, d.next), (1, "stale", "t2175_2"))
@@ -212,7 +251,7 @@ class FormatVersions(unittest.TestCase):
 
     def test_v2_with_a_recover_ref_is_refused_at_the_item_line(self):
         s = _store(_item(1), _item(2, ref="recover:t42"))
-        text = st.render_todo(s).replace("todo format=4", "todo format=2")
+        text = st.render_todo(s).replace("todo format=5", "todo format=2")
         lineno = text.split("\n").index(s.items[2].line()) + 1
         with self.assertRaises(st.FormatError) as cm:
             st.parse_todo(text, "todo.md")
@@ -222,7 +261,7 @@ class FormatVersions(unittest.TestCase):
     def test_v2_with_an_incarnation_origin_is_refused_at_the_origin_line(self):
         s = _store(_item(1))
         s.contexts[1] = st.ContextEntry("b", [("task", "t1"), ("incarnation", "0123456789ab")])
-        text = st.render_todo(s).replace("todo format=4", "todo format=2")
+        text = st.render_todo(s).replace("todo format=5", "todo format=2")
         lineno = text.split("\n").index("- origin: task=t1 incarnation=0123456789ab") + 1
         with self.assertRaises(st.FormatError) as cm:
             st.parse_todo(text, "todo.md")
@@ -511,8 +550,9 @@ def assert_same_content(test, old, new, *, changed_items=(), changed_directions=
         b = new.contexts[num]
         for attr in ("background", "origin", "direction", "sources", "related"):
             test.assertEqual(getattr(a, attr), getattr(b, attr), f"c{num} {attr}")
-    # An old block with no text holds nothing and is dropped by the migration.
-    want = {s for s, d in old.directions.items() if d.situation} | set(added_directions)
+    # A block that holds nothing (an old one with no text) is dropped by the
+    # migration.
+    want = {s for s, d in old.directions.items() if not d.is_empty()} | set(added_directions)
     test.assertEqual(want, set(new.directions), "direction blocks")
     for slug in want - set(changed_directions) - set(added_directions):
         test.assertEqual(old.directions[slug].situation,
@@ -533,7 +573,7 @@ class DirectionGrammar(unittest.TestCase):
 
     def test_format_4_round_trips(self):
         text = st.render_todo(self.full())
-        self.assertIn("todo format=4 -->", text.split("\n")[1])
+        self.assertIn("todo format=5 -->", text.split("\n")[1])
         parsed = st.parse_todo(text)
         self.assertEqual(st.render_todo(parsed), text)
         d = parsed.directions["sitrep"]
@@ -638,7 +678,7 @@ class DirectionGrammar(unittest.TestCase):
         s4 = self.full()
         text4 = st.render_todo(s4)
         # Format-4 grammar under an older format= is refused, naming format 4.
-        self.refused(text4.replace("todo format=4", "todo format=3"),
+        self.refused(text4.replace("todo format=5", "todo format=3"),
                      "direction records need format=4")
         legacy = _store(_item(1))
         legacy.format = 3
@@ -673,23 +713,23 @@ class DirectionGrammar(unittest.TestCase):
         self.assertEqual(s.contexts[1].body_lines()[2], "- direction: x")
 
     def test_a_newer_format_is_not_damage(self):
-        text = st.empty_text("todo").replace("todo format=4", "todo format=5")
+        text = st.empty_text("todo").replace("todo format=5", "todo format=6")
         with self.assertRaises(st.NewerFormatError) as cm:
             st.parse_todo(text, "todo.md")
         self.assertIn("newer than this writer supports", str(cm.exception))
         self.assertIn("update this checkout", str(cm.exception))
-        self.assertEqual(st.newer_format(text), 5)
+        self.assertEqual(st.newer_format(text), 6)
         self.assertIsNone(st.newer_format(st.empty_text("todo")))
         self.assertIsNone(st.newer_format("garbage\nformat=9\n"))
         # ... or end its lines with CR LF: the question is what line 2 declares.
         for crlf in (text.replace("\n", "\r\n"), text.replace("\n", "\r")):
-            self.assertEqual(st.newer_format(crlf), 5)
+            self.assertEqual(st.newer_format(crlf), 6)
             with self.assertRaises(st.NewerFormatError):
                 st.parse_todo(crlf, "todo.md")
         self.assertIsNone(st.newer_format(st.empty_text("todo").replace("\n", "\r\n")))
         # A newer writer may reword its banner: still newer, not hand-edited.
         reworded = "<!-- some future banner -->\n" + text.split("\n", 1)[1]
-        self.assertEqual(st.newer_format(reworded), 5)
+        self.assertEqual(st.newer_format(reworded), 6)
         with self.assertRaises(st.NewerFormatError):
             st.parse_todo(reworded, "todo.md")
         self.assertIsNone(st.newer_format(None))
@@ -1025,7 +1065,8 @@ class Migration(unittest.TestCase):
         return before, live, backup, lines
 
     def test_every_older_fixture_keeps_its_content(self):
-        for name, fmt in (("store_v1", 1), ("store_v2", 2), ("store_v3", 3)):
+        for name, fmt in (("store_v1", 1), ("store_v2", 2), ("store_v3", 3),
+                          ("store_v4", 4)):
             with self.subTest(name):
                 before, live, backup, lines = self.upgrade(name)
                 old = st.parse_todo(before)
@@ -1035,7 +1076,7 @@ class Migration(unittest.TestCase):
                 self.assertTrue(any(c.direction for c in old.contexts.values()),
                                 "the fixture has direction keys to migrate")
                 new, bak = st.parse_todo(live), st.parse_todo(backup)
-                self.assertEqual((new.format, bak.format), (4, 4))
+                self.assertEqual((new.format, bak.format), (5, 5))
                 assert_same_content(self, old, new, changed_items=(4,))
                 self.assertEqual(new.items[4].title, "CI renamed")
                 assert_same_content(self, old, bak)
@@ -1066,6 +1107,14 @@ class Migration(unittest.TestCase):
                          "Harvest is next; refresh waits on it.")
         self.assertNotEqual(new.directions["sitrep"].rev, old.directions["sitrep"].rev)
         self.assertEqual(new.directions["board"].rev, old.directions["board"].rev)
+
+    def test_revs_that_exist_already_survive_the_upgrade(self):
+        before, live, backup, _ = self.upgrade("store_v4")
+        want = {slug: d.rev for slug, d in st.parse_todo(before).directions.items()}
+        self.assertTrue(all(want.values()))
+        for text in (live, backup):
+            self.assertEqual({slug: d.rev for slug, d in
+                              st.parse_todo(text).directions.items()}, want)
 
     def test_an_empty_legacy_block_is_dropped(self):
         s = _store(_item(1))

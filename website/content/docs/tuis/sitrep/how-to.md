@@ -78,9 +78,10 @@ For work that needs the agent, press a request key. The TUI types a one-line req
 - **T** — have the agent report on the trail this watch follows, and offer to refresh it.
 - **n** — ask the agent what to do now: which sitrep code to run next for the whole list, with the reason for each. When nothing is left to tidy, it goes on to say what to pick next.
 - **N** — ask the agent what to pick next.
+- **i** — decide how much the follow-up tasks of finished runs matter. The agent assesses the ones nobody has looked at, then asks you about one task at a time ([Deciding priorities]({{< relref "/docs/skills/aitask-sitrep" >}}#deciding-priorities)).
 - **D** — on the **Directions** tab or a direction's details, have the agent summarise that direction again (`>d <direction>`), or propose the directions (`>d`) when none is highlighted.
 
-The request keys are shown only while the agent is running, and only one request is delivered at a time. The agent handles a request exactly like typed input: it re-reads the list first and still asks you before it writes anything.
+The request keys are shown only while the agent is running, and only one request is delivered at a time. The agent handles a request exactly like typed input: it re-reads the list first and still asks you before it writes anything. Only its priority recommendations go into the list without a question; they change no task.
 
 The TUI types only into an agent that is idle with an empty input box (the *composer* its messages mention), and never while the agent is working, waiting for an answer to a dialog, holding text you started typing, or scrolled back in tmux copy mode. It shows "Sent to the sitrep agent" when the request was submitted. Anything else opens a panel that says what happened. Recover according to what it says:
 
@@ -92,7 +93,7 @@ The detailed list of results is in the [reference](../reference/#request-results
 
 ### How to Show One Kind of Item
 
-The row above the list has one tab per kind of item: **All**, **Triage** (the questions to triage or decide), **Tasks** (tasks to pick, push reminders and other actions), **Recovery** (crashed agents' tasks) and **Watches**. Each tab shows how many open items it has. The last tab, **Directions**, lists work directions instead of items; see [How to Follow Work Directions](#how-to-follow-work-directions). Press **→** and **←** to move between the tabs, or click one. A tab with nothing in it stays selectable and says so.
+The row above the list has one tab per kind of item: **All**, **Triage** (the questions to triage or decide, priority questions included), **Tasks** (tasks to pick, push reminders and other actions), **Recovery** (crashed agents' tasks) and **Watches**. Each tab shows how many open items it has. The last tab, **Directions**, lists work directions instead of items; see [How to Follow Work Directions](#how-to-follow-work-directions). Press **→** and **←** to move between the tabs, or click one. A tab with nothing in it stays selectable and says so.
 
 Inside a tab the list keeps its **Now** / **Next** / **Waiting** groups, **d** still shows the done and dismissed items of that kind, and the label filter applies on top of the tab. The status row then counts what the filter hides in this tab. On a narrow pane the tab labels get shorter, down to one character and the count. The full table is in the [reference](../reference/#tabs).
 

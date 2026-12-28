@@ -26,6 +26,7 @@ User-facing pages: `website/content/docs/workflows/sitrep.md`,
 | focused review | `ait sitrep focus <verb>` → `.aitask-scripts/aitask_sitrep.sh` | `lib/sitrep_focus.py` (stdlib; reuses `lib/frozen_sitrep.py`'s evidence and `lib/sitrep_harvest.py`'s writer route) | one frozen agent: resolve it, report its capture identity and harvest state, serve the whole capture in bounded chunks, keep passages, run its lease-bound harvest, record that the review is done |
 | processing status | (library only) | `lib/frozen_processing.py` | where one frozen agent stands: drop eligibility, harvest, review, triage, open decisions, finished or not, and the next action; read-only |
 | refresh | `.aitask-scripts/aitask_sitrep_refresh.sh` | `lib/sitrep_refresh.py`, `lib/sitrep_direction.py` | deterministic re-check of task, push, trail and recovery items, then the freshness of every direction (Part 1 only); `snapshot` and `recheck` for a direction proposal |
+| priority questions | `.aitask-scripts/aitask_priority.sh pending\|keep\|settle` | `lib/priority_pending.py` (on `lib/priority_assess.py`) | which follow-up tasks need a priority assessment, which assessments wait for the user, and whether each still holds (see *Priority questions*); no model call |
 | window + facts | `ait sitrep` → `.aitask-scripts/aitask_sitrep.sh` | `open`: `monitor/sitrep_open.py` → `monitor/monitor_core.py` `spawn_sitrep`; `root` / `triage`: `lib/sitrep_cli.py` (stdlib; lib/ never imports the monitor package) | opens the sitrep agent in its own window; read-only facts for the skill |
 | TUI | `ait sitrep tui` → `.aitask-scripts/aitask_sitrep_tui.sh` | `sitrep_tui/` (`sitrep_tui_app.py`, `_model`, `_widgets`, `_actions`, `_requests`, `_trails`); delivery in `monitor/agent_request_delivery.py` | the list's read views, the deterministic actions (harvest + refresh, dismiss, restore, pick, board / trails jumps, push command), the guarded requests into the agent |
 | agent | `/aitask-sitrep` | `.claude/skills/aitask-sitrep/SKILL.md.j2` | triage, situation text, trail reports, pick advice, answers from the sources, Q&A log; handles the requests the TUI types |
@@ -50,7 +51,7 @@ raw inputs of review cases (below), kept byte for byte; `cases/<hex>.txt` are
 the trusted review-case records. `baselines/<hex>.txt` are direction baseline
 snapshots (see *Directions*).
 
-`todo.md` is **format 4**. Formats 1 to 3 are still read, byte for byte, and
+`todo.md` is **format 5**. Formats 1 to 4 are still read, byte for byte, and
 the first write that changes such a file upgrades it. A checkout whose writer
 is older than the store's format reads the store as unusable and writes
 nothing (exit 4) until it is updated, and a monitor or sitrep TUI started
@@ -58,9 +59,9 @@ before the upgrade needs a restart. Two guards keep such a checkout's `restore`
 from rolling the store back:
 
 - The write that upgrades `todo.md` installs the previous generation,
-  re-rendered in format 4, as `todo.md.bak`, and keeps the original bytes as
+  re-rendered in format 5, as `todo.md.bak`, and keeps the original bytes as
   `recovered/todo.md.format<N>.<timestamp>.<pid>`. An older `restore` installs
-  any backup its own parser accepts, so no such backup may sit behind a format-4
+  any backup its own parser accepts, so no such backup may sit behind a format-5
   file.
 - `restore`, in both forms, refuses a live file whose format is newer than the
   writer supports. Such a file is not damaged; the checkout is the old one.
@@ -301,7 +302,8 @@ Reasons are written in the order of these tables.
 - The pass never fails the run. Its failure is one warning line and the item
   results stand.
 - Every run that reads the store also prints the number of pending items in no
-  direction, with or without directions.
+  direction, with or without directions. Priority questions are left out of that
+  number: they are not a line of work.
 
 The wire lines (`REFRESH_DIRECTION`, `REFRESH_DIRECTIONS`,
 `REFRESH_UNASSIGNED` and the direction warnings) are in the header of
@@ -852,6 +854,7 @@ How-text keys and the re-export the skill-parity test imports all come from it.
 | `w` | `>w <direction>` | the item is in a direction: its context names one, or it is a crash-recovery item (`recover:` ref), which belongs to the reserved `crashed-agents` direction (`sitrep_todo.item_direction`; a read-side mapping only, the detector still writes no direction, and an explicit context direction wins) |
 | `T` | `>tr c<N>` | `classify` → `watch` (a trail-checked watch) |
 | `n` | `>n` | store-wide (t2391; it took `n` from Pick advice) |
+| `i` | `>i` | store-wide |
 | `N` | `>p` | store-wide |
 | `D` | `>d <direction>`, or `>d` | the Directions tab or a direction's details: the highlighted direction, or the store-wide `>d` on the "in no direction" line and the empty state |
 | `v` | `>a <record id>` | the agent in a frozen view (below); or an item's details (`FROZEN_REQUESTS`), while they show a `Frozen` line, `frozen_verify` is wired and the item is a question (t2416_3) |
@@ -899,7 +902,8 @@ the registry resolved, `shared` included) differs from its class default is
 *remapped*. Only the changed defaults are settled:
 `CHANGED_DEFAULT_ACTIONS` (`MOVED_DEFAULT_ACTIONS` stays its alias), the
 defaults that were moved or introduced after users could save shortcuts --
-`request_what_now`, `request_pick_advice` and `request_frozen_review`. When one
+`request_what_now`, `request_pick_advice`, `request_frozen_review` and
+`request_priorities`. When one
 of them is not remapped and a remapped binding now holds its default key, it is
 removed from that key. It moves to the remapped binding's own default key when
 nothing is bound there any more (Textual's bindings count), else it is unbound.
@@ -1675,10 +1679,93 @@ module docstring is the contract.
   (`receipt_links_damaged`) therefore offer no recovery action; the text names
   `record <id> --force`.
 
-Known boundary: a deferred question about a follow-up task (such as which
-priority it should get) looks like any other open question, so it counts as an
-open decision about the session. `_attribute` is where an exemption belongs once
-such questions carry a mark of their own.
+A priority question (a `priority:` ref) is about a task, not about the session
+that created it. `_attribute` puts it under `tracked` before any other rule,
+whether the review marker names it, an item of the agent is related to it or its
+origin names the agent's task. So an agent can be finished and dropped while the
+priority questions of its follow-ups are still open.
+
+## Priority questions
+
+A finished run's follow-up tasks carry a priority that an agent guessed. The
+sitrep agent assesses them, and each assessment waits in the list as a question
+until the user decides. `lib/priority_pending.py` is the one owner of who is
+eligible and in which state; its module docstring is the contract.
+
+**Eligible** is an open task of this project that the harvest's own records show
+as created by a run (its completion banner, or a `Created:` line in the item's
+passage), or that an approved `>t` / `>a` review added. Left out are manual
+verification tasks, tasks with a confirmed priority, and tasks or questions the
+user dismissed. Whether the run was triaged, whether its frozen agent still
+exists and whether the task's own item is `done` play no part. For a dismissed one,
+`pending <id>` answers `SETTLED` with that reason, so a question dismissed while it
+was in a queue is left out. A task that a user names to `/aitask-priority` is assessed
+all the same.
+
+| State | Meaning | Who acts |
+|---|---|---|
+| `unassessed` | nobody has assessed it; there is no question | the agent |
+| `outdated` | its question rests on facts that changed, or is over 7 days old | the agent, again |
+| `waiting` | assessed and still valid | the user |
+| `settled` | confirmed, picked, folded, finished or a manual verification task by now; the next refresh or `settle` closes the question | nobody |
+| `unchecked` | something cannot be read; reported with the reason, never as zero work | |
+
+**The item.** `kind=question`, `derived=agent`, `group=next`,
+`ref=priority:t<N>[_<M>]`, one per task, reused when the task is assessed again.
+The ref needs format 5. `add` and `update` refuse it; the only writer verb that
+creates one is `priority-apply` (`--ref`, `--expect-rev absent|<rev>`, `--title`,
+the context on stdin: one atomic write), and only `aitask_priority.sh keep` calls
+it. `KEPT:c<N>|dismissed` means that the user's dismissal stands. The assessment
+itself is one retained passage (`priority question v1`, `key=value` lines) that
+the item's context points at. It holds everything a later conversation needs to
+ask: level, reason kinds, explanation, certainty, the other plausible levels, the
+comparison scope and time, what could not be checked, and the tasks that
+influenced it. What the task is about, its current level and its save token are
+read anew.
+
+**When it is decided.** The passage also holds a digest of `priority_changed_at`, a
+missing one included. Every framework write of the priority renews that field, so a
+confirmed priority closes the question only when the digest differs. With the same
+one, only the fields around it were edited: the question goes out of date, and `keep`
+accepts the new assessment although the priority reads confirmed. When the passage of
+such a question is damaged, nobody can tell which case it is: it reads `unchecked`
+(`decision_unknown`), refresh reports `unverified`, and it is neither closed nor asked.
+
+**When it goes out of date.** `facts` prints an `ASSESSED` token next to `SHOWN`:
+the `SHOWN` token plus a digest of `depends`. `keep` compares it before storing.
+It also compares each influencing task (`--named`) with the status, level and state
+(`verified`, `unverified`, `assumed`) that the agent was shown. A second confirmation
+of a level that was confirmed already is not noticed there. Later, `out_of_date` compares the token, the status, level and confirmation date of each
+influencing task, and the age. `SHOWN` alone does not
+cover `depends`, and the influencing tasks are in no token, so `save` would accept
+an answer to a question whose reasoning no longer holds. That is why
+`ask-and-save.md` checks every **stored** assessment with `pending <id>` directly
+before each question, whoever stored it and however recently. It is the one owner
+of that check, for sitrep and `/aitask-priority` alike.
+
+**Limit and order.** `pending --batch 10` takes the oldest first and alternates
+between `unassessed` and `outdated`; unused places go to the other kind, so neither
+starves the other. `pending --questions` gives one question per task: levels of
+disagreement, then uncertainty, then preference. (`order`, used by a standalone
+`/aitask-priority`, sorts the same way and then groups up to five clear cases.)
+
+**Refresh** (`check="priority"`): settled → `done` with the reason, otherwise
+`open` with an empty outcome or `out of date: <what changed>`. A task that cannot
+be read is `unverified` and nothing is written, as for recovery items. A stored
+assessment that cannot be used is out of date, so the task is assessed again: the
+passage is missing, its bytes do not match the fingerprint in its name, or it is
+about another task.
+Refresh creates no question.
+
+**Where it runs.** Assessing is model work, so it happens only in the sitrep
+agent's turn, by one shared procedure
+(`.claude/skills/aitask-sitrep/priority-questions.md`): at the end of `>t`, after
+the verdict of `>a`, and in `>i`, which also asks. Harvest and refresh make no
+model call.
+
+**For other surfaces.** Use `survey()`, or the `pending --summary` line, for any
+count or badge. Never derive eligibility or freshness again, never add the
+counts together, and show `SUMMARY_FAILED` as a failure.
 
 ## The agent never harvests itself
 
@@ -1934,7 +2021,7 @@ both at its start and on `r`. `list` exit 4 (store unusable) → it names the
 TUI's `R` and writes nothing until `list` reads again.
 
 - **Codes:** `>t [c<N>]`, `>w [<direction>]`, `>d [<direction>]`, `>q [c<N>]`,
-  `>tr [c<N>]`, `>p`, `>n`, `>c`, `>?`. A bare `>t` triages every open triage item as
+  `>tr [c<N>]`, `>p`, `>i`, `>n`, `>c`, `>?`. A bare `>t` triages every open triage item as
   one batch; `>t c<N>` only that item (it never reads, proposes for or closes
   another one). A bare `>w` / `>tr` covers every direction / trail watch. A bare
   `>d` proposes the whole set of directions; `>d <direction>` re-summarises one.
@@ -1946,7 +2033,12 @@ TUI's `R` and writes nothing until `list` reads again.
   `STALE:` means re-read and compare again, never retry blind. `dismiss` and
   `restore` are not the agent's: they are the TUI's `x` and `R`. Neither are
   `direction-freshness` and `retain-baseline`: the refresh writes the verdict,
-  and `aitask_sitrep_refresh.sh snapshot` retains the baseline.
+  and `aitask_sitrep_refresh.sh snapshot` retains the baseline. Priority questions
+  are written through `aitask_priority.sh keep` and `settle`. The one write outside
+  the list is `aitask_priority.sh save`, for a priority the user has just confirmed.
+- **Priorities (`>i`)** follow *Priority questions*. `>t` and `>a` end by
+  assessing the follow-ups of their runs and ask nothing; `>a` does it after its
+  verdict, which therefore never waits for it.
 - **Directions (`>d`)** follow *Saving a proposal*. One read (`list`,
   `directions`, `read todo` for the situation text, every member's context),
   then the trail evidence for EVERY task ref (`aitask_trail_gather.sh
@@ -2049,7 +2141,10 @@ TUI's `R` and writes nothing until `list` reads again.
   so a wave is never called new). **Clean** (every read succeeded, where
   `read todo`'s exit 0 with empty output is a success, as on a first launch;
   no freshness entry; no tier entry) is the only state in which it goes on
-  with `>p`. A `case list` that could not read the corpus prints
+  with `>p`. One more read, `aitask_priority.sh pending --summary`, gives an
+  optional `>i` line with the three counts apart, also when the list holds no
+  priority question yet. It is no tier, takes none of the five entries, and neither
+  its counts nor its failure keep the list from being clean. A `case list` that could not read the corpus prints
   `CASES_UNREADABLE:<what>|<error>` and exits 1 (`scan_cases_checked`; a
   missing `cases/` is still `NO_CASES`), and that is a failed read. The
   greet's Recommended next line is the first entry of the same procedure,
@@ -2115,7 +2210,8 @@ Every helper the skill calls is on the five code-agent allow-lists
 `aitask_sitrep_todo.sh`, `aitask_sitrep_harvest.sh`, `aitask_sitrep_refresh.sh`,
 `aitask_sitrep.sh`, plus the trail readers `aitask_artifact.sh`,
 `aitask_trail_gather.sh` and `aitask_trail.sh` (whose `--help` is the trail
-line protocol), and the picker's listing `aitask_ls.sh`. The skill
+line protocol), the picker's listing `aitask_ls.sh`, and `aitask_priority.sh`
+with `aitask_plain_words.sh` for the priority questions. The skill
 calls the refresh helper only for its two proposal reads, `snapshot` and
 `recheck`, never as a refresh run. `tests/test_sitrep_skill_contract.sh` checks
 that set, and that rule, against the rendered skill.
@@ -2124,12 +2220,13 @@ that set, and that rule, against the rendered skill.
 
 | Test | Covers |
 |---|---|
-| `tests/test_sitrep_todo.sh`, `tests/test_sitrep_todo_format.py` | writer, format, recovery; directions (the record grammar, each verb, baselines, the membership stamp, the upgrade from formats 1 to 3 and the mixed-version guards); Tests 18p and 18s of the `.sh`: the paired `direction-set --with-situation` (one write or none, with the old form pinned by a control) and the guarded `situation --expect-rev` (incl. the interleaving with another session's pair, and the unguarded control) |
+| `tests/test_sitrep_todo.sh`, `tests/test_sitrep_todo_format.py` | writer, format, recovery; directions (the record grammar, each verb, baselines, the membership stamp, the upgrade from formats 1 to 4 and the mixed-version guards); the `priority:` ref and `priority-apply` (Test 17d); Tests 18p and 18s of the `.sh`: the paired `direction-set --with-situation` (one write or none, with the old form pinned by a control) and the guarded `situation --expect-rev` (incl. the interleaving with another session's pair, and the unguarded control) |
 | `tests/test_sitrep_harvest.sh`, `tests/test_sitrep_harvest.py` | harvest, receipts (incl. the link lines and the legacy lock-free short-circuit / backfill), the drop/purge gates, the self-harvest skip; cases 22 and 23 of the `.sh`: next-sibling records end to end and the `next-sibling` verb |
 | `tests/test_sitrep_next_sibling.py`, `tests/test_task_siblings.py`, `tests/test_monitor_sibling_characterization.py` | next-sibling records: the evaluation rules, evidence, title fit, the git-order rule (incl. future-dated and diverged commits), the shared budget, attaching and renames, `related` ownership; the shared child scan and the picker-rule eligibility; the monitor's sibling values pinned byte for byte |
 | `tests/test_frozen_sitrep.py`, `tests/test_frozen_sitrep_pass.py`, `tests/test_monitor_frozen_sitrep_badge.py`, `tests/test_monitor_client_frozen_sitrep.py`, `tests/test_monitor_status_server.py` (`FrozenSitrepTests`), `tests/test_monitor_status_server_live.py` (`FrozenBadgeTests`), `tests/test_agent_freeze.py` (`DropLegacyReceiptRealHarvestTests`) | the frozen-agent badge: receipt shapes vs `capture_harvested`, every state, the publish gate's races, the coalesced background pass and its pause, instance binding, an unknown state; reconnects that must not see an old verdict, the same-stores rule, the badge through a real status server; the real Drop of a certified legacy receipt under a held harvest mutex |
 | `tests/test_sitrep_focus.py` | `ait sitrep focus` through the real CLI: resolution refusals, `show` shapes, chunked reads (reversible display, a finding inside a ~100 KB line read only through segment continuation), retain mapping and refusals, the bound harvest (a capture switched at the wrapper pause writes nothing, with a flagless pre-fix control; lease lost; timeout and SIGTERM/SIGHUP/SIGINT kill the whole group before the lease goes, with naive-runner and guard-only controls; coordinator SIGKILL stops later writes), completion, the capture kinds (empty without a receipt, unusable leftover receipts), gate parity with and without the ledger and marker, and the full `>a` sequence with an idempotent rerun |
 | `tests/test_frozen_processing.py` | the processing status on real records, receipts and stores: each field, the unknown reasons and their recovery, drop eligibility against `capture_harvested`, attribution (two agents with matching banners, related items with and without passage evidence), a missing `todo.md`, the next-action order, renamed and retyped links, receipt recovery against the real harvest, writes during the derivation and during a scan, the cache |
+| `tests/test_priority_pending.py` | priority questions through the real commands: eligibility per kind of evidence, the 10-per-pass queue, the order, each reason to go out of date with a control, the hand-over to another process, settling, refresh, and the skill texts' own commands. The frozen-agent case is in `tests/test_frozen_processing.py` |
 | `tests/test_sitrep_corpus.sh`, `tests/test_sitrep_corpus.py`, `tests/test_sitrep_corpus_fixtures.py` | the confidence check (every reason, per-occurrence pairing, negatives), legacy receipts, case files and provenance, faults, the replay / export loop, committed fixtures |
 | `tests/test_sitrep_crash.py`, `tests/test_sitrep_crash.sh` | the crash detector: the decision table per row (incl. the "unknown is not crashed" and other-host negative controls), the episode key, evidence extraction (phase, plan freshness, shared-tree attribution, overlaps), idempotence, the read-vs-dismiss race, end to end with real lock refs and real dead and live PIDs |
 | `tests/test_sitrep_refresh.sh`, `tests/test_sitrep_refresh.py`, `tests/test_monitor_sitrep_refresh.py` | refresh and its place in the maintenance pass; Tests 15 (recovery items), 16 (fairness under a stalled check, with a delete-the-ledger negative control), 23 (a real refresh under a maintenance claim) and 24 (a surviving writer keeps both claims) of the `.sh` |

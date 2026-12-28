@@ -220,7 +220,7 @@ class NextStep:
 DEFAULT_KEYS = {
     "k_pick": "p", "k_board": "b", "k_push": "P", "k_dismiss": "x",
     "k_refresh": "r", "k_triage": "t", "k_ask": "a", "k_trail": "T",
-    "k_directions": "D",
+    "k_directions": "D", "k_priority": "i",
 }
 
 #: classification key -> ("What to do" template, "How" template). Templates
@@ -239,6 +239,10 @@ NEXT_STEPS = {
         "Press  {k_ask}  to ask the sitrep agent about it "
         "( >q {cid} <your question or decision> ). When it is decided, press  "
         "{k_dismiss}  and give the decision as the reason."),
+    "priority": (
+        "Decide how much {ref} matters{outcome}",
+        "Press  {k_priority}  to go through the priority questions with the sitrep "
+        "agent ( >i )."),
     "pick": (
         "Pick {ref}{status}: {rest}",
         "Press  {k_pick}  to launch  /aitask-pick {pick_id}  in a new agent window, "
@@ -318,7 +322,7 @@ _XREF_RE = re.compile(r"^([^#\s]+)#([0-9]+(?:_[0-9]+)?)\Z")
 
 def refresh_checks(store: "st.TodoStore | None") -> dict:
     """``{item num: check}`` for the items refresh re-checks (task / push /
-    trail / recovery), from ``sitrep_refresh.select_targets`` -- the refresh's OWN rule,
+    trail / recovery / priority), from ``sitrep_refresh.select_targets`` -- the refresh's OWN rule,
     so the guidance never promises a check refresh does not make. A failure is
     ``{}``: every watch / unknown item then gets the manual guidance."""
     if store is None:
@@ -339,6 +343,8 @@ def classify(item: "st.Item", refresh_check: "str | None" = None) -> str:
     if item.state != "open":
         return "raw"
     if item.kind == "question":
+        if st.parse_priority_ref(item.ref or ""):
+            return "priority"
         # `>t` takes only a question the harvest wrote; one titled alike by the
         # agent is a decision like any other.
         if sitrep_cli.is_triage(item):
@@ -393,6 +399,9 @@ def _fields(item: "st.Item") -> dict:
         pick_id = recover_id
     elif xm:
         project, pick_id = xm.group(1), xm.group(2)
+    priority_id = st.parse_priority_ref(ref)
+    if priority_id:
+        ref = f"t{priority_id}"
     push = st.parse_push_ref(ref)
     if outcome.startswith("status:"):
         status = f" ({outcome})"          # the task's live status, verbatim
@@ -447,6 +456,7 @@ ITEM_TYPES = ("triage", "tasks", "recovery", "watches")
 #: classification key (every `NEXT_STEPS` key) -> item type or BY_KIND.
 CLASS_ITEM_TYPE = {
     "triage": "triage", "review": "triage", "decide": "triage",
+    "priority": "triage",
     "pick": "tasks", "pick_xref": "tasks", "pick_noref": "tasks",
     "push": "tasks", "do": "tasks",
     "recover": "recovery",

@@ -567,6 +567,19 @@ class NextStepTests(_Case, unittest.TestCase):
         self.assertEqual((decide.key, decide.what), ("decide", "Decide: Ship on Friday?"))
         self.assertIn(">q c900 ", decide.how)
         seen.add(decide.key)
+        priority = _item(ref="priority:t42_3", derived="agent",
+                         title="How much does t42_3 matter?",
+                         outcome="out of date: its priority changed")
+        step = model.next_step(priority)
+        self.assertEqual((step.key, step.what),
+                         ("priority", "Decide how much t42_3 matters — out of date: its "
+                                      "priority changed"))
+        self.assertIn("Press  i  to go through the priority questions", step.how)
+        self.assertIn("( >i )", step.how)
+        self.assertIn("Press  I ", model.next_step(priority, keys={"k_priority": "I"}).how)
+        self.assertEqual(model.item_type(priority), "triage")
+        self.assertIsNone(model.task_ref_id(priority), "it is no pick")
+        seen.add(step.key)
         for kw in ({"kind": "mystery"}, {"state": "weird"}):
             with self.subTest(raw=kw):
                 raw = model.next_step(_item(title="Odd", **kw))
@@ -1031,7 +1044,7 @@ class MainScreenTests(_AppCase):
             await self.assert_no_workers(app)
 
     async def test_a_store_with_direction_records_shows_situation_text_only(self):
-        # t2335_1: the store is format 4 and directions carry records. The
+        # t2335_1: directions carry records since format 4. The
         # Directions tab is a later task; until then the situation pane shows
         # the TEXT per direction and nothing of the record.
         def rev(slug):
@@ -1046,7 +1059,7 @@ class MainScreenTests(_AppCase):
                stdin=f"sitrep|{rev('sitrep')}\ntextless|{rev('textless')}\n")
         with open(os.path.join(self.store_dir, "todo.md"), encoding="utf-8") as fh:
             text = fh.read()
-        self.assertIn("todo format=4 -->", text)
+        self.assertIn("todo format=5 -->", text)
         self.assertIn("- title: Sitrep work\n- rank: 1\n", text)
         app = self.make_app()
         async with app.run_test(size=SIZE) as pilot:

@@ -786,17 +786,19 @@ strip_records() { sed -e '/^#### /s/ | rev=[0-9]*$//' -e '/^#### /{n;N;N;N;N;N;N
 # `update c4 --title ...` from that fixture.
 upgrade_checks() {
     local src="$FIXTURE/$1/todo.md" fmt="$2" kept
-    assert_eq "$1: line 2 is now format=4" "<!-- aitask-sitrep todo format=4 -->" "$(sed -n 2p "$S/todo.md")"
+    # Format 4 already has the records: nothing to strip before comparing.
+    strip() { if [ "$fmt" -lt 4 ]; then strip_records; else cat; fi; }
+    assert_eq "$1: line 2 is now format=5" "<!-- aitask-sitrep todo format=5 -->" "$(sed -n 2p "$S/todo.md")"
     assert_eq "$1: same items, contexts and situation text, bar the touched item" \
         "$(sed -e 2d -e '/^- c4 |/d' -e 's/^- theme: /- direction: /' "$src")" \
-        "$(sed -e 2d -e '/^- c4 |/d' "$S/todo.md" | strip_records)"
+        "$(sed -e 2d -e '/^- c4 |/d' "$S/todo.md" | strip)"
     assert_eq "$1: the upgraded todo.md verifies" "VERIFIED:todo" "$(python3 "$CORE" verify todo "$S/todo.md")"
     # Mixed versions: no older-format backup is left behind the format-4 file.
-    assert_eq "$1: the backup is format=4 too" "<!-- aitask-sitrep todo format=4 -->" "$(sed -n 2p "$S/todo.md.bak")"
+    assert_eq "$1: the backup is format=5 too" "<!-- aitask-sitrep todo format=5 -->" "$(sed -n 2p "$S/todo.md.bak")"
     assert_eq "$1: the backup verifies" "VERIFIED:todo" "$(python3 "$CORE" verify todo "$S/todo.md.bak")"
     assert_eq "$1: the backup is the PREVIOUS generation, same content" \
         "$(sed -e 2d -e 's/^- theme: /- direction: /' "$src")" \
-        "$(sed -e 2d "$S/todo.md.bak" | strip_records)"
+        "$(sed -e 2d "$S/todo.md.bak" | strip)"
     kept="$(ls "$S/recovered" 2>/dev/null | grep "^todo\.md\.format$fmt\." | head -n1)"
     assert_contains "$1: the pre-upgrade bytes are kept under recovered/" "todo.md.format$fmt." "$kept"
     assert_eq "$1: ... byte-identical" "$(cat "$src")" "$(cat "$S/recovered/$kept" 2>/dev/null)"
@@ -823,7 +825,7 @@ run - update c2 --title "$title"
 assert_eq "a no-op update on the fixture succeeds" "0" "$RC"
 assert_eq "... and leaves todo.md byte-identical" "$(cat "$FIXTURE/store/todo.md")" "$(cat "$S/todo.md")"
 assert_eq "the fixture qa.md parses" "VERIFIED:qa" "$(python3 "$CORE" verify qa "$S/qa.md")"
-assert_contains "the fixture is todo format 4" "format=4" "$(sed -n 2p "$S/todo.md")"
+assert_contains "the fixture is todo format 5" "format=5" "$(sed -n 2p "$S/todo.md")"
 run - directions
 assert_eq "directions on the fixture" "$(cat "$FIXTURE/expected_directions.txt")" "$OUT"
 run - directions crashed-agents
@@ -871,7 +873,7 @@ done
 assert_eq "... and nothing was written" "$before" "$(cat "$S/todo.md")"
 
 # =============================================================================
-echo "=== Test 16d: a format=2 store is read as-is and upgraded to 4 by its first changing write ==="
+echo "=== Test 16d: a format=2 store is read as-is and upgraded by its first changing write ==="
 reset_store
 mkdir -p "$S"
 cp -R "$FIXTURE/store_v2/." "$S/"
@@ -903,7 +905,7 @@ assert_eq "a v2 file with an incarnation origin -> exit 4" "4" "$RC"
 assert_contains "... naming the format it needs" "incarnation origin key needs format=3" "$ERR"
 
 # =============================================================================
-echo "=== Test 16e: a format=3 store is read as-is and upgraded to 4 by its first changing write ==="
+echo "=== Test 16e: a format=3 store is read as-is and upgraded by its first changing write ==="
 reset_store
 mkdir -p "$S"
 cp -R "$FIXTURE/store_v3/." "$S/"
@@ -942,8 +944,32 @@ mkdir -p "$S"
 cp -R "$FIXTURE/store/." "$S/"
 sed -i '0,/^- direction: sitrep$/s//- theme: sitrep/' "$S/todo.md"
 run - list
-assert_eq "a v4 file with the old key -> exit 4" "4" "$RC"
+assert_eq "a v5 file with the old key -> exit 4" "4" "$RC"
 assert_contains "... as an unknown key" "unknown context key 'theme'" "$ERR"
+
+# =============================================================================
+echo "=== Test 16e4: a format=4 store is read as-is and upgraded by its first changing write ==="
+reset_store
+mkdir -p "$S"
+cp -R "$FIXTURE/store_v4/." "$S/"
+run - read
+assert_eq "read returns the v4 fixture byte-identical" "$(cat "$FIXTURE/store_v4/todo.md")" "$OUT"
+run - list --machine
+assert_eq "list --machine on the v4 fixture" "$(cat "$FIXTURE/expected_list_v4.txt")" "$OUT"
+title="$(sed -n 's/^ITEM:c2|\([^|]*|\)\{8\}//p' "$FIXTURE/expected_list_v4.txt")"
+run - update c2 --title "$title"
+assert_eq "a no-op update on the v4 fixture succeeds" "0" "$RC"
+assert_eq "... and leaves the v4 todo.md byte-identical (still format=4)" \
+    "$(cat "$FIXTURE/store_v4/todo.md")" "$(cat "$S/todo.md")"
+run - update c4 --title "CI on the sitrep branch (renamed)"
+assert_eq "a changing update on the v4 fixture succeeds" "0" "$RC"
+upgrade_checks store_v4 4
+# Format-5 grammar under format=4 is refused (exit 4), never read loosely.
+cp "$FIXTURE/store/todo.md" "$S/todo.md"
+sed -i '2s/format=5/format=4/' "$S/todo.md"
+run - list
+assert_eq "a v4 file with a priority: ref -> exit 4" "4" "$RC"
+assert_contains "... naming the format it needs" "priority refs need format=5" "$ERR"
 
 # =============================================================================
 echo "=== Test 16f: mixed versions -- a killed upgrade, and a file from a NEWER writer ==="
@@ -955,7 +981,7 @@ park_and_kill write:after_backup "$TMP/sit.in" situation sitrep
 assert_eq "the upgrading write parked after the backup" "write:after_backup" "$KILLED_AT"
 assert_eq "killed there -> todo.md is still the format=3 generation" \
     "$(cat "$FIXTURE/store_v3/todo.md")" "$(cat "$S/todo.md")"
-assert_eq "... and the backup already is format=4" "<!-- aitask-sitrep todo format=4 -->" "$(sed -n 2p "$S/todo.md.bak")"
+assert_eq "... and the backup already is format=5" "<!-- aitask-sitrep todo format=5 -->" "$(sed -n 2p "$S/todo.md.bak")"
 assert_eq "... holding the same content" \
     "$(sed -e 2d -e 's/^- theme: /- direction: /' "$FIXTURE/store_v3/todo.md")" \
     "$(sed -e 2d "$S/todo.md.bak" | strip_records)"
@@ -963,11 +989,11 @@ run - list --machine
 assert_eq "the next read works" "$(cat "$FIXTURE/expected_list_v3.txt")" "$OUT"
 run "Rewritten." situation sitrep
 assert_eq "the next write completes the upgrade" "SITUATION:sitrep|set" "$OUT"
-assert_eq "... to format=4" "<!-- aitask-sitrep todo format=4 -->" "$(sed -n 2p "$S/todo.md")"
+assert_eq "... to format=5" "<!-- aitask-sitrep todo format=5 -->" "$(sed -n 2p "$S/todo.md")"
 assert_eq "... and the store verifies" "VERIFIED:todo" "$(python3 "$CORE" verify todo "$S/todo.md")"
 # This writer is the OLD one for the next format: it must not restore over it.
 run - add --kind task --title "second generation"
-sed -i '2s/format=4/format=5/' "$S/todo.md"
+sed -i '2s/format=5/format=6/' "$S/todo.md"
 live="$(cat "$S/todo.md")"; bak="$(cat "$S/todo.md.bak")"
 assert_eq "(the backup is a valid generation)" "VERIFIED:todo" "$(python3 "$CORE" verify todo "$S/todo.md.bak")"
 for form in "restore todo" "restore todo --if-damaged"; do
@@ -996,7 +1022,7 @@ assert_eq "... todo.md untouched" "$live" "$(cat "$S/todo.md")"
 run - list
 assert_eq "a read of a newer-format file -> exit 4" "4" "$RC"
 # Negative control: a DAMAGED file (not a newer one) is still restored.
-sed -i '2s/format=5/format=x/' "$S/todo.md"
+sed -i '2s/format=6/format=x/' "$S/todo.md"
 run - restore todo --if-damaged
 assert_contains "a damaged file is restored as before" "RESTORED:todo.md|recovered/" "$OUT"
 
@@ -1196,6 +1222,73 @@ assert_eq "killed after the backup -> todo.md is the old generation" "$(cat "$TM
 ra "$(rctx t80 $B)" recover:t80 "$r" $B open "crashed again"
 assert_contains "the next writer reopens it" "REOPENED:c1|" "$OUT"
 assert_eq "... with the new incarnation" "$B" "$(ctx_inc c1)"
+
+# =============================================================================
+echo "=== Test 17d: priority-apply ==="
+reset_store
+pa() {   # pa <context text or -> <ref> <expect-rev> <title>
+    run "$1" priority-apply --ref "$2" --expect-rev "$3" --title "$4" --context-file -
+}
+pctx() { printf -- '- background: pending question %s\n- origin: task=t40 date=2026-11-01\n' "${1:-one}"; }
+pa "$(pctx)" priority:t42 absent "How much t42 matters"
+assert_eq "absent + title + context -> ADDED" "ADDED:c1|1" "$OUT"
+assert_contains "the item shape is fixed" \
+    "kind=question | state=open | group=next | checked_at=2026-11-01T10:00:00Z | ref=priority:t42 | derived=agent | outcome= | How much t42 matters" "$(item_line c1)"
+pa "$(pctx)" priority:t42 absent "How much t42 matters"
+assert_eq "absent but the ref exists -> STALE with its rev" "STALE:c1|1" "$OUT"
+pa "$(pctx)" priority:t42 7 "x"
+assert_eq "a wrong rev -> STALE" "STALE:c1|1" "$OUT"
+pa "$(pctx)" priority:t99 7 "x"
+assert_eq "a rev but no owner -> ABSENT" "ABSENT:priority:t99" "$OUT"
+before="$(cat "$S/todo.md")"
+pa "$(pctx)" priority:t42 1 "How much t42 matters"
+assert_eq "the same content again -> UNCHANGED" "UNCHANGED:c1|1" "$OUT"
+assert_eq "... nothing written" "$before" "$(cat "$S/todo.md")"
+run - set-state c1 open --outcome "out of date: priority"
+pa "$(pctx two)" priority:t42 "$(rev_of c1)" "How much t42 matters now"
+assert_contains "a new assessment -> APPLIED" "APPLIED:c1|" "$OUT"
+assert_contains "... clears the outcome" "| outcome= | How much t42 matters now" "$(item_line c1)"
+run - context c1
+assert_contains "... and replaces the context" "pending question two" "$OUT"
+run - set-state c1 done --outcome "decided"
+pa "$(pctx three)" priority:t42 "$(rev_of c1)" "How much t42 matters"
+assert_contains "a done question is reopened" "REOPENED:c1|" "$OUT"
+assert_contains "... as open" "state=open" "$(item_line c1)"
+printf 'c1|%s|board\n' "$(rev_of c1)" > "$TMP/assign.in"
+run "$(cat "$TMP/assign.in")" direction-assign --batch
+pa "$(pctx four)" priority:t42 "$(rev_of c1)" "How much t42 matters"
+run - context c1
+assert_contains "the user's own direction survives a new assessment" "- direction: board" "$OUT"
+run - dismiss c1 --outcome "user: not now"
+before="$(cat "$S/todo.md")"
+pa "$(pctx five)" priority:t42 "$(rev_of c1)" "x"
+assert_eq "a dismissed question stays dismissed" "KEPT:c1|dismissed" "$OUT"
+assert_eq "... nothing written" "$before" "$(cat "$S/todo.md")"
+run - restore todo --if-damaged
+for bad in t42 recover:t42 priority:42 priority:T42 "priority:aitasks#42"; do
+    pa "$(pctx)" "$bad" absent "x"
+    assert_eq "ref '$bad' -> exit 2" "2" "$RC"
+done
+run - priority-apply --ref priority:t50 --expect-rev absent --title "x"
+assert_eq "no context -> exit 2" "2" "$RC"
+# Only priority-apply writes these items.
+run - add --kind question --title x --ref priority:t51
+assert_eq "add refuses a priority: ref -> exit 2" "2" "$RC"
+assert_contains "... naming the verb" "priority-apply" "$ERR"
+run - add --kind question --title "plain question"
+run - update c2 --ref priority:t51
+assert_eq "update cannot set a priority: ref -> exit 2" "2" "$RC"
+run - update c1 --ref t42
+assert_eq "update cannot change it -> exit 2" "2" "$RC"
+run - update c1 --kind task
+assert_eq "update cannot re-kind it -> exit 2" "2" "$RC"
+run "$(pctx)" update c1 --context-file -
+assert_eq "update cannot replace its context -> exit 2" "2" "$RC"
+run "$(pctx)" upsert-context c1
+assert_eq "upsert-context cannot either -> exit 2" "2" "$RC"
+pa "$(pctx)" priority:t60 absent "How much t60 matters"
+run - directions
+assert_contains "priority questions are not listed as unassigned" "UNASSIGNED:1|c2" "$OUT"
 
 # =============================================================================
 echo "=== Test 18: direction-set ==="

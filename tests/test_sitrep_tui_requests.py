@@ -160,6 +160,8 @@ class BuildRequestTests(unittest.TestCase):
         self.assertEqual(reqs.build_request(by["request_trail_refresh"], it), ">tr c12")
         self.assertEqual(reqs.build_request(by["request_pick_advice"]), ">p")
         self.assertEqual(reqs.build_request(by["request_what_now"]), ">n")
+        self.assertEqual((by["request_priorities"].key,
+                          reqs.build_request(by["request_priorities"])), ("i", ">i"))
         self.assertEqual((by["request_what_now"].key, by["request_pick_advice"].key),
                          ("n", "N"), "t2391: What now took n; Pick advice moved to N")
         self.assertEqual(reqs.build_request(by["request_ask"], it, text="  why   {x}?  "),
@@ -284,11 +286,13 @@ class BindingTests(_ReqCase):
                     self.assertEqual(tuple(self.shown(app, a) for a in self.ITEM_ACTIONS), want)
                     self.assertTrue(self.shown(app, "request_pick_advice"))
                     self.assertTrue(self.shown(app, "request_what_now"))
+                    self.assertTrue(self.shown(app, "request_priorities"))
                 with self.subTest(item=name, where="details"):
                     await self.open_details(app, pilot, num)
                     self.assertEqual(tuple(self.shown(app, a) for a in self.ITEM_ACTIONS), want)
                     self.assertTrue(self.shown(app, "request_pick_advice"))
                     self.assertTrue(self.shown(app, "request_what_now"))
+                    self.assertTrue(self.shown(app, "request_priorities"))
                     await pilot.press("escape")
                     await pilot.pause()
             with self.subTest(where="review frozen: details with a source only"):
@@ -506,6 +510,7 @@ class DirectionRequestTests(_DirReqCase):
             self.assertTrue(self.shown(app, "request_directions"), "direction details")
             self.assertTrue(self.shown(app, "request_pick_advice"), ">p is store-wide")
             self.assertTrue(self.shown(app, "request_what_now"), ">n is store-wide")
+            self.assertTrue(self.shown(app, "request_priorities"), ">i is store-wide")
             for action in reqs.ITEM_REQUESTS:
                 self.assertFalse(self.shown(app, action), action)
             self.assertIs(app.screen, screen)
@@ -906,6 +911,21 @@ class SavedShortcutTests(_ReqCase):
             self.assertEqual(app._displaced, {})
             await self.press_sends(app, pilot, "n", ">n")
             await self.press_sends(app, pilot, "N", ">p")
+            await self.press_sends(app, pilot, "i", ">i")
+
+    async def test_a_shortcut_saved_on_i_keeps_its_key(self):
+        app = self.make_app_with({"sitrep_tui": {"toggle_situation": "i"}})
+        async with app.run_test(size=SIZE) as pilot:
+            await self.started(app, pilot)
+            self.assertEqual(self.actions_on(app, "i"), ["toggle_situation"])
+            moved = app.key_for("request_priorities")
+            self.assertEqual(app._displaced, {"request_priorities": moved})
+            self.assertNotEqual(moved, "i")
+            shown = app._show_situation
+            await pilot.press("i")
+            await pilot.pause()
+            self.assertEqual(app._show_situation, not shown)
+            await self.press_sends(app, pilot, moved, ">i")
 
     async def test_saved_pick_advice_on_n_swaps(self):
         app = self.make_app_with({"sitrep_tui": {"request_pick_advice": "n"}})

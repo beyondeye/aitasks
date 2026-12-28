@@ -33,11 +33,11 @@
 # banner and the parser is strict: a hand-edited file is refused (exit 4) until
 # `restore` puts the last good generation back. The consumer contract is the
 # golden store in tests/fixtures/sitrep/ -- a format change edits that fixture
-# and bumps `format=`. todo.md is format 4: format 2 adds the
+# and bumps `format=`. todo.md is format 5: format 2 adds the
 # `push:<branch>@<sha>` ref (t2175_3), format 3 the `recover:t<N>[_<M>]` ref and
 # the `incarnation` origin key (t2299_1), format 4 the direction records and the
-# `direction` context key, which formats 1-3 spell `theme` (t2335_1). Older
-# files are read and upgraded by their first changing write; one holding a newer
+# `direction` context key, which formats 1-3 spell `theme` (t2335_1), format 5
+# the `priority:t<N>[_<M>]` ref. Older files are read and upgraded by their first changing write; one holding a newer
 # ref, key or heading is refused.
 #
 # MIXED VERSIONS. A checkout older than a store's format fails closed on it
@@ -117,20 +117,22 @@
 # Verbs (ids are c<N> or <N>; stdin text never contains NUL):
 #   Refs: t<N>[_<M>] (task), <project>#<N>[_<M>] (cross-repo task),
 #   push:<branch>@<sha> (push reminder; branch in a shell-safe subset of git's
-#   ref grammar, sha 7-40 hex, stored lowercase) or recover:t<N>[_<M>] (a
-#   crash-recovery item, kind=task, written ONLY by recovery-apply).
+#   ref grammar, sha 7-40 hex, stored lowercase), recover:t<N>[_<M>] (a
+#   crash-recovery item, kind=task, written ONLY by recovery-apply) or
+#   priority:t<N>[_<M>] (a pending priority question, kind=question, written
+#   ONLY by priority-apply).
 #   add --kind K --title T [--ref R] [--group now|next|waiting]
 #       [--state open|unknown] [--derived script|agent] [--checked-at TS|now|never]
 #       [--context-file -]          ADDED:c<N> | EXISTS:c<N> (a non-empty ref
 #                                   already present in ANY state: nothing written);
-#                                   a recover: ref is exit 2
+#                                   a recover: or priority: ref is exit 2
 #   update <id> [--title T] [--group G] [--ref R] [--kind K] [--expect-rev N]
 #       [--context-file -]          UPDATED:c<N>|<rev> | STALE:c<N>|<rev>; the item
 #                                   fields and the context change in ONE write with
 #                                   ONE fresh rev (nothing changed: same rev, no
 #                                   write); setting, changing or re-kinding a
-#                                   recover: ref, or a context on a recover: item,
-#                                   is exit 2
+#                                   recover: or priority: ref, or a context on
+#                                   such an item, is exit 2
 #   recovery-apply --ref recover:t<N>[_<M>] --expect-rev absent|<rev>
 #       --incarnation <12 hex> --state open|unknown|done --outcome T
 #       --checked-at TS|now [--title T] [--group G] [--context-file -]
@@ -152,6 +154,14 @@
 #                                   no context is exit 2, so a dismissal is never
 #                                   re-scoped to an episode whose evidence was not
 #                                   written
+#   priority-apply --ref priority:t<N>[_<M>] --expect-rev absent|<rev> --title T
+#       --context-file -            one atomic write of a pending priority question
+#                                   (always state=open, group=next, derived=agent,
+#                                   outcome empty): ADDED:c<N>|<rev> (absent) |
+#                                   APPLIED:c<N>|<rev> | UNCHANGED:c<N>|<rev> |
+#                                   REOPENED:c<N>|<rev> (it was done) |
+#                                   KEPT:c<N>|dismissed | STALE:c<N>|<rev> |
+#                                   ABSENT:<ref>. Closing one is a set-state
 #   set-state <id> <state> [--checked-at TS|now] [--outcome T] [--expect-rev N]
 #                                   STATE:c<N>|<state>|<rev> | STALE:c<N>|<rev>
 #   set-state --batch               stdin: <id>|<rev>|<state>|<checked_at>|<outcome>
@@ -173,7 +183,8 @@
 #   upsert-context <id> [--expect-rev N]
 #                                   stdin -> CONTEXT:c<N>|created|replaced|unchanged
 #                                   | STALE:c<N>|<rev>; on a recover: item the
-#                                   entry must keep the recorded incarnation, and
+#                                   entry must keep the recorded incarnation, a
+#                                   priority: item takes none here, and
 #                                   no entry may name the reserved direction
 #                                   crashed-agents (each exit 2)
 #   directions [<direction>]        per direction (ranked ones by rank, then the
@@ -188,7 +199,8 @@
 #                                   DIRECTION_MEMBER:<slug>|c<N>|<state>|<kind>|<ref>
 #                                   full listing only: NO_DIRECTIONS when none, and
 #                                   a last line UNASSIGNED:<n>|c1,c2 (items in state
-#                                   open or unknown that are in no direction);
+#                                   open or unknown that are in no direction;
+#                                   priority: items are never listed there);
 #                                   an unknown <direction> is NOT_FOUND:<slug>, exit 2
 #   direction-assign --batch        stdin: <id>|<rev>|<direction or -> per line;
 #                                   changes ONLY the context's direction key, all
@@ -341,6 +353,8 @@ Usage: aitask_sitrep_todo.sh add --kind K --title T [--ref R] [--group G] [--sta
        aitask_sitrep_todo.sh recovery-apply --ref recover:t<N> --expect-rev absent|<rev>
                                  --incarnation <12hex> --state S --outcome T --checked-at TS
                                  [--title T] [--group G] [--context-file -]
+       aitask_sitrep_todo.sh priority-apply --ref priority:t<N> --expect-rev absent|<rev>
+                                 --title T --context-file -
        aitask_sitrep_todo.sh set-state <id> <state> [--checked-at TS] [--outcome T] [--expect-rev N]
        aitask_sitrep_todo.sh set-state --batch        (lines on stdin)
        aitask_sitrep_todo.sh dismiss <id> [--outcome T] [--expect-rev N]
@@ -703,6 +717,28 @@ cmd_recovery_apply() {
     mutate todo recovery-apply "${args[@]}"
 }
 
+cmd_priority_apply() {
+    local args=() ctx=false
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --ref|--expect-rev|--title)
+                [ $# -ge 2 ] || err_usage "$1 requires a value"
+                args+=("$1" "$2"); shift 2 ;;
+            --context-file)
+                [ $# -ge 2 ] || err_usage "--context-file requires a value"
+                [[ "$2" == "-" ]] || err_usage "--context-file takes '-' (the entry on stdin)"
+                ctx=true; shift 2 ;;
+            *) usage ;;
+        esac
+    done
+    if [[ "$ctx" == true ]]; then
+        read_stdin
+        args+=(--input -)
+    fi
+    precheck priority-apply "${args[@]}"
+    mutate todo priority-apply "${args[@]}"
+}
+
 _state_opts() {
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -1062,6 +1098,7 @@ main() {
         add)            cmd_add "$@" ;;
         update)         cmd_update "$@" ;;
         recovery-apply) cmd_recovery_apply "$@" ;;
+        priority-apply) cmd_priority_apply "$@" ;;
         set-state)      cmd_set_state "$@" ;;
         dismiss)        cmd_dismiss "$@" ;;
         situation)      cmd_situation "$@" ;;

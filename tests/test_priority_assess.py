@@ -922,6 +922,32 @@ class SkillFileTests(unittest.TestCase):
         everything = "".join(self.text(name) for name in self.FILES)
         self.assertEqual([], sorted(k for k in keys if f"`{k}:" not in everything))
 
+    def test_the_last_check_before_a_question_covers_every_stored_assessment(self):
+        ask = " ".join(self.text("ask-and-save.md").split())
+        check = ask[ask.index("**First check that a stored assessment still holds.**"):]
+        # It stands before the three kinds of question, so it applies to each of them.
+        for kind in ("**One task (`ask`).**", "**Several you are sure about (`batch`).**",
+                     "**Something only the user knows (`user`).**"):
+            self.assertIn(kind, check)
+        rule = check[:check.index("Ask with `AskUserQuestion`")]
+        for part in ("directly before you show a question, every question, whichever kind",
+                     "each task in it that has a **stored** assessment",
+                     "Only that it is stored counts, not when or by whom",
+                     "a minute ago in this conversation is checked like any other",
+                     "aitask_priority.sh pending <id>", "`WAITING:` → it holds",
+                     "leave the task out", "Assess it again with `assess.md`",
+                     "the question you had prepared is void",
+                     "never stored needs no check"):
+            self.assertIn(part, rule)
+        # One owner: sitrep's text sends its agent here and keeps no copy.
+        sitrep = SKILL.parent / "aitask-sitrep"
+        for name in ("SKILL.md.j2", "priority-questions.md"):
+            text = " ".join((sitrep / name).read_text(encoding="utf-8").split())
+            self.assertNotIn("still holds", text)
+            self.assertNotIn("OUTDATED:", text)
+        self.assertIn("**When the caller gives an order**, skip `order`: ask one question "
+                      "per task", ask)
+
     def test_another_skill_gets_both_procedures_unchanged_and_nothing_of_the_shadow(self):
         with tempfile.TemporaryDirectory(prefix="ait_priority_") as tmp:
             root = Path(tmp).resolve()

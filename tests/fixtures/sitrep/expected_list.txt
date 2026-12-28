@@ -6,3 +6,4 @@ ITEM:c5|7|task|dismissed|next|2026-11-01T09:31:00Z|t2180|script|user: duplicate 
 ITEM:c6|8|action|open|now|never|push:main@1a2b3c4d5e6f|agent||Push main
 ITEM:c7|12|task|open|now|2026-11-15T12:00:00Z|recover:t42|script|crashed · plan approved|t42 crashed while implementing
 ITEM:c8|11|task|dismissed|next|2026-11-15T12:00:00Z|recover:t43|script|user: not worth resuming|t43 crashed while planning
+ITEM:c9|20|question|open|next|2026-12-01T10:00:00Z|priority:t2181|agent||How much t2181 matters: recommended high

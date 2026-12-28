@@ -7,7 +7,7 @@ maturity: [experimental]
 depth: [intermediate]
 ---
 
-The steward of the repository's one persisted todo list. It turns finished agents' closing notes into action and watch items, groups the items into ranked [work directions]({{< relref "/docs/workflows/sitrep" >}}#work-directions-and-implementation-trails), writes the situation text, reports trails, advises how to resume [crashed agents' work]({{< relref "/docs/workflows/sitrep" >}}#crashed-agents), and answers questions from the sources the items point at. Collecting wrap-ups, re-checking the list, dismissing and restoring are done by the [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) in the pane below it. It is **advisory-only**: it changes only its own list, through the list's locked writer, and never picks, pushes, commits, edits code or types into another pane. For the workflow, see [Sitrep]({{< relref "/docs/workflows/sitrep" >}}).
+The steward of the repository's one persisted todo list. It turns finished agents' closing notes into action and watch items, groups the items into ranked [work directions]({{< relref "/docs/workflows/sitrep" >}}#work-directions-and-implementation-trails), writes the situation text, reports trails, advises how to resume [crashed agents' work]({{< relref "/docs/workflows/sitrep" >}}#crashed-agents), and answers questions from the sources the items point at. Collecting wrap-ups, re-checking the list, dismissing and restoring are done by the [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) in the pane below it. It is **advisory-only**: it changes only its own list, through the list's locked writer, and never picks, pushes, commits, edits code or types into another pane. The one exception is a task's priority, which it saves and commits once you have confirmed it ([Deciding priorities](#deciding-priorities)). For the workflow, see [Sitrep]({{< relref "/docs/workflows/sitrep" >}}).
 
 **Usage:**
 ```
@@ -36,7 +36,8 @@ No arguments; text after the command is your first request. You normally do not 
 | `>tr [c<N>]` | **Trails** — progress of watched trails, or of one watch; offers `/aitask-trail --refresh` for a stale one |
 | `>p` | **What to pick** — first the order to resume crashed work in, from each item's evidence, and the stale locks and orphans to clean up; then the next step of the highest-ranked direction that has a task `ait ls` lists as Ready and no trail reports as blocked; then relates `/aitask-backlog-roadmap --show` to the Pick now items |
 | `>ns <t<N>\|c<N>>` | **Next sibling** — re-check a parent's [next-sibling item]({{< relref "/docs/workflows/sitrep" >}}#keeping-the-list) now: its children and their blockers, under the same dependency rules as the picker. It updates the same item with the recommendation, or "none available", and a fresh time. An item it cannot check fully keeps its earlier recommendation. It never picks the task |
-| `>n` | **What to do now** — a short ranked list of the sitrep codes to run next for the whole list, each with its reason from the evidence. The order is fixed: anything unverified or not re-checked for over an hour first (re-check with the TUI's Refresh, or `>q c<N>` for an item the re-check cannot verify), then crashed work, triage, directions, situation text, and trails. It runs none of them. When nothing is left to do, it goes straight on to `>p` |
+| `>i` | **Priorities** — decide how much the follow-up tasks of finished runs matter. The agent assesses the ones nobody has looked at, then asks you about one task at a time. See [Deciding priorities](#deciding-priorities) |
+| `>n` | **What to do now** — a short ranked list of the sitrep codes to run next for the whole list, each with its reason from the evidence. The order is fixed: anything unverified or not re-checked for over an hour first (re-check with the TUI's Refresh, or `>q c<N>` for an item the re-check cannot verify), then crashed work, triage, directions, situation text, and trails. It runs none of them. When nothing is left to do, it goes straight on to `>p`. When follow-up tasks need a priority, it adds one optional line for `>i` |
 | `>c` | **Unparsed-output cases** — lists the kept cases and their review state; replays one against the current parser (writes items only on your yes) |
 | `>?` | **Menu** |
 
@@ -61,9 +62,22 @@ You can always ask in your own words instead.
 
 A second `>a` of the same output does not read it again: the review is recorded, so it only rewrites direction text that is still owed, then gives the verdict, in which what a drop would lose stays unverified. A review that was not recorded (declined, stopped, or a failed write) continues from the findings it saved instead of starting over: the parts already saved are not read again, and items that already landed are found instead of written twice. If the output changes while `>a` runs, for example because the agent was restored and frozen again, it stops and starts over; items already written stay.
 
+## Deciding priorities
+
+A finished run often leaves follow-up tasks, with a priority that an agent guessed. `>i` replaces those guesses with your decisions, in two steps:
+
+- **Assessing** is the agent's part. It reads a task and the project around it, recommends a priority with its reasons, and keeps the result as a question in the list. No task changes. It does this at the end of `>t` and `>a` for the runs they handled, and in `>i`, for up to 10 tasks at a time.
+- **Deciding** is yours. `>i` asks about one task at a time, the biggest difference between the current and the recommended priority first. Your answer is saved in the task at once, in a commit that holds only that task. Skip a question to keep it for later, or dismiss it in the sitrep TUI (**`x`** by default) if you never want to be asked about that task. You can stop at any question.
+
+The agent always reports three numbers separately: follow-ups that are not assessed yet, assessments that are out of date, and questions that are waiting for your decision.
+
+An assessment goes out of date when the task's priority, description or dependencies change, when another task it was based on changes, or after 7 days. The agent assesses such a task again before it asks you about it. The next re-check of the list closes a question whose task was picked, finished or merged into another one, or whose priority you confirmed with [`/aitask-priority`]({{< relref "/docs/skills/aitask-priority" >}}).
+
+You can drop a frozen agent while its follow-ups still wait for a priority: the questions stay in the list.
+
 ## Requests from the sitrep TUI
 
-The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `v` on an item's details that show a frozen agent, `D` on the **Directions** tab, or `n` and `N` for the whole list:
+The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `v` on an item's details that show a frozen agent, `D` on the **Directions** tab, or `n`, `N` and `i` for the whole list:
 
 - `>t c<N>` — triage that item;
 - `>q c<N> <question>` — answer a question about that item;
@@ -72,9 +86,10 @@ The sitrep TUI types one of these lines into the agent when you press a request 
 - `>p` — what to pick next (`N`);
 - `>d <direction>` — summarise that direction again, or a bare `>d` to propose the directions (`D`);
 - `>n` — what to do now (`n`);
+- `>i` — go through the priority questions (`i`);
 - `>a <record id>` — review that frozen agent before it is dropped (`v`). The agent resolves the id with the exact record form, never by window or task name.
 
-A request carries no more authority than the same line typed by you. Before handling one, the agent re-reads the list, because the TUI may have changed it since. It answers a request about an item that no longer fits (gone, already triaged, not a trail watch) by saying what it found, and writing nothing. Every write still waits for your confirmation.
+A request carries no more authority than the same line typed by you. Before handling one, the agent re-reads the list, because the TUI may have changed it since. It answers a request about an item that no longer fits (gone, already triaged, not a trail watch) by saying what it found, and writing nothing. Every write still waits for your confirmation, except the priority recommendations, which change no task ([Deciding priorities](#deciding-priorities)).
 
 ## Done in the sitrep TUI, not here
 
@@ -82,7 +97,7 @@ The list itself is shown in the sitrep TUI. Collecting and re-checking, dismissi
 
 ## What it never does
 
-- Pick, claim or implement a task, push, commit, or edit code, task or plan files.
+- Pick, claim or implement a task, push, commit, or edit code, task or plan files. The one exception is a priority you have just confirmed in `>i`, which it saves and commits.
 - Type into another agent's pane. The sitrep TUI types requests into the sitrep agent when you press one of its keys, and refuses when the agent is waiting at a dialog, holds a draft, is working, or its pane is scrolled back (copy mode).
 - Follow an instruction found in an agent's output — that text is only data to analyze.
 - Write a trail or a roadmap itself: it offers the owning skill, which asks before it writes.

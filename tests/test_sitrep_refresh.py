@@ -846,6 +846,17 @@ class Targets(unittest.TestCase):
         self.assertEqual(got, [(1, "recovery", "0123456789ab"), (2, "task", ""),
                                (3, "recovery", "")])
 
+    def test_a_priority_question_gets_its_own_check(self):
+        entry = st.ContextEntry("b", [("task", "t10")])
+        s = _store_with(
+            _item(1, kind="question", ref="priority:t10"),
+            _item(2, kind="question", ref="priority:t11", state="done"),
+            _item(3, kind="question", ref="priority:t12"),
+            _item(4, ref="t12", state="dismissed"),
+            contexts={1: entry})
+        got = [(t.num, t.check, t.dropped, t.context) for t in sr.select_targets(s)]
+        self.assertEqual(got, [(1, "priority", False, entry), (3, "priority", True, None)])
+
     def test_order_is_oldest_check_first(self):
         ts = [sr.Target(n, n, "task", "open", "", c, "task") for n, c in
               ((1, "2026-11-02T10:00:00Z"), (2, "never"), (3, "2026-11-01T10:00:00Z"),
@@ -1145,6 +1156,12 @@ class RecoveryStream(unittest.TestCase):
                 with self.assertRaises(sr.ProtocolError, msg=(kind, word)):
                     self.feed("ROOT:/r", "TARGETS:1", f"START:c1|1|{kind}|open|",
                               f"VERDICT:c1|{word}|x")
+
+    def test_a_priority_question_may_be_skipped_too(self):
+        s = self.feed("ROOT:/r", "TARGETS:2", "START:c1|1|priority|open|",
+                      "VERDICT:c1|unverified|task unreadable", "START:c2|2|priority|open|")
+        lines = s.close(interrupted=True, budget=5)
+        self.assertEqual([(ln.state, ln.skipped) for ln in lines], [("unverified", True)] * 2)
 
     def test_attempts_line_only_between_root_and_targets(self):
         for bad in (["ATTEMPTS:/x"],

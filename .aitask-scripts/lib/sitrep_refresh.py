@@ -22,7 +22,10 @@ TARGETS (exhaustive). Only items whose state is ``open`` or ``unknown``; a
 * ``kind=watch`` with ``trail:`` context sources -- the trail artifact;
 * ``kind=task`` with ref ``recover:t<N>[_<M>]`` -- a crash-recovery item
   (t2299): the lock and task facts of the canonical root, through
-  ``sitrep_crash``'s strict readers and its ordered decision table.
+  ``sitrep_crash``'s strict readers and its ordered decision table;
+* ``kind=question`` with ref ``priority:t<N>[_<M>]`` -- a pending priority
+  question: whether it is decided by now, and whether its stored assessment
+  still holds (``lib/priority_pending.py``).
 
 Everything else (``kind=question`` triage items, agent action/watch items with
 none of these anchors, items without a ref) is NOT a target and is left
@@ -65,6 +68,13 @@ irreversible (done items are not re-checked):
   episode key differs from the recorded one: that evidence belongs to a new
   claim whose context only the detector writes (``recovery-apply``). A done
   item is never reopened here; reopening is the detector's.
+* priority: ``done`` when ``priority_pending.settled`` says there is nothing left
+  to ask (confirmed, picked, merged, finished, a manual check, dismissed). Otherwise
+  it stays ``open``; the outcome is empty while the assessment holds and
+  ``out of date: <what changed>`` once it does not, which includes a stored
+  assessment that is missing, damaged or about another task. An unreadable task and
+  a failed check are ``unverified`` and nothing is written. Refresh creates no question and
+  calls no model.
 
 CONCURRENCY. The worker reads one snapshot (``load_todo_for_read``, no lock --
 the writer's atomic rename gives a whole generation) and every batch line
@@ -120,10 +130,10 @@ WORKER LINE PROTOCOL (one record per line, flushed; free text always LAST):
     VERDICT:c<N>|<new state>|<outcome>        (only for the open START)
     FAILED:<reason>
 
-``<kind>`` is ``recovery`` for a recovery target (the item kind otherwise). Its
-VERDICT state may also be ``unchanged`` or ``unverified``: the parent leaves
-those lines out of the batch (nothing is written) and reports them under that
-word.
+``<kind>`` is ``recovery`` for a recovery target and ``priority`` for a priority
+question (the item kind otherwise). For these two the VERDICT state may also be
+``unchanged`` or ``unverified``: the parent leaves those lines out of the batch
+(nothing is written) and reports them under that word.
 
 TEST SEAM (test-only): AITASK_SITREP_REFRESH_STALL_REF=<ref> makes the
 recovery check of that ref sleep for an hour, so the deadline kill can be
@@ -212,7 +222,9 @@ MAX_FOLD_HOPS = 5
 MAX_WAVE_TITLE = 60
 ATTEMPT_MAX_AGE_DAYS = 7
 ATTEMPTS_REL = os.path.join("aitask-sitrep", "refresh_attempts.json")
-# The VERDICT states a recovery target may carry instead of a written state.
+# The kinds whose failed check says nothing about the item, and the VERDICT states
+# such a target may carry instead of a written state.
+SKIPPING_KINDS = ("recovery", "priority")
 SKIP_STATES = ("unchanged", "unverified")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 # An item number (bounded: a huge digit string would exceed int()'s limit).
@@ -301,14 +313,18 @@ class Target:
     state: str
     outcome: str
     checked_at: str
-    check: str            # task | push | trail | recovery
+    check: str            # task | push | trail | recovery | priority
     ref: str = ""
     trails: tuple = ()
     incarnation: str = ""  # recovery: the episode key the item's context records
+    context: "st.ContextEntry | None" = None    # priority: points at the assessment
+    dropped: bool = False  # priority: the user dismissed the follow-up itself
 
 
 def select_targets(store: st.TodoStore) -> list:
     out = []
+    dropped = {it.ref for it in store.items.values()
+               if it.kind == "task" and it.state == "dismissed"}
     for num in sorted(store.items):
         it = store.items[num]
         if it.state not in ("open", "unknown"):
@@ -320,6 +336,11 @@ def select_targets(store: st.TodoStore) -> list:
             # from the recovery decision table, never from the task's status.
             recorded = st.context_incarnation(store.contexts.get(num)) or ""
             out.append(Target(check="recovery", incarnation=recorded, **base))
+            continue
+        priority_of = st.parse_priority_ref(it.ref)
+        if priority_of:
+            out.append(Target(check="priority", context=store.contexts.get(num),
+                              dropped=f"t{priority_of}" in dropped, **base))
             continue
         if it.kind == "task" and it.ref and not it.ref.startswith("push:"):
             out.append(Target(check="task", **base))
@@ -981,6 +1002,8 @@ class Checker:
             return self.check_trail(t.trails)
         if t.check == "recovery":
             return self.check_recovery(t)
+        if t.check == "priority":
+            return self.check_priority(t)
         return Verdict("unknown", f"unsupported check {t.check}")
 
     def recovery_inputs(self):
@@ -1013,6 +1036,26 @@ class Checker:
         v = sc.recovery_verdict(lock, task, live)
         key = sc.episode_key(tid, lock, t.incarnation) if v.stored else None
         return recovery_refresh_verdict(v, key, t.incarnation, t.state, t.outcome)
+
+    def check_priority(self, t: Target) -> Verdict:
+        """Reads the tasks relative to the working directory: the worker runs in
+        the canonical root."""
+        import priority_assess as pa
+        import priority_pending as pp
+        tid = st.parse_priority_ref(t.ref)
+        question = pp.load_question(os.path.join(self.root, STORE_NAME), t.context, tid)
+        task, why = pa.find_task(tid)
+        over = pp.settled(question, task, why, dropped=t.dropped)
+        if over is not None:
+            return Verdict("done", fit_outcome([over]))
+        if why:
+            return Verdict("unverified", f"task {why}")
+        if pp.decision_unknown(question, task):
+            return Verdict("unverified", "confirmed, but the stored assessment "
+                                         "cannot be read")
+        changed = pp.out_of_date(question, task)
+        return Verdict("open", fit_outcome([f"out of date: {pp.describe(changed)}"])
+                       if changed else "")
 
     def check_task(self, ref: str) -> Verdict:
         m = st.XREF_RE.match(ref)
@@ -1134,11 +1177,11 @@ def cmd_worker(args) -> int:
     os.chdir(root)  # the artifact CLI and trail libs are cwd-relative
     checker = Checker(root)
     for t in targets:
-        recovery = t.check == "recovery"
-        # A failed recovery check writes nothing (`unverified`): unreadable
-        # evidence says nothing about the task (module docstring, "recovery").
-        failed = "unverified" if recovery else "unknown"
-        _emit(f"START:c{t.num}|{t.rev}|{'recovery' if recovery else t.kind}|"
+        # A failed check of these kinds writes nothing (`unverified`): unreadable
+        # evidence says nothing about the item (module docstring, "recovery").
+        skipping = t.check in SKIPPING_KINDS
+        failed = "unverified" if skipping else "unknown"
+        _emit(f"START:c{t.num}|{t.rev}|{t.check if skipping else t.kind}|"
               f"{t.state}|{t.outcome}")
         try:
             v = checker.check(t)
@@ -1284,7 +1327,7 @@ class Line:
 
     @property
     def skipped(self) -> bool:
-        """A recovery line that is reported but never written."""
+        """A line that is reported but never written."""
         return self.state in SKIP_STATES
 
 
@@ -1329,7 +1372,7 @@ class Stream:
             if self.open is None or len(parts) != 3 or parts[0] != f"c{self.open.num}":
                 raise ProtocolError(f"VERDICT without its START: {raw!r}")
             allowed = ("open", "done", "unknown")
-            if self.open.kind == "recovery":
+            if self.open.kind in SKIPPING_KINDS:
                 allowed += SKIP_STATES
             if parts[1] not in allowed:
                 raise ProtocolError(f"bad VERDICT state {raw!r}")
@@ -1341,13 +1384,14 @@ class Stream:
 
     def close(self, interrupted: bool, budget: float) -> list:
         """The reported lines: finished verdicts, plus the target the deadline
-        interrupted (written unknown, with ITS snapshot rev -- or, for a
-        recovery target, `unverified` and not written)."""
+        interrupted (written unknown, with ITS snapshot rev -- or, for one of
+        SKIPPING_KINDS, `unverified` and not written)."""
         out = list(self.lines)
         if self.open is not None:
             if not interrupted:
                 raise ProtocolError(f"worker ended with c{self.open.num} open")
-            self.open.state = "unverified" if self.open.kind == "recovery" else "unknown"
+            self.open.state = ("unverified" if self.open.kind in SKIPPING_KINDS
+                               else "unknown")
             self.open.outcome = f"check did not finish within the {budget:g}s budget"
             self.open.interrupted = True
             out.append(self.open)

@@ -545,6 +545,64 @@ class AttributionTests(Case):
                 self.assertEqual((s.finished.value, s.finished.reasons, s.next.code),
                                  ("unknown", (f"unconfirmed_item:{cid}",), "none"))
 
+    def priority(self, *args, stdin="") -> list:
+        p = subprocess.run([str(REPO / ".aitask-scripts" / "aitask_priority.sh"), *args],
+                           cwd=self.repo, input=stdin, capture_output=True, text=True,
+                           env=self.env)
+        self.assertEqual((0, ""), (p.returncode, p.stderr), p.stdout)
+        return p.stdout.splitlines()
+
+    def test_priority_questions_never_keep_an_agent_unfinished(self):
+        """A run with follow-ups, handled through its frozen agent alone: the harvest,
+        the review and its linked triage question, and no `>t` for the run."""
+        tids = ["154", "155", "156", "45_19"]
+        for tid in tids:
+            path = self.repo / "aitasks" / ("t45" if "_" in tid else "") / f"t{tid}_foo.md"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("---\npriority: medium\ndepends: []\nstatus: Ready\n"
+                            f"created_at: 2026-01-01 10:00\n---\n\nBody of {tid}.\n")
+        rid = self.make_record((base.FIX / "pick_complete_followups.txt").read_bytes(),
+                               window="agent-pick-153", task="153")
+        self.harvest_ok(rid)
+        triage = self.link(rid)
+        # Eligible as soon as harvested, with the triage question still open.
+        self.assertEqual("open", self.store_items().items[int(triage[1:])].state)
+        self.assertIn("unassessed=4|", self.priority("pending", "--summary")[0])
+        self.assertFalse([i for i in self.store_items().items.values()
+                          if i.ref.startswith("priority:")], "harvest creates no question")
+        batch = self.priority("pending", "--batch", "10", "--run", "153")
+        self.assertEqual([f"ASSESS:{t}|new|153|foo" for t in ("45_19", "154", "155", "156")],
+                         batch[:-1])
+        for tid in tids:
+            token = next(ln.split("|")[1] for ln in self.priority("facts", tid)
+                         if ln.startswith("ASSESSED:"))
+            got = self.priority(
+                "keep", tid, "--assessed", token, "--priority", "low", "--reasons",
+                "edge_case", "--sure", "--depends-on", "facts",
+                stdin="WHY: rare\nSCOPE: nothing\nUNCHECKED: none\nTEXT: none\n"
+                      "DUPLICATE: none\n")
+            self.assertEqual([f"KEPT:{tid}"], [ln.split("|")[0] for ln in got])
+        questions = {i.ref: i.cid for i in self.store_items().items.values()
+                     if i.ref.startswith("priority:")}
+        self.assertEqual(4, len(questions))
+        # A review that names them, and an agent that worked on an assessed task.
+        self.complete(rid, ",".join(questions.values()))
+        self.dismiss(triage)
+        other = self.make_record(b"some output\n", window="agent-pick-154", task="154")
+        self.harvest_ok(other)
+        self.complete(other)
+        for one, tracked in ((rid, set(questions.values())),
+                             (other, {questions["priority:t154"]})):
+            s = self.st(one)
+            self.assertEqual(("yes", "drop_ready", (), ()),
+                             (s.finished.value, s.next.code, s.outstanding, s.candidates))
+            self.assertLessEqual(tracked, {i.cid for i in s.tracked})
+            with mock.patch.object(fp.st, "parse_priority_ref", lambda ref: None):
+                self.assertNotEqual("yes", self.st(one).finished.value, "control")
+        self.sess("drop", rid)
+        self.assertIsNone(self.record(rid))
+        self.assertIn("waiting=4|", self.priority("pending", "--summary")[0])
+
     def reviewed_with_triage(self) -> tuple:
         rid = self.make_record(STOPPED_A, window="agent-pick-77", task="77")
         self.harvest_ok(rid)

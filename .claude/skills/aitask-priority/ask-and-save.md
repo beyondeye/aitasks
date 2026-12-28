@@ -8,7 +8,11 @@ not fold, drop or rewrite tasks, and you do not commit, revert or stash anybody'
 
 ## 1. Order the questions
 
-One line per task on stdin:
+**When the caller gives an order**, skip `order`: ask one question per task, in exactly that order,
+also when several tasks depend on the same thing only the user knows. Each is asked in the way of its
+kind below: a `facts` task as `ask`, a `user:<key>` task as `user`.
+
+Otherwise, one line per task on stdin:
 
     ./.aitask-scripts/aitask_priority.sh order <<'TASKS'
     <id>|<recommended level>|<sure|unsure>|<facts|user:<key>>
@@ -23,9 +27,31 @@ One line per task on stdin:
 | `GONE:<id>\|<reason>` | no longer open: tell the user and leave it out |
 
 The biggest differences come first. Before the first question, tell the user the comparison scope in
-its one line.
+its one line. A stored assessment has its own scope and date: they go into its question.
 
 ## 2. Ask
+
+**First check that a stored assessment still holds.** The project moves on while the user answers. So
+directly before you show a question, every question, whichever kind it is, look at each task in it
+that has a **stored** assessment. Only that it is stored counts, not when or by whom: one you kept a
+minute ago in this conversation is checked like any other. For these tasks run `facts`, for the level
+and the `SHOWN` token of this moment, and then
+
+    ./.aitask-scripts/aitask_priority.sh pending <id>...
+
+- `WAITING:` → it holds;
+- `SETTLED:<id>|<why>|…` → leave the task out and tell the user why: decided elsewhere, picked,
+  finished, or its question was dismissed;
+- `UNCHECKED:<id>|decision_unknown|…` → leave the task out too. Do not assess it again and do not ask
+  about it in this walkthrough. Tell the user that its priority reads confirmed, but its stored
+  assessment is damaged, so nobody can check whether that is their newer decision;
+- anything else (`OUTDATED:<id>|<what changed>|…`, `UNASSESSED:`, `UNCHECKED:<id>|<why>|…`, no line
+  for the task, a failed read) → do not ask about it yet. Assess it again with `assess.md`.
+
+Once a task was left out or assessed again, the question you had prepared is void. Order the tasks that
+remain again, build the next question anew, and check that one too. An assessment that was never stored
+needs no check. That includes a new one of yours that the caller does not store: ask from it, and pay
+no more attention to the outdated one in the store.
 
 Ask with `AskUserQuestion`, one `NEXT:` line at a time. **The question has to stand on its own**: the
 user may see nothing but the question. So its text says, in simple words, what the task is about, the
@@ -88,7 +114,7 @@ One call per confirmed task, with the `SHOWN` token of what the user was shown:
 
 Each answer tells you something about what the user values, above all one that differs from your
 recommendation. Consider what it means for the tasks still to come. When a recommendation changes,
-run `order` again for the remaining tasks before you ask the next question, and say in that question
+order the remaining tasks again before you ask the next question, and say in that question
 what changed your mind.
 
 ## 5. Finish

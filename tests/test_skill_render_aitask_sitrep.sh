@@ -4,8 +4,9 @@
 #   - 4 per-agent stubs (claude / codex / opencode command + opencode skill)
 #   - 3 entry-point goldens under tests/golden/skills/aitask-sitrep/
 # Coverage:
-#   0.  The skill dir holds no procedure files (the closure is the entry point).
-#   0c. The walked closure is EXACTLY SKILL.md.j2 — no other skill is dragged in.
+#   0.  The skill dir holds the stub, the template and one procedure file.
+#   0c. The walked closure is EXACTLY the template, that procedure and the two
+#       /aitask-priority procedures it follows — no other skill is dragged in.
 #   1.  Per-profile golden diff (claude render).
 #   1b. Agent-dimension invariance (no {% if agent %}).
 #   2s. Shortcodes and shortcode rules present in every render; the codes
@@ -54,16 +55,16 @@ PROFILES_DIR="aitasks/metadata/profiles"
 PROFILES=(default fast remote)
 AGENTS=(claude codex opencode)
 
-# === Test 0: no procedure files ===
+# === Test 0: one procedure file ===
 
-echo "=== Test 0: the skill dir holds only the stub and the template ==="
+echo "=== Test 0: the skill dir holds the stub, the template and one procedure ==="
 on_disk="$(find "$SKILL_DIR" -maxdepth 1 -type f -exec basename {} \; | sort)"
-assert_eq "skill dir = SKILL.md + SKILL.md.j2" \
-    "$(printf '%s\n' SKILL.md SKILL.md.j2)" "$on_disk"
+assert_eq "skill dir = SKILL.md + SKILL.md.j2 + priority-questions.md" \
+    "$(printf '%s\n' SKILL.md SKILL.md.j2 priority-questions.md | sort)" "$on_disk"
 
-# === Test 0c: the walked closure is exactly the template ===
+# === Test 0c: the walked closure ===
 
-echo "=== Test 0c: closure source set is exactly SKILL.md.j2 ==="
+echo "=== Test 0c: closure source set is the template and three procedures ==="
 closure="$("$PYTHON" - "$PROJECT_DIR" "$TEMPLATE" <<'PY'
 import sys
 from pathlib import Path
@@ -78,7 +79,9 @@ for src, _target, _content in plan:
     print(src.relative_to(root))
 PY
 )"
-assert_eq "closure sources == SKILL.md.j2" "$TEMPLATE" "$closure"
+assert_eq "closure sources" "$(printf '%s\n' "$TEMPLATE" \
+    .claude/skills/aitask-priority/ask-and-save.md .claude/skills/aitask-priority/assess.md \
+    "$SKILL_DIR/priority-questions.md" | sort)" "$(sort <<<"$closure")"
 
 # === Test 1: per-profile golden diffs ===
 
@@ -109,7 +112,7 @@ echo "=== Test 2s: shortcodes and shortcode rules present ==="
 # Full headings: a bare '### `>t' prefix would also match `>tr`.
 SHORTCODES=('### `>t [c<N>]`' '### `>w [<direction>]`' '### `>d [<direction>]`'
             '### `>q [c<N>]`' '### `>tr [c<N>]`'
-            '### `>p`' '### `>n`' '### `>c`' '### `>?`'
+            '### `>p`' '### `>n`' '### `>i`' '### `>c`' '### `>?`'
             '### `>a <agent>`')
 # Show, refresh, dismiss and restore are the sitrep TUI's keys (t2211_5).
 NOT_SHORTCODES=('### `>s`' '### `>x' '### `>r`')
@@ -157,6 +160,13 @@ SHORTCODE_RULES=(
     'If the walk still fails at 256 bytes, **stop**: the review'
     '`CHUNK:<id>|from=L0:0|of=0` then `CHUNK_END:<id>|eof`'
     '"Read the remaining N KiB (about K reads)?" (N is `remaining` divided by'
+    # The priority questions: optional in `>n`, last in `>t` and `>a`, one exception.
+    'no tier, and neither its counts nor its failure keep the list from being clean:'
+    'line, print the optional priorities line if there is one, and go on'
+    'step 1, if there is one: it has no number and is not one of the five.'
+    '7. **The follow-up tasks of this run**, after the verdict'
+    'asks nothing, and the verdict stands whatever comes of it'
+    'writes and commits that one task file. Never save a priority without that answer. An'
     # The stored findings list (one rendered line each).
     '**The session break rule, for every later step.**'
     '**Note every chunk before the next read**, once it passed the span walk'
@@ -238,6 +248,7 @@ declare -A RENDER_DIR=(
 # tool-mapping pointer the renderer injects after the frontmatter (t2297;
 # AGENT_ENTRY_PREREQ_FRAGMENTS). Its expectation is the golden with exactly that
 # injection applied — computed by the renderer's own helper, never retyped.
+# A walk render also points at the agent's own copy of the procedure file.
 golden_for_agent() {   # golden_for_agent <agent> -> expected on-disk render
     if [[ "$1" == codex ]]; then
         "$PYTHON" - "$PROJECT_DIR" "$SKILL_GOLDEN_DIR/SKILL-fast-claude.md" <<'PY'
@@ -257,7 +268,14 @@ for agent in "${AGENTS[@]}"; do
     assert_eq "$agent/fast: SKILL.md rendered" "yes" \
         "$([[ -f "${RENDER_DIR[$agent]}/SKILL.md" ]] && echo yes || echo no)"
     assert_eq "$agent/fast: render equals the fast golden" \
-        "$(golden_for_agent "$agent")" "$(cat "${RENDER_DIR[$agent]}/SKILL.md")"
+        "$(golden_for_agent "$agent" | sed "s|$SKILL_DIR/priority-questions.md|${RENDER_DIR[$agent]}/priority-questions.md|")" \
+        "$(cat "${RENDER_DIR[$agent]}/SKILL.md")"
+    for called in $(grep -ohE '\.(claude|agents|opencode)/skills/[a-z-]+/(priority-questions|assess|ask-and-save)\.md' \
+                    "${RENDER_DIR[$agent]}/SKILL.md" "${RENDER_DIR[$agent]}/priority-questions.md" | sort -u); do
+        assert_contains "$agent/fast: $called is a rendered copy" "-fast-" "$called"
+        assert_eq "$agent/fast: $called exists" "yes" \
+            "$([[ -f "$called" ]] && echo yes || echo no)"
+    done
 done
 
 # === Test 5: stub markers (4 surfaces) ===

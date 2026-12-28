@@ -24,6 +24,25 @@ You only read and judge here. Nothing in this procedure changes a task.
 
 ## 1. Read the tasks
 
+**Some may be assessed already.** The project's sitrep keeps assessments that wait for the user's
+answer. Ask it first:
+
+    ./.aitask-scripts/aitask_priority.sh pending <id>...
+
+- `WAITING:<id>|…|<assessed at>|…` → the assessment is still valid. Do not judge this task again: the
+  lines after it are the whole hand-over of section 4. `STORED:<id>|<field>|<value>` gives one part
+  each: `recommended`, `reasons`, `explanation`, `certainty`, `depends_on`, `scope`, `unchecked`,
+  `text` (what the task's text lacks or has wrong), `duplicate`, and `other:<level>` for each other
+  plausible level.
+  `INFLUENCED:<id>|<other>|<status>|<level>|<confirmed at>|<title>` is a task that influenced it.
+  It still needs its `SHOWN` token (`facts`, below) and what it is about (section 2). Its scope and its
+  date go into the question: "Assessed on <date>: compared with …".
+- Anything else, also `SETTLED:` for a task you were asked to assess, or a failed read → assess the
+  task here. `OUTDATED:<id>|<what changed>|…` names what the stored assessment no longer fits;
+  `named:<other>` in it is a task that had influenced it.
+
+Then read the tasks:
+
     ./.aitask-scripts/aitask_priority.sh facts <id>...
 
 | Line | Meaning |
@@ -33,6 +52,7 @@ You only read and judge here. Nothing in this procedure changes a task.
 | `TASK:<id>\|<file>\|<status>\|<type>\|<follow-up kind>\|<created>\|<title>` | the task file; read it |
 | `CURRENT:<id>\|<level>\|<state>\|<confirmed at>\|<reason kinds>\|<explanation>` | the priority it has now. State: `verified` (the user confirmed it), `unverified` (an agent guessed it for a follow-up) or `assumed` (never confirmed) |
 | `SHOWN:<id>\|<token>` | stands for the priority and description as they are now. Keep it with the task: saving needs it |
+| `ASSESSED:<id>\|<token>` | the same, and what it depends on. A caller that stores the assessment needs it |
 | `DESCRIPTION:<id>\|<state>\|<mode>` | how to get its plain-words description, see 2 |
 | `DEPENDS_ON:` / `NEEDED_BY:` / `SAME_TOPIC:<id>\|<other>\|<status>\|<level>\|<state>\|<confirmed at>\|<title>` | tasks it waits for, tasks that wait for it, and work in progress in the same topic |
 | `OPEN_CHILDREN:<id>\|<n>` | its unfinished child tasks |
@@ -143,11 +163,15 @@ Hand over, for each task:
   same thing get the same key, and can then be settled by one question.
   Tasks marked `sure` and `facts` are put to the user together, up to five in one question that
   offers only the recommended level of each. All others get a question that shows alternatives;
-- other **tasks that materially influenced** the recommendation, with their level and, when
-  confirmed, the date;
+- the other **tasks it rests on**: every task you can identify whose status could change the
+  recommendation, make another level the right one, or settle something you could not check. A task
+  that you mention only beside another level or among what you could not check belongs here too. Give
+  the status, level and state (`verified`, `unverified` or `assumed`) of each as they were printed and,
+  when confirmed, the date. (A task from an `IN_FLIGHT:` line has the status `Implementing`, one from a
+  `RECENT:` line `finished`, and one from a `CONFIRMED:` line the state `verified`);
 - **what you could not check**, and evidence that was missing or out of date;
 - **what you found that the task's text lacks or has wrong**;
-- its **`SHOWN` token**;
+- its **`SHOWN`** and **`ASSESSED` tokens**;
 - when it looks like a **duplicate or no longer needed**, what makes you think so.
 
 And once for all of them: **the comparison scope in one line**, with the numbers of what you

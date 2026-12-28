@@ -18,6 +18,9 @@ This module never recommends, ranks or changes a level.
 Output is `KEY:value` lines. Fields are separated by `|`; free text is
 percent-encoded (%25 %0D %0A %7C). Every answer exits 0, refusals included; 2 is a
 malformed call. Runs in the project root (the wrapper's working directory).
+
+`priority_pending.py` keeps assessments as questions for later. It builds on this
+module; nothing here may import it.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 _LIB = os.path.dirname(os.path.abspath(__file__))
 if _LIB not in sys.path:
@@ -315,9 +319,17 @@ def _sitrep_store_dir() -> str:
     return os.path.join(canonical_root(os.getcwd())[0], STORE_NAME)
 
 
-def _run_banner(store_dir: str, run: str) -> "str | None":
-    """The `follow-ups created` value of the completion banner run t<run> printed,
-    kept word for word by the harvest. None when no such banner is there."""
+class BannerRecord(NamedTuple):
+    """The `follow-ups created` value of one completion banner, word for word. `none`
+    is a value like any other."""
+    run: str
+    when: float
+    name: str
+    created: str
+
+
+def recorded_banners(store_dir: str, run: "str | None" = None) -> list:
+    """Every completion banner the harvest kept, or only those of run t<run>."""
     from sitrep_harvest import BANNER_FILE_HEADER, COMPLETE_KIND
     found = []
     sources = os.path.join(store_dir, "sources")
@@ -328,25 +340,48 @@ def _run_banner(store_dir: str, run: str) -> "str | None":
                 continue
             text = fh.read().decode("utf-8", "replace")
         fields = dict(line.split("=", 1) for line in text.split("\n") if "=" in line)
-        if (fields.get("kind") == COMPLETE_KIND and fields.get("task") == f"t{run}"
-                and "follow-ups created" in fields):
-            found.append((os.path.getmtime(path), name, fields["follow-ups created"]))
-    return max(found)[2] if found else None
+        task = fields.get("task", "")
+        if (fields.get("kind") == COMPLETE_KIND and "follow-ups created" in fields
+                and task.startswith("t") and run in (None, task[1:])):
+            found.append(BannerRecord(task[1:], os.path.getmtime(path), name,
+                                      fields["follow-ups created"]))
+    return found
 
 
-def _run_created_lines(store_dir: str, store, run: str) -> list:
-    """Ids of the run's items whose own retained text shows `Created: <file>` for
-    that very task. Belonging to the run is not enough: the store also files the
-    run's own task, crash notices and suggestions under it."""
+def banner_ids(created: str) -> list:
+    """The ids a `follow-ups created` value lists, as written there."""
+    if created.strip() == "none":
+        return []
+    return [token for token in re.split(r"[,\s]+", created.strip()) if token]
+
+
+class ItemRecord(NamedTuple):
+    """What one item of the sitrep list says about a task of this project."""
+    num: int
+    run: str        # the run it belongs to, "" when it names none
+    tid: str
+    evidence: str   # created_line, review or passage_missing
+
+
+def recorded_items(store_dir: str, store, run: "str | None" = None) -> list:
+    """The items that show a run created their task, or only those of run t<run>.
+
+    `created_line`: the item's own retained text shows `Created: <file>` for that very
+    task. Belonging to the run is not enough: the store also files the run's own task,
+    crash notices and suggestions under it. `review`: the sitrep agent wrote the item
+    from a review the user approved, because the harvest had missed the task.
+    `passage_missing`: the text that would show it is gone."""
     from sitrep_harvest import created_tasks
     out = []
     for num, entry in sorted(store.contexts.items()):
         item = store.items.get(num)
-        if item is None or dict(entry.origin).get("task") != f"t{run}":
+        origin = dict(entry.origin)
+        if item is None or (run is not None and origin.get("task") != f"t{run}"):
             continue
         tid, _ = local_id(item.ref)
-        if tid is None or tid in out:
+        if tid is None:
             continue
+        evidence, read = "", 0
         for kind, pointer in entry.sources:
             if kind != "capture":
                 continue
@@ -354,14 +389,25 @@ def _run_created_lines(store_dir: str, store, run: str) -> list:
             try:
                 text = Path(path).read_text(encoding="utf-8", errors="replace")
             except FileNotFoundError:
+                evidence = "passage_missing"
                 continue
+            read += 1
             if tid in [created for created, _, _ in created_tasks(text.split("\n"))]:
-                out.append(tid)
+                evidence = "created_line"
                 break
+        own_run = origin.get("task", "").removeprefix("t")
+        if (evidence != "created_line" and read and own_run != tid
+                and item.kind == "task" and item.derived == "agent"
+                and origin.get("skill") == "aitask-sitrep"):
+            evidence = "review"
+        if evidence:
+            out.append(ItemRecord(num, own_run, tid, evidence))
     return out
 
 
 def _resolve_run(raw: str) -> None:
+    """The newest banner of the run is its answer, `none` included. Without one, the
+    tasks whose creation its items show."""
     from sitrep_harvest import HarvestFailure
     from sitrep_todo import FormatError, load_todo_for_read
     unusable = (FormatError, HarvestFailure, OSError, UnicodeDecodeError)
@@ -371,16 +417,17 @@ def _resolve_run(raw: str) -> None:
         if not os.path.isdir(store_dir):
             emit("NO_RUN", run, "no_store")
             return
-        banner = _run_banner(store_dir, run)
+        banners = recorded_banners(store_dir, run)
     except unusable as exc:
         emit("NO_RUN", run, "store_unusable", exc)
         return
     created, problem = [], None
     try:
-        created = _run_created_lines(store_dir, load_todo_for_read(store_dir), run)
+        items = recorded_items(store_dir, load_todo_for_read(store_dir), run)
+        created = list(dict.fromkeys(i.tid for i in items if i.evidence == "created_line"))
     except unusable as exc:
         problem = exc
-    if banner is None:
+    if not banners:
         if created:
             _emit_selection("created_lines", created, collected=True)
         elif problem is not None:
@@ -388,8 +435,7 @@ def _resolve_run(raw: str) -> None:
         else:
             emit("NO_RUN", run, "not_recorded")
         return
-    listed = [] if banner.strip() == "none" else re.split(r"[,\s]+", banner.strip())
-    listed = [token for token in listed if token]
+    listed = banner_ids(max(banners, key=lambda b: (b.when, b.name)).created)
     _emit_selection("banner", listed, collected=True)
     known = {local_id(token)[0] for token in listed}
     for tid in created:
@@ -425,6 +471,14 @@ def shown_token(task: Task) -> str:
     return f"{TOKEN_PREFIX}:{first[:16]}:{sha256_text(normalize_task(task.text))[:16]}"
 
 
+def assessed_token(task: Task) -> str:
+    """What an assessment is about: the `shown_token`, and the tasks this one waits for.
+    A stored assessment is valid only while all of it is unchanged."""
+    waits_for = sorted(canonical_dep_id(raw) or str(raw).strip()
+                       for raw in _as_list(task.metadata.get("depends")))
+    return f"{shown_token(task)}:{sha256_text(json.dumps(waits_for))[:16]}"
+
+
 def _emit_current(task: Task) -> None:
     emit("CURRENT", task.id, *task.verified_fields(), _reasons(task), _explanation(task))
     emit("SHOWN", task.id, shown_token(task))
@@ -448,6 +502,7 @@ def cmd_facts(args) -> None:
         emit("TASK", tid, task.path, task.status, meta.get("issue_type"),
              meta.get("followup_kind"), created_at_of(meta), task.title)
         _emit_current(task)
+        emit("ASSESSED", tid, assessed_token(task))
         entry = read_entry(os.getcwd(), tid)
         emit("DESCRIPTION", tid, entry.state,
              "refresh" if entry.state == "stale" else "show")
@@ -682,6 +737,17 @@ def _finished_at(task: Task) -> "datetime | None":
 
 # --- order --------------------------------------------------------------------
 
+def level_distance(recommended: str, now: str) -> int:
+    rank = PRIORITY_RANK.get(now, PRIORITY_RANK[_UNSET_LEVEL])
+    return abs(PRIORITY_RANK[recommended] - rank)
+
+
+def asking_order(entries: list) -> list:
+    """The biggest difference first, then the unsure ones, then those that depend on
+    something only the user knows. `entries` hold `distance`, `sure` and `key`."""
+    return sorted(entries, key=lambda e: (-e["distance"], e["sure"], not e["key"]))
+
+
 def cmd_order(_args) -> None:
     entries = []
     for number, line in enumerate(sys.stdin.read().splitlines(), 1):
@@ -709,10 +775,9 @@ def cmd_order(_args) -> None:
             emit("GONE", entry["id"], why)
             continue
         entry["now"] = task.level
-        rank = PRIORITY_RANK.get(task.level, PRIORITY_RANK[_UNSET_LEVEL])
-        entry["distance"] = abs(PRIORITY_RANK[entry["level"]] - rank)
+        entry["distance"] = level_distance(entry["level"], task.level)
         left.append(entry)
-    left.sort(key=lambda e: (-e["distance"], e["sure"], not e["key"]))
+    left = asking_order(left)
 
     questions = []                       # [kind, key, [ids]], in asking order
     for entry in left:
@@ -832,7 +897,9 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="aitask_priority.sh", allow_abbrev=False,
                      description="Task selection, evidence, question order and save "
-                                 "for the priority assessment.")
+                                 "for the priority assessment.",
+                     epilog="Assessments kept as questions in the sitrep list have their "
+                            "own verbs: pending, keep and settle (<verb> --help).")
     sub = parser.add_subparsers(dest="verb", required=True, parser_class=_Parser)
 
     p = sub.add_parser("resolve", allow_abbrev=False,
@@ -865,9 +932,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv=None, parser=None) -> int:
     try:
-        args = build_parser().parse_args(argv)
+        args = (parser or build_parser()).parse_args(argv)
         if not os.path.isdir(TASKS_DIR):
             raise UsageError(f"no {TASKS_DIR}/ here: run it in the project root")
         args.run_verb(args)

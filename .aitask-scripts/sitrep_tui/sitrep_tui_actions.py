@@ -156,11 +156,12 @@ ACTION_BINDINGS = (
 )
 #: The actions whose default key was MOVED or INTRODUCED after users could save
 #: shortcuts: t2391 moved What now to `n` and Pick advice to `N`; t2416_3 added
-#: Review frozen on `v`. Only these are settled against a saved shortcut on
+#: Review frozen on `v`; Priorities came on `i`. Only these are settled against a saved shortcut on
 #: their default key (`_settle_displaced_defaults`); a later default move or a
 #: new default key adds its action.
 CHANGED_DEFAULT_ACTIONS = frozenset({"request_what_now", "request_pick_advice",
-                                     "request_frozen_review", frozen.DROP})
+                                     "request_frozen_review", "request_priorities",
+                                     frozen.DROP})
 #: Of those, the one a saved shortcut never MOVES to the key it freed: it cannot
 #: be undone, and that key is one the user knows as something else.
 UNMOVABLE_ACTIONS = frozenset({frozen.DROP})
@@ -180,7 +181,8 @@ _KEY_PLACEHOLDERS = {"k_pick": "pick_task", "k_board": "open_in_board",
                      "k_push": "show_push", "k_dismiss": "dismiss_item",
                      "k_refresh": "harvest_refresh", "k_triage": "request_triage",
                      "k_ask": "request_ask", "k_trail": "request_trail_refresh",
-                     "k_directions": "request_directions"}
+                     "k_directions": "request_directions",
+                     "k_priority": "request_priorities"}
 
 _ACTION_LABEL = {"pick_task": "Pick", "open_in_board": "Open in board",
                  "open_in_trails": "Show in trails",
@@ -1231,7 +1233,7 @@ class SitrepActionsMixin:
             return model.classify(item, self._checks.get(item.num)) == "watch"
         if action == "request_frozen_review":
             # The items whose details scan for frozen sources at all (t2350).
-            return item.kind == "question"
+            return item.kind == "question" and not st.parse_priority_ref(item.ref)
         return False
 
     def _current_action_item(self) -> "st.Item | None":
@@ -1548,6 +1550,9 @@ class SitrepActionsMixin:
 
     def action_request_what_now(self) -> None:
         self._start_request("request_what_now")
+
+    def action_request_priorities(self) -> None:
+        self._start_request("request_priorities")
 
     def action_request_directions(self) -> None:
         self._start_request("request_directions")

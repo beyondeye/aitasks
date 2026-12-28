@@ -1,5 +1,5 @@
 <!-- GENERATED FILE - DO NOT EDIT MANUALLY. Machine-written by .aitask-scripts/aitask_sitrep_todo.sh in a strict format; a manual edit makes the store unreadable (recover with: aitask_sitrep_todo.sh restore todo). -->
-<!-- aitask-sitrep todo format=4 -->
+<!-- aitask-sitrep todo format=5 -->
 # Sitrep todo
 
 ## Part 1: Todo
@@ -51,6 +51,8 @@ Cross-repo question still open.
 - c7 | rev=12 | kind=task | state=open | group=now | checked_at=2026-11-15T12:00:00Z | ref=recover:t42 | derived=script | outcome=crashed · plan approved | t42 crashed while implementing
 
 ### Next
+
+- c9 | rev=20 | kind=question | state=open | group=next | checked_at=2026-12-01T10:00:00Z | ref=priority:t2181 | derived=agent | outcome= | How much t2181 matters: recommended high
 
 ### Waiting
 
@@ -109,3 +111,9 @@ Cross-repo question still open.
 - direction: sitrep
 - sources:
   - task: aitasks/t43_other_task.md
+
+### c9
+- background: Pending priority question for t2181; the assessment is in the retained passage.
+- origin: task=t2175 date=2026-12-01 skill=aitask-sitrep
+- sources:
+  - capture: sources/ceac25156205fb40.txt#L1-L2

@@ -38,6 +38,10 @@ A priority you confirmed on one task helps the agent to judge others. Recent con
 
 The earlier priority of the task being assessed is never used as evidence for its new one.
 
+## Assessments that sitrep already made
+
+The [sitrep agent]({{< relref "/docs/skills/aitask-sitrep" >}}#deciding-priorities) also assesses follow-up tasks and keeps each result until you decide. When you run `/aitask-priority` on such a task, the kept assessment is used instead of a new one, and the question tells you when it was made. Directly before each question the skill checks that it still holds, and assesses the task again when something it was based on has changed. Once you have confirmed the priority, the next re-check in sitrep closes its question.
+
 ## When an answer is not saved
 
 - **The task changed after you were asked.** The skill shows the new priority, or assesses the rewritten task, and asks again

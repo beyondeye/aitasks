@@ -91,4 +91,7 @@ Short, one line per task:
 
 Running any of these commands is the user's decision.
 
+A task that also has a priority question in the project's sitrep needs nothing more: that question
+closes by itself once the priority is confirmed.
+
 Saved answers are local commits. They reach other machines with the next `./ait sync`.

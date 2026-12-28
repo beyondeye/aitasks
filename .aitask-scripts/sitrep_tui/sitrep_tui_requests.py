@@ -43,6 +43,8 @@ AGENT_REQUESTS = (
     AgentRequest("request_directions", "D", "Summarise", ">d {direction}", bare=">d"),
     # t2391: the list-level advisor; it took `n` from Pick advice (now `N`).
     AgentRequest("request_what_now", "n", "What now", ">n"),
+    # Go through the pending priority questions of finished runs' follow-ups.
+    AgentRequest("request_priorities", "i", "Priorities", ">i"),
     # t2416_3: a focused review of one frozen source agent (`>a`, t2416_2).
     AgentRequest("request_frozen_review", "v", "Review frozen", ">a {record}"),
 )

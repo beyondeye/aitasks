@@ -44,6 +44,7 @@ keys below apply.
 | `T` | Trail refresh | Request: `>tr c<N>` | The agent runs, and the item is an open watch that refresh checks through its trail |
 | `n` | What now | Request: `>n` | The agent runs |
 | `N` | Pick advice | Request: `>p` | The agent runs |
+| `i` | Priorities | Request: `>i` | The agent runs |
 | `D` | Summarise | Request: `>d <direction>` for the highlighted direction; `>d` on the "in no direction" line or when there is no direction yet | The agent runs and the **Directions** tab is shown |
 | `j` | (hidden) | TUI switcher | Always |
 | `?` | Keys | Shortcut editor | Always |
@@ -62,7 +63,7 @@ does not run in a pane of the aitasks tmux server.
 | `Escape` | Back | Close the details | Always |
 | `r` | Refresh | As on the main list | As on the main list |
 | `x` `p` `b` `z` `P` | | As on the main list, for this item | As on the main list |
-| `t` `a` `w` `T` `n` `N` | | As on the main list, for this item | As on the main list |
+| `t` `a` `w` `T` `n` `N` `i` | | As on the main list, for this item | As on the main list |
 | `v` | Review frozen | Request: `>a <record id>` for a frozen agent the **Frozen** line names; with several, a picker opens first | The agent runs and the details show a **Frozen** line |
 
 On a details screen, `z` uses the highlighted trail row; with none highlighted
@@ -79,6 +80,7 @@ it opens the task's only trail, or a picker when there are several.
 | `D` | Summarise | Request: `>d <direction>` | The agent runs |
 | `n` | What now | Request: `>n` | The agent runs |
 | `N` | Pick advice | Request: `>p` | The agent runs |
+| `i` | Priorities | Request: `>i` | The agent runs |
 
 ### Source viewer
 
@@ -126,15 +128,15 @@ A click in any list only selects the row; `Enter` opens it.
 | Q&A entry | `sitrep_tui.qa_entry` |
 
 The dialogs have no scope of their own. The pick dialog is the shared agent
-command dialog of the other TUIs. A rebind of `p`, `b`, `P`, `x`, `r`, `t`, `a`
-or `T` changes the key the items' **How** lines name. A rebind of `D` changes
+command dialog of the other TUIs. A rebind of `p`, `b`, `P`, `x`, `r`, `t`, `a`,
+`T` or `i` changes the key the items' **How** lines name. A rebind of `D` changes
 the key the **Directions** tab's empty line and its messages name.
 
-**What now** is on `n` and **Pick advice** on `N` by default. A shortcut you
-saved on one of those two keys keeps it. For example, with Pick advice saved
+**What now** is on `n`, **Pick advice** on `N` and **Priorities** on `i` by default. A
+shortcut you saved on one of those three keys keeps it. For example, with Pick advice saved
 on `n`, `n` still sends `>p`, and What now moves to the default key of the
 action you rebound, here `N`. When that key is in use too, the request has no
-key: the TUI says so when it starts, and you type its code (`>n`, `>p`) in the
+key: the TUI says so when it starts, and you type its code (`>n`, `>p`, `>i`) in the
 agent or bind it with `?`. When both shortcuts belong to this TUI, the
 shortcut editor marks them as a collision until you rebind one.
 
@@ -144,7 +146,7 @@ saved in `sitrep_tui` or `shared` takes `v`. It also moves when you saved an
 default key of that details action, for example `Escape` after you put Back on
 `v`. When that key is in use too, in the TUI or on the item details (`Enter`
 there is **Open**), it has no key: the TUI says so when it starts, and you type
-`>a` in the agent. An Item details shortcut never moves `n` or `N`,
+`>a` in the agent. An Item details shortcut never moves `n`, `N` or `i`,
 which also work on the main list. No other key moves this way.
 
 ## The main list
@@ -249,6 +251,7 @@ and state. The keys named are the default ones; a rebind changes them.
 |------|-----------|-----|
 | Open triage question | `Triage <task>'s wrap-up: decide which closing notes become actions or watches` | `t` sends `>t c<N>`; typing `>t` in the agent triages every open wrap-up |
 | Open unparsed-output review | `Review unparsed agent output …` | `t` sends `>t c<N>` |
+| Open priority question | `Decide how much t<N> matters`, followed by ` — out of date: <what changed>` when its assessment no longer holds | `i` goes through the priority questions with the agent (`>i`) |
 | Other open question | `Decide: <title>` | `a` asks the agent (`>q c<N> …`) |
 | Open task of this repository | `Pick t<N> (status: …): …` | `p` launches `/aitask-pick`, `b` shows it in the board |
 | Open task of another project | `Pick <project>#<N> …` | Run `/aitask-pick` in that project |
@@ -414,6 +417,7 @@ harvest's identity receipts (KEY sources) stay in the store but are not listed.
 | `T` | `>tr c<N>` | An open watch that refresh checks through its trail |
 | `n` | `>n` | The whole list |
 | `N` | `>p` | The whole list |
+| `i` | `>i` | The whole list |
 | `D` | `>d <direction>`, or `>d` | The highlighted direction; `>d` on the "in no direction" line or when there is no direction yet |
 | `v` | `>a <record id>` | A frozen agent the item's **Frozen** line names (item details only) |
 

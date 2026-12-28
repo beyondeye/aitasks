@@ -51,7 +51,7 @@ CONSUMER CONTRACT. ``tests/fixtures/sitrep/`` holds a writer-produced store and
 ``tests/test_sitrep_todo.sh`` pins its ``list``/``context``/``check-sources``
 output. A format change edits that fixture and bumps ``format=``.
 
-FORMAT VERSIONS. todo.md is format 4:
+FORMAT VERSIONS. todo.md is format 5:
 * format 2 adds the ``push:<branch>@<sha>`` ref (a push reminder, created by the
   sitrep skill and checked by the refresh, t2175_3);
 * format 3 adds the ``recover:t<N>[_<M>]`` ref (one crash-recovery item per
@@ -60,13 +60,14 @@ FORMAT VERSIONS. todo.md is format 4:
 * format 4 adds the direction record (t2335_1): every block under
   ``### Situation`` is ``#### <slug> | rev=<N>`` plus nine fixed header lines,
   and the context key naming an item's direction is ``direction`` (formats 1-3
-  spell it ``theme``).
+  spell it ``theme``);
+* format 5 adds the ``priority:t<N>[_<M>]`` ref (one pending priority question
+  per task, kind=question, written only by ``priority-apply``).
 Older files are still read -- render emits the parsed version, so render∘parse
 stays the identity -- and the first write that CHANGES one upgrades it to the
 current format (a no-op leaves it byte-identical). A file holding a ref, key or
 heading newer than its own format is refused.
-``tests/fixtures/sitrep/store_v1/``, ``store_v2/`` and ``store_v3/`` pin the
-older reads. qa.md is unchanged and stays format 1.
+``tests/fixtures/sitrep/store_v1/`` to ``store_v4/`` pin the older reads. qa.md is unchanged and stays format 1.
 
 MIXED VERSIONS. A writer older than a file's format fails closed on it, but
 its ``restore`` would install any backup its own parser accepts. So the write
@@ -96,6 +97,14 @@ names the same episode keeps the item dismissed, a different one (with its
 context, ``--state open``) reopens it. A state-only apply (no context) passes
 the item's RECORDED incarnation, never a newly observed one.
 
+PRIORITY QUESTIONS. ``priority-apply`` is the one verb that creates a
+``priority:`` item or writes its context, which points at the retained passage
+holding the assessment (``lib/priority_pending.py`` owns that text). ``add``
+refuses the ref; ``update`` and ``upsert-context`` cannot touch the ref, the kind
+or the context. An apply on a done item reopens it; a dismissed one stays
+dismissed. These items are in no line of work, so ``directions`` does not list
+them as unassigned.
+
 REVISIONS cover the item AND its context entry: every change to either gives
 the item a fresh store-wide rev, so a refresh verdict computed from an older
 state of either (e.g. a swapped ``trail:`` source) fails the batch's rev check.
@@ -114,12 +123,11 @@ import re
 import sys
 from dataclasses import dataclass, field
 
-# todo.md is format 4 since t2335_1 (direction records and the `direction`
-# context key); formats 1-3 are still READ (render emits the parsed version,
-# so render∘parse stays the identity) and are upgraded by the first write that
-# changes them. qa.md did not change and stays format 1.
-TODO_FORMAT_VERSION = 4
-TODO_READ_FORMATS = (1, 2, 3, 4)
+# todo.md is format 5 (the `priority:` ref); formats 1-4 are still READ (render
+# emits the parsed version, so render∘parse stays the identity) and are upgraded
+# by the first write that changes them. qa.md did not change and stays format 1.
+TODO_FORMAT_VERSION = 5
+TODO_READ_FORMATS = (1, 2, 3, 4, 5)
 QA_FORMAT_VERSION = 1
 
 TODO_BANNER = (
@@ -144,6 +152,8 @@ RECOVER_FORMAT = 3
 # The first format whose grammar has direction records (the `| rev=` heading and
 # the nine header lines) and spells the context key `direction`.
 DIRECTION_FORMAT = 4
+# The first format whose grammar has the `priority:` ref.
+PRIORITY_REF_FORMAT = 5
 
 
 def todo_header(version: int) -> str:
@@ -282,6 +292,9 @@ PUSH_REF_RE = re.compile(
 # kind=task. The `t` is mandatory and lower case; the ref is accepted only in
 # its canonical spelling (no normalization), so dedup by ref stays exact.
 RECOVER_REF_RE = re.compile(r"^recover:t([1-9][0-9]*(?:_[1-9][0-9]*)?)\Z")
+# A pending priority question: `priority:t<N>[_<M>]` -- one item per task,
+# kind=question. Canonical spelling only, as for `recover:`.
+PRIORITY_REF_RE = re.compile(r"^priority:t([1-9][0-9]*(?:_[1-9][0-9]*)?)\Z")
 # The `incarnation` origin value: the 12-hex episode key of a recovery item.
 INCARNATION_RE = re.compile(r"^[0-9a-f]{12}\Z")
 CAPTURE_RE = re.compile(r"^sources/([0-9a-f]{16})\.txt#L([1-9][0-9]*)(?:-L([1-9][0-9]*))?\Z")
@@ -890,6 +903,9 @@ def parse_todo(text: str, path: str = "todo.md") -> TodoStore:
             if store.format < RECOVER_FORMAT and item.ref.startswith("recover:"):
                 raise FormatError(path, lineno, f"recover refs need format={RECOVER_FORMAT} "
                                   f"(this file is format={store.format})")
+            if store.format < PRIORITY_REF_FORMAT and item.ref.startswith("priority:"):
+                raise FormatError(path, lineno, f"priority refs need format={PRIORITY_REF_FORMAT} "
+                                  f"(this file is format={store.format})")
             if item.num in store.items:
                 raise FormatError(path, lineno, f"duplicate item id c{item.num}")
             store.items[item.num] = item
@@ -1022,20 +1038,27 @@ def normalize_ref(ref: str) -> str:
     m = XREF_RE.match(ref)
     if m:
         return f"{m.group(1)}#{m.group(2)}"
-    if RECOVER_REF_RE.match(ref):
+    if RECOVER_REF_RE.match(ref) or PRIORITY_REF_RE.match(ref):
         return ref
     m = PUSH_REF_RE.match(ref)
     if m and _push_branch_ok(m.group(1)):
         return f"push:{m.group(1)}@{m.group(2).lower()}"
     raise RequestError(f"invalid ref {ref!r} (expected t<N>[_<M>], "
                        "<project>#<N>[_<M>] for a cross-repo task, "
-                       "push:<branch>@<sha> for a push reminder, or "
-                       "recover:t<N>[_<M>] for a crash-recovery item)")
+                       "push:<branch>@<sha> for a push reminder, "
+                       "recover:t<N>[_<M>] for a crash-recovery item, or "
+                       "priority:t<N>[_<M>] for a pending priority question)")
 
 
 def parse_recover_ref(ref: str):
     """The task id (``"12"`` / ``"12_3"``) of a canonical `recover:` ref, or None."""
     m = RECOVER_REF_RE.match(ref or "")
+    return m.group(1) if m else None
+
+
+def parse_priority_ref(ref: str):
+    """The task id (``"12"`` / ``"12_3"``) of a canonical `priority:` ref, or None."""
+    m = PRIORITY_REF_RE.match(ref or "")
     return m.group(1) if m else None
 
 
@@ -1109,6 +1132,8 @@ def _check_item_values(item: Item) -> None:
         raise RequestError(f"ref {item.ref!r} is not in canonical form")
     if parse_recover_ref(item.ref) and item.kind != "task":
         raise RequestError(f"a recover: ref needs kind=task (found kind={item.kind})")
+    if parse_priority_ref(item.ref) and item.kind != "question":
+        raise RequestError(f"a priority: ref needs kind=question (found kind={item.kind})")
     if item.outcome != _single_line("outcome", item.outcome, MAX_OUTCOME, False):
         raise RequestError("outcome is not in canonical form")
     if not item.title or item.title != _single_line("title", item.title, MAX_TITLE, True):
@@ -1327,9 +1352,11 @@ def known_directions(store) -> list:
 
 
 def unassigned_items(store) -> list:
-    """Item nums in state open or unknown that are in no direction."""
+    """Item nums in state open or unknown that are in no direction. A pending
+    priority question is not a line of work, so it is never one of them."""
     return [n for n in sorted(store.items)
             if store.items[n].state in ("open", "unknown")
+            and not parse_priority_ref(store.items[n].ref)
             and not item_direction(store, store.items[n])]
 
 
@@ -1892,14 +1919,16 @@ def _migrated_previous_generation(args, store: TodoStore, revs: Revs) -> str:
     that upgrades a store never leaves the old-format file behind as the
     backup: the wrapper installs this text as `todo.md.bak` instead (and keeps
     the original bytes under recovered/). It is the same items, contexts and
-    situation text; every block gets a fresh rev, and a block the current write
-    did not change (its rev is still 0 in `store`) takes the same one, so one
-    (slug, rev) names one state in both files.
+    situation text. A block that already has a rev (format 4 on) keeps it. One
+    without gets a fresh rev, and when the current write did not change it (its
+    rev is still 0 in `store`) it takes the same one there. So one (slug, rev)
+    names one state in both files.
     """
     base = load_todo(args.store)
     _prune_empty_directions(base)
     for slug in sorted(base.directions):
-        base.directions[slug].rev = revs.take()
+        if not base.directions[slug].rev:
+            base.directions[slug].rev = revs.take()
     for slug, d in store.directions.items():
         if not d.rev and slug in base.directions:
             d.rev = base.directions[slug].rev
@@ -1956,6 +1985,8 @@ def op_add(args, text):
     ref = normalize_ref(args.ref or "")
     if parse_recover_ref(ref):
         raise RequestError("recover: items are written by recovery-apply, not add")
+    if parse_priority_ref(ref):
+        raise RequestError("priority: items are written by priority-apply, not add")
     checked = normalize_ts(args.checked_at, allow_never=True)
     proto = Item(1, 1, args.kind, args.state, args.group, checked, ref,
                  args.derived, "", title)
@@ -2016,6 +2047,8 @@ def op_update(args, text):
     ref = normalize_ref(args.ref) if args.ref is not None else None
     if ref and parse_recover_ref(ref):
         raise RequestError("recover: items are written by recovery-apply, not update")
+    if ref and parse_priority_ref(ref):
+        raise RequestError("priority: items are written by priority-apply, not update")
     if args.kind is not None and args.kind not in KINDS:
         raise RequestError(f"invalid kind {args.kind!r}")
     if args.group is not None and args.group not in GROUPS:
@@ -2035,6 +2068,14 @@ def op_update(args, text):
         if entry is not None:
             raise RequestError(f"c{num} is a recovery item: its context is written "
                                "by recovery-apply, not update")
+    if parse_priority_ref(item.ref):
+        if ref is not None and ref != item.ref:
+            raise RequestError(f"c{num} is a priority question: its ref {item.ref} is fixed")
+        if args.kind is not None and args.kind != "question":
+            raise RequestError(f"c{num} is a priority question: its kind stays question")
+        if entry is not None:
+            raise RequestError(f"c{num} is a priority question: its context is "
+                               "written by priority-apply, not update")
     if ref:
         owner = _ref_owner(store, ref)
         if owner is not None and owner != num:
@@ -2494,6 +2535,9 @@ def op_upsert_context(args, text):
             raise RequestError(f"c{num} is a recovery item: the context must keep "
                                f"incarnation={recorded or '(none)'}; a new episode "
                                "goes through recovery-apply")
+    if parse_priority_ref(item.ref):
+        raise RequestError(f"c{num} is a priority question: its context is written "
+                           "by priority-apply")
     if old is not None and old.body_lines() == entry.body_lines():
         print(f"CONTEXT:c{num}|unchanged")
         return
@@ -2616,6 +2660,71 @@ def op_recovery_apply(args, text):
             item.rev = revs.take()
         changed = True
     if not changed:
+        print(f"UNCHANGED:c{owner}|{item.rev}")
+        return
+    _check_item_values(item)
+    _commit_todo(args, store, revs)
+    print(f"{'REOPENED' if reopen else 'APPLIED'}:c{owner}|{item.rev}")
+
+
+def op_priority_apply(args, text):
+    """One atomic, rev-guarded write of a pending priority question: create it,
+    replace its title and context, or reopen a done one. Always open, with an empty
+    outcome; closing one is an ordinary set-state."""
+    ref = normalize_ref(args.ref)
+    if not parse_priority_ref(ref):
+        raise RequestError(f"priority-apply takes a priority:t<N>[_<M>] ref (got {args.ref!r})")
+    expect = _parse_expect_rev(args.expect_rev)
+    title = _single_line("title", args.title, MAX_TITLE, True)
+    if not title:
+        raise RequestError("title must not be empty")
+    if not args.input:
+        raise RequestError("priority-apply needs a context (--context-file -)")
+    entry = validate_context_input(text, None)
+    if args.check_only:
+        return
+    store = load_todo(args.store)
+    owner = _ref_owner(store, ref)
+    if expect is None:
+        if owner is not None:
+            print(f"STALE:c{owner}|{store.items[owner].rev}")
+            return
+        num = alloc_id(args.store)
+        _check_context_values(entry, args.store)
+        _check_related(entry, num, num)
+        revs = Revs(args.store)
+        item = Item(num, revs.take(), "question", "open", "next", now_ts(), ref,
+                    "agent", "", title)
+        _check_item_values(item)
+        store.items[num] = item
+        store.contexts[num] = entry
+        _commit_todo(args, store, revs)
+        print(f"ADDED:c{num}|{item.rev}")
+        print(f"@NEXT_ID:{num + 1}")
+        return
+    if owner is None:
+        print(f"ABSENT:{ref}")
+        return
+    item = store.items[owner]
+    if item.rev != expect:
+        print(f"STALE:c{owner}|{item.rev}")
+        return
+    if item.state == "dismissed":
+        print(f"KEPT:c{owner}|dismissed")
+        return
+    old = store.contexts.get(owner)
+    if old is not None and not entry.direction:
+        entry.direction = old.direction     # the user's own assignment survives
+    _check_context_values(entry, args.store)
+    _check_related(entry, alloc_id(args.store), owner)
+    reopen = item.state == "done"
+    revs = Revs(args.store)
+    _apply(item, revs, state="open", outcome="", checked_at=now_ts(), title=title)
+    if old is None or old.body_lines() != entry.body_lines():
+        store.contexts[owner] = entry
+        if item.rev == expect:
+            item.rev = revs.take()
+    if item.rev == expect:
         print(f"UNCHANGED:c{owner}|{item.rev}")
         return
     _check_item_values(item)
@@ -3081,6 +3190,9 @@ def _build_parser() -> argparse.ArgumentParser:
         sp.add_argument(flag, required=True)
     sp.add_argument("--title", default=None)
     sp.add_argument("--group", default=None)
+    sp = mk("priority-apply", op_priority_apply, True, True)
+    for flag in ("--ref", "--expect-rev", "--title"):
+        sp.add_argument(flag, required=True)
     sp = mk("situation", op_situation, True, True)
     sp.add_argument("direction")
     sp.add_argument("--expect-rev", default=None)

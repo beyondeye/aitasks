@@ -1785,7 +1785,8 @@ class SitrepTuiApp(actions.SitrepActionsMixin, TuiSwitcherMixin, ShortcutsMixin,
                                           # t2350: the screen requests its own
                                           # scan on activation; nothing here.
                                           frozen_wanted=(self._frozen_scan is not None
-                                                         and item.kind == "question")))
+                                                         and self._item_action_ok(
+                                                             "request_frozen_review", item))))
         if task_id:
             # The details show the last scan; a fresh one updates them.
             self._kick_trails_scan()

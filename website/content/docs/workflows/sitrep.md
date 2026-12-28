@@ -8,7 +8,7 @@ depth: [intermediate]
 
 Sitrep keeps one todo list per repository, filled from finished agents' wrap-ups, so you can close their windows without losing what they said was left to do: the follow-up tasks they created, "push main when CI is green", the next wave of a trail. The sitrep agent keeps the list current, turns closing notes into action and watch items, and answers your questions from the sources the items point at.
 
-The sitrep agent is advisory. It never picks a task, pushes, commits or edits code, it changes only its own list, and it never types into another pane. The [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) types into the sitrep agent only when you press one of its request keys, and launches `/aitask-pick` for an item's task only when you press `p`.
+The sitrep agent is advisory. It never picks a task, pushes, commits or edits code, it changes only its own list, and it never types into another pane. The one exception is a priority you confirm when the agent asks [how much a follow-up task matters]({{< relref "/docs/skills/aitask-sitrep" >}}#deciding-priorities): it saves that in the task and commits it. The [sitrep TUI]({{< relref "/docs/tuis/sitrep" >}}) types into the sitrep agent only when you press one of its request keys, and launches `/aitask-pick` for an item's task only when you press `p`.
 
 ## Keeping the list
 
