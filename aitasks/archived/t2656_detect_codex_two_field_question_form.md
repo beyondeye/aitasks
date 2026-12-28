@@ -9,7 +9,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [codex_questions, codexcli, codeagent, shadow]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -21,7 +21,9 @@ anchor: 2281
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 13:06
-updated_at: 2026-12-28 17:56
+updated_at: 2026-12-28 22:59
+completed_at: 2026-12-28 22:59
+archival_id: arc_ca19ce8a8495f581
 ---
 
 ## Origin
@@ -84,3 +86,14 @@ Capture both fields in a narrow and a wide pane, then accept those footers in `c
 > **✅ gate:review_requested** run=2026-12-28T16:35:34Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-28T20:43:31Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-28T20:59:24Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:a216c2f81188530e
+
+> **✅ gate:risk_evaluated** run=2026-12-28T20:59:24Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2656/risk_evaluated_2026-12-28T20:59:24Z-risk_evaluated-a1.log`
