@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: medium
+risk_goal_achievement: medium
 effort: high
 depends: [t2510_4]
 issue_type: feature
@@ -153,3 +155,5 @@ one slice of it. The rules every slice must respect:
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-28T09:48:53Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T10:53:15Z status=pass attempt=1 type=human
