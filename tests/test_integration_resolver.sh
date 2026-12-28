@@ -144,6 +144,8 @@ run_int "$R" active-children 10 --exclude 10_2
 assert_eq "--exclude drops one child" \
     "ACTIVE:10_1|shared|aiplans/p10/p10_1_c1.md
 DIRTY:no_worktree" "$OUT"
+DECL10="DECLARED:feat/x|dev|main|parent=10|worktree=aiwork/t10_feat"
+TOKEN10="$(printf '%s\n' "$DECL10" | git hash-object --stdin)"
 run_int "$R" final-status 10
 assert_eq "final-status before the cut" \
     "CHILD:10_1|Implementing
@@ -155,7 +157,27 @@ TARGET_TIP:$MAIN_TIP
 TARGET_IN_INTEGRATION:unknown
 AHEAD_BEHIND:unknown
 LANDING:none||
-LANDING_IN_TARGET:n/a" "$OUT"
+LANDING_IN_TARGET:n/a
+$DECL10
+DECLARATION:$TOKEN10
+CHILDREN:
+VERIFY_KEY:$(printf 'missing %s \n' "$TOKEN10" | git hash-object --stdin)
+ROOT_DIRTY:0
+NEXT:CHILDREN_DISAGREE:10_1,10_2,10_3" "$OUT"
+# The names a user is shown and the token checked later are the same reading, and
+# the names are those of `resolve`.
+run_int "$R" resolve 10
+assert_contains "final-status names what resolve names" "INTEGRATION:${DECL10#DECLARED:}|cut=" "$OUT"
+for edit in "integration_branch feat/x feat/x9" "integration_base dev main" "integration_target main other"; do
+    read -r key from to <<<"$edit"
+    sed -i.bak "s#^$key: $from\$#$key: $to#" "$R/aitasks/t10_feat.md"
+    run_int "$R" final-status 10
+    decl="$(grep '^DECLARED:' <<<"$OUT")"
+    check "$key changed: the DECLARED line changes" test "$decl" != "$DECL10"
+    assert_contains "$key changed: the token is the new line's hash" \
+        "DECLARATION:$(printf '%s\n' "$decl" | git hash-object --stdin)" "$OUT"
+    mv "$R/aitasks/t10_feat.md.bak" "$R/aitasks/t10_feat.md"
+done
 
 # === ensure: base dev != target main ===========================================
 run_int_off "$R" ensure 10

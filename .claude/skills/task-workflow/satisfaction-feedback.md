@@ -49,7 +49,10 @@ drops the user's rating for the run. The following do NOT cover this prompt:
 The only valid skips are:
 - The profile key `enableFeedbackQuestions: false` (handled by Step 1
   substep 1 below before the prompt is reached), or
-- The user explicitly typing a rating in chat before the prompt fires.
+- The user explicitly typing a rating in chat before the prompt fires, or
+- A caller that asks for **Step 0 only**, because the run may still hold the merge
+  mutex and other tasks would wait for the answer (`integration-final-merge.md`,
+  `### Stop in flight`).
 
 ## Step 1 — Satisfaction question and verified-score update
 

@@ -181,6 +181,8 @@ remote-drift-check.md|The shared sequence ends the workflow
 parallel-admission.md|sequence ends the workflow — do NOT proceed to Step 7
 # Its last step is `### Stop in flight`, which shows the banner.
 integration-child.md|### Release, then stop
+SKILL.md|or ends the workflow, or sets `final_merge=true`
+SKILL.md|It ends the workflow itself, or continues at Step 9
 # --- descriptive prose ---
 SKILL.md|This check never ends the workflow
 SKILL.md|that *end the workflow* when they fire

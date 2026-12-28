@@ -703,10 +703,11 @@ assert_eq "handle_child_task_completion holds no inline Done check" "0" \
     "$(grep -c '!= "Done"' <<<"$HCTC" || true)"
 
 # A non-child --status Done must still exit 0 and reach its commit step: the
-# shared predicate's "no rewrite" answer is not a failure.
+# shared predicate's "no rewrite" answer is not a failure. Without the preview: with
+# it, an unlanded parent is refused (tests/test_integration_final_merge.sh).
 task_fm "$R/aitasks/t104_done.md" "$DECL3"
 git -C "$R/.aitask-data" add -A >/dev/null 2>&1; git -C "$R/.aitask-data" commit -qm "seed t104" >/dev/null 2>&1
-upd "$R" --batch 104 --status Done --commit --silent 2>/dev/null; rc=$?
+( unset AIT_INTEGRATION_PREVIEW; upd "$R" --batch 104 --status Done --commit --silent ) 2>/dev/null; rc=$?
 assert_exit_zero_rc "a parent's --status Done --commit exits 0" "$rc"
 assert_contains "...and commits the task file" "t104_done.md" \
     "$(git -C "$R/.aitask-data" show --name-only --pretty=format: HEAD)"

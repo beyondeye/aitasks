@@ -484,6 +484,14 @@ reason "archival blocked — pending gate(s) \<csv\>", next "`ait gate pass <tas
 <gate>`, then re-run `/aitask-pickrem <task-id>`". End the workflow (skip the push
 below). **Never self-signal** a human gate.
 
+**Integration guard (exit non-zero as well):** `INTEGRATION_NOT_LANDED:<branch>|<target>`
+means that the task is a parent whose children landed on `<branch>`, which has not been
+merged into `<target>`. Nothing was archived, and that merge needs an approval that this
+skill cannot ask for. Show the **Stopped** banner (see
+`.agents/skills/task-workflow-remote-codex-/workflow-end.md`) with `outcome=in-flight`, reason "the integration
+branch \<branch\> has not been merged into \<target\>", next "`/aitask-pick <task-id>`
+in an attended session". End the workflow (skip the push below).
+
 **Parse structured output and handle without prompts:**
 
 - `ISSUE:<task_num>:<issue_url>` — Handle the linked issue:
@@ -507,6 +515,7 @@ below). **Never self-signal** a human gate.
 - `FOLDED_WARNING:<task_num>:<status>` — Display warning: "Folded task t\<N\> has status '\<status\>' — skipping deletion."
 
 - `PARENT_ARCHIVED:<path>` — Display: "All child tasks complete! Parent task also archived."
+- `PARENT_INTEGRATION_PENDING:<parent>|<branch>|<target>` — Display: "All child tasks of t\<parent\> are complete. Merge '\<branch\>' into '\<target\>' with `/aitask-pick <parent>` in an attended session."
 
 - `COMMITTED:<hash>` — Display: "Archival committed: \<hash\>"
 

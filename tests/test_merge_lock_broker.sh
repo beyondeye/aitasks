@@ -1475,8 +1475,14 @@ assert_eq "W9 flagless in a linked checkout: the branch's work is in" "own" "$(c
 assert_file_not_exists "W9 flagless in a linked checkout: the tag's content is not" "$RW/aiwork/tint/tag.txt"
 free_lock; tag_repo rw9b
 mutant shortname 's#"refs/heads/$task_branch" 2>&1#"$task_branch" 2>\&1#'
-( cd "$RW" && AIT_AGENT_PID="$AW" "$MUT" begin tA aitask/tint aitask/town "${IW[@]}" ) >/dev/null 2>&1
+( cd "$RW/aiwork/tint" && AIT_AGENT_PID="$AW" "$MUT" begin tA aitask/tint aitask/town ) >/dev/null 2>&1
 assert_file_exists "W9 control: the short name merges the tag" "$RW/aiwork/tint/tag.txt"
+# With the flag the branch is resolved to a commit first, so that is where a short name
+# would pick the tag.
+free_lock; tag_repo rw9c
+mutant shortpin 's#:-$(_branch_tip "$task_branch")}#:-$(git rev-parse "$task_branch^{commit}")}#'
+( cd "$RW" && AIT_AGENT_PID="$AW" "$MUT" begin tA aitask/tint aitask/town "${IW[@]}" ) >/dev/null 2>&1
+assert_file_exists "W9 control: the short name resolves to the tag" "$RW/aiwork/tint/tag.txt"
 
 echo "--- Case W10: the worktree is replaced while begin waits ---"
 # swap_during_wait <name> <broker> - tH holds the mutex; tA's begin has printed

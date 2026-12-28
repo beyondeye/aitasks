@@ -87,7 +87,7 @@ TLOCK = {"released", "held-ladder", "n/a"}
 V_CLEAN = {"`--task-complete`", "no"}
 V_CONT = {"archival", "re-run", "stop-in-flight"}
 
-VERBS = ["begin", "finish", "abort", "cleanup", "status"]
+VERBS = ["begin", "finish", "abort", "cleanup", "recover-cleanup", "status"]
 
 ANCHORS = [
     "## Probe — report the queue holder",

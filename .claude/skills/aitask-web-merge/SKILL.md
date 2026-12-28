@@ -396,6 +396,10 @@ are what a re-run or a manual finish needs. Handle the stop, then go to **6e**.
     that, publish `main` and the task data as Steps 6a-6b do, and remove the
     web branch only with the Step 6c `cleanup` command; a re-run
     of this skill would find an already-archived task and stop.
+  - `INTEGRATION_NOT_LANDED:<branch>|<target>` — the task is a parent whose
+    children landed on `<branch>`, which has not been merged into `<target>`.
+    Run `/aitask-pick <task_id>` locally: it asks for the approval, merges and
+    archives. Publish and clean up as for a manual-verification task above.
   - any other exit-2 line (for example `APPROVAL_PENDING:`) — show the output.
     Once its cause is resolved, a re-run of `/aitask-web-merge` is safe.
 - **Exit 1, or any other non-zero exit — never recommend a re-run.** Only the
@@ -420,6 +424,7 @@ are what a re-run or a manual finish needs. Handle the stop, then go to **6e**.
 - `ISSUE:<task_num>:<issue_url>` — Execute the **Issue Update Procedure** below for this task
 - `PARENT_ISSUE:<task_num>:<issue_url>` — Execute the **Issue Update Procedure** for the parent task
 - `PARENT_ARCHIVED:<path>` — Inform user: "All child tasks complete! Parent task also archived."
+- `PARENT_INTEGRATION_PENDING:<parent>|<branch>|<target>` — Inform user: "All child tasks of t\<parent\> are complete. Merge '\<branch\>' into '\<target\>' with `/aitask-pick <parent>`."
 - `COMMITTED:<hash>` — Note the commit hash
 - `ARCHIVED_TASK:<path>` / `ARCHIVED_PLAN:<path>` — Informational, display to user
 

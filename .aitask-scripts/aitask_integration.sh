@@ -22,7 +22,12 @@
 #   aitask_integration.sh resolve <task_id>
 #   aitask_integration.sh ensure <parent_id>
 #   aitask_integration.sh active-children <parent_id> [--exclude <child_id>]
-#   aitask_integration.sh final-status <parent_id>
+#   aitask_integration.sh final-status <parent_id> [--approved <sha>]
+#   aitask_integration.sh landing-check <parent_id>
+#   aitask_integration.sh final-land <parent_id> --declaration <token> --approved <sha>
+#                                    --source <sha> --target-tip <sha> --children <csv>
+#   aitask_integration.sh reconcile <parent_id> [--child-lock <token>]
+#   aitask_integration.sh release-sync <parent_id> [--stop]
 #   aitask_integration.sh child-plan <child_id> [--approved]
 #   aitask_integration.sh child-edits <child_id>
 #   aitask_integration.sh repair-open <child_id>
@@ -84,7 +89,8 @@
 #     worktree, own = another path, none = empty, unknown = no plan). DIRTY
 #     counts staged + unstaged + untracked entries, only for wt=USABLE.
 #
-# final-status <parent_id> - evidence lines, no verdict:
+# final-status <parent_id> [--approved <sha>] - evidence lines, no verdict. All of
+# them come from one reading; when any of it fails, nothing is printed:
 #   CHILD:<child_id>|<status>                (each active child file)
 #   PENDING:<n>                              (those not Done / Folded)
 #   INTEGRATION_TIP:<sha|missing>
@@ -93,6 +99,64 @@
 #   AHEAD_BEHIND:<ahead>|<behind>  or  AHEAD_BEHIND:unknown   (integration vs target)
 #   LANDING:<none|intent|landed>|<sha>|<ts>
 #   LANDING_IN_TARGET:<yes|no|n/a|unknown>
+#   DECLARED:<branch>|<base>|<target>|parent=<N>|worktree=<path>
+#   DECLARATION:<token>                      (the hash of exactly that DECLARED: line)
+#   CHILDREN:<csv>                           (every archived child id, loose or bundled)
+#   VERIFY_KEY:<token>                       (what a verification is about: a hash of the
+#                                            integration tip, DECLARATION and CHILDREN)
+#   ROOT_DIRTY:<n>                           (changed tracked files in the main checkout)
+#   NEXT:<state>  the first of these that is true:
+#     UNRECONCILED             a landing was started and its result is not recorded
+#     CHILDREN_DISAGREE:<ids>  the parent's children_to_implement and the active child
+#                              files do not name the same children (a child that is
+#                              Done but not archived included), or a child exists
+#                              although the parent has landed
+#     LANDED | NOT_SPLIT | CHILDREN_PENDING | TARGET_MISSING | NOT_CUT
+#     WORKTREE:<wt state>      the integration worktree is not USABLE
+#     WORKTREE_DIRTY:<n>       it has changed or untracked files, or an unfinished merge
+#     READY                    no child is left, and the branch can be verified and landed
+#   SINCE_APPROVAL:<none|csv|rewritten>      (only with --approved)
+#     The commits on the integration branch after <sha>, oldest first, without the
+#     target's own commits and without clean merges of the target. A merge is
+#     clean only when its content is exactly what git produces from its two
+#     parents. `rewritten`: <sha> is no longer part of the branch.
+#
+# landing-check <parent_id> - may this parent be completed? Read-only, one line:
+#   NONE | LANDED:<branch>|<target> | NOT_LANDED:<branch>|<target>|<reason>
+#
+# Every write of integration_landing is made by final-land or reconcile, while they
+# hold the parent's child-creation lock (child_<N>), and is committed.
+#
+# final-land <parent_id> ... - recheck, land once and record, in one process. An
+# approval covers the approved commit, the target branch and the children, plus
+# clean merges of the target, and nothing else:
+#   LANDED:<sha>                     landed and recorded
+#   LANDED_UNRECORDED:<sha>          landed; the record could not be committed
+#   DECLARATION_CHANGED | CHILDREN_CHANGED | TARGET_ADVANCED | SOURCE_CHANGED
+#                                    not what was approved and verified; nothing merged
+#   NOT_LANDED:<broker verdict>      the broker's answer to `begin`, word for word
+#   NOT_LANDED:NO_VERDICT:<exit>     the broker gave none and may still be running;
+#                                    the intent record stays for reconcile
+#   REFUSED <code>                   (exit 1) nothing merged
+# The merge reservation is kept after LANDED, LANDED_UNRECORDED, MERGE_FAILED and
+# RETAINED; `aitask_merge_task.sh status` tells.
+#
+# reconcile <parent_id> - settle a landing whose result was never recorded.
+# --child-lock <token>: the caller already holds child_<N>, under that owner token.
+#   RECONCILED:none | RECONCILED:landed
+#   RECONCILED:promoted              the target contains the commit; now recorded
+#   RECONCILED:cleared               proven not landed; the record is removed
+#   REFUSED <code>                   (exit 1) cannot be decided here; record unchanged
+#
+# release-sync <parent_id> [--stop] - give up the merge reservation of the final
+# merge's sync, and say who holds it now. Judged from the reservation alone, so
+# it also works after the declaration changed. Only the first two exit 0:
+#   NOT_HELD                         free, or another task's
+#   RELEASED[:merge_left|:edits_left]
+#   UNRESOLVED:<merge|edits>         still held (never with --stop, which aborts a
+#                                    merge and leaves edits where they are)
+#   LANDING_HELD                     the reservation is the landing's; not touched
+#   STILL_HELD:<verdict> | UNKNOWN:<reason>
 #
 # Both evidence verbs read every child (and, for active-children, the first plan
 # header of each Implementing child) through the shared YAML parser in one scan.
@@ -151,8 +215,10 @@
 #
 # Exit codes: 0 result; 1 refusal or error (reason on stderr); 2 usage.
 #
-# Verbs still to come: followup-route (t2510_6), final-land and reconcile
-# (t2510_5).
+# Verbs still to come: followup-route (t2510_6).
+#
+# TEST-ONLY SEAM: AIT_INTEGRATION_LAND_HOOK runs between the landing and its record.
+# Like the broker's seams it needs the marker file <lock_base>/.ait_merge_test_seams.
 
 set -euo pipefail
 
@@ -243,10 +309,34 @@ snapshot() {
     printf '%s' "$d/$(basename -- "$file")"
 }
 
+# take_child_lock <parent_id> <what> - hold the parent's child-creation lock, which
+# child creation, ensure and every landing-record write share. Same retries and gc
+# window as aitask_create.sh's acquire_child_lock. Never call it inside $( ).
+take_child_lock() {
+    local lock_dir
+    lock_dir="$(ait_lock_dir "child_$1")" \
+        || err "cannot resolve the child lock base for parent $1"
+    if ! stale_lock_acquire "$lock_dir" 20 0.5 "child lock for parent $1 ($2)" \
+            "$_STALE_LOCK_GC_WINDOW_DEFAULT"; then
+        err "could not acquire the child creation lock for parent $1$(stale_lock_describe "$lock_dir")"
+    fi
+    _INT_LOCK_DIR="$lock_dir"
+    _INT_LOCK_TOKEN="$STALE_LOCK_TOKEN"
+}
+
+# drop_child_lock - 1 when the lock could not be released (already warned about).
+drop_child_lock() {
+    local rc=0
+    [[ -n "$_INT_LOCK_DIR" ]] || return 0
+    stale_lock_release "$_INT_LOCK_DIR" "$_INT_LOCK_TOKEN" || rc=1
+    _INT_LOCK_DIR=""
+    return "$rc"
+}
+
 # --- mode derivation ----------------------------------------------------------------
 
 # mode_for <task_id> - sets MODE (NONE | INTEGRATION) and, for INTEGRATION:
-#   I_BRANCH I_BASE I_TARGET I_PARENT I_PARENT_NAME
+#   I_BRANCH I_BASE I_TARGET I_PARENT I_PARENT_NAME I_PARENT_FILE
 #   I_LANDING (none|intent|landed) I_LANDING_SHA I_LANDING_TS
 #   E_REL E_ABS (the expected worktree path; E_ABS from the validated main root)
 # Errors exit 1; never a silent NONE for something it could not read.
@@ -255,7 +345,7 @@ mode_for() {
     local id="$1" parent child_file parent_file snap st rest rc
     MODE=NONE
     I_BRANCH="" I_BASE="" I_TARGET="" I_PARENT="" I_PARENT_NAME="" I_MAIN_ROOT=""
-    I_LANDING=none I_LANDING_SHA="" I_LANDING_TS=""
+    I_LANDING=none I_LANDING_SHA="" I_LANDING_TS="" I_PARENT_FILE=""
     E_REL="" E_ABS=""
 
     # 1. The rollout gate reads nothing.
@@ -335,6 +425,7 @@ mode_for() {
     done
 
     I_PARENT="$parent"
+    I_PARENT_FILE="$parent_file"
     I_PARENT_NAME="$(basename -- "$parent_file" .md)"
     E_REL="aiwork/$I_PARENT_NAME"
     E_ABS="$main_root/$E_REL"
@@ -451,7 +542,7 @@ refuse() {
 
 cmd_ensure() {
     [[ $# -eq 1 ]] || usage
-    local id lock_dir t_branch t_base t_target t_landing out rc q_e q_b q_f
+    local id t_branch t_base t_target t_landing out rc q_e q_b q_f
     id="$(need_parent_id "$1")"
     mode_for "$id"
     if [[ "$MODE" == NONE ]]; then
@@ -461,17 +552,9 @@ cmd_ensure() {
     t_branch="$I_BRANCH" t_base="$I_BASE" t_target="$I_TARGET"
     t_landing="$I_LANDING|$I_LANDING_SHA|$I_LANDING_TS"
 
-    # The parent's child-creation lock: child creation and the landing writer
-    # hold it too, so the declaration and landing read under it are current.
-    # Same retries and gc window as aitask_create.sh's acquire_child_lock.
-    lock_dir="$(ait_lock_dir "child_${id}")" \
-        || err "cannot resolve the child lock base for parent $id"
-    if ! stale_lock_acquire "$lock_dir" 20 0.5 "child lock for parent $id (integration ensure)" \
-            "$_STALE_LOCK_GC_WINDOW_DEFAULT"; then
-        err "could not acquire the child creation lock for parent $id$(stale_lock_describe "$lock_dir")"
-    fi
-    _INT_LOCK_DIR="$lock_dir"
-    _INT_LOCK_TOKEN="$STALE_LOCK_TOKEN"
+    # Child creation and the landing writer hold this lock too, so the declaration
+    # and landing read under it are current.
+    take_child_lock "$id" "integration ensure"
 
     # Re-read under the lock; refuse rather than act on a stale tuple.
     mode_for "$id"
@@ -554,11 +637,8 @@ cmd_ensure() {
     fi
     echo "DATA $out"
 
-    if ! stale_lock_release "$_INT_LOCK_DIR" "$_INT_LOCK_TOKEN"; then
-        _INT_LOCK_DIR=""
-        err "child creation lock for parent $id not released — the parent key stays wedged (see warning above)"
-    fi
-    _INT_LOCK_DIR=""
+    drop_child_lock \
+        || err "child creation lock for parent $id not released — the parent key stays wedged (see warning above)"
 }
 
 # --- active-children --------------------------------------------------------------------
@@ -588,7 +668,9 @@ count_dirty() {
 # with want_plans=1, the first plan header of each Implementing child -- through
 # the shared YAML parser (task_yaml.parse_frontmatter), so quoted values read
 # as their value. argv: <lib_dir> <task_dir> <plan_dir> <parent> <want_plans>
-# <exclude child id|"">; the excluded child is skipped before anything is read.
+# <exclude child id|""> <parent task file|"">; the excluded child is skipped before
+# anything is read. With a parent file, its children_to_implement comes first, as
+# one line `=\x1f<ids, comma separated>`.
 # Output, one line per child file in child-number order, fields separated by
 # \x1f (never a whitespace IFS character, which would collapse empty fields):
 #   <child_id> <status> <plan path|""> <Worktree|""> <present|absent>
@@ -606,7 +688,7 @@ except Exception as exc:
     sys.stderr.write("the task YAML parser is unavailable (%s)\n" % exc)
     sys.exit(3)
 task_dir, plan_dir, parent, want_plans = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] == "1"
-exclude = sys.argv[6]
+exclude, parent_file = sys.argv[6], sys.argv[7]
 
 def listing(d):
     # Absent only when nothing at all is there (not even a dangling link) AND
@@ -649,6 +731,17 @@ try:
     pdir = os.path.join(plan_dir, "p" + parent)
     plans = listing(pdir) if want_plans else []
     out = []
+    if parent_file:
+        listed = header(parent_file).get("children_to_implement")
+        if listed in (None, ""):
+            listed = []
+        if not isinstance(listed, list):
+            raise ValueError("%s: children_to_implement is not a list" % parent_file)
+        ids = [re.sub(r"^t", "", str(c).strip()) for c in listed]
+        for c in ids:
+            if not re.match(r"^%s_[0-9]+$" % re.escape(parent), c):
+                raise ValueError("%s: children_to_implement names %r" % (parent_file, c))
+        out.append("=\x1f" + ",".join(ids))
     for _, num, name in children:
         if parent + "_" + num == exclude:
             continue
@@ -670,14 +763,15 @@ for line in out:
     print(line)
 '
 
-# scan_children <want_plans 0|1> [<exclude>] - sets SCAN_OUT for I_PARENT; errors exit 1.
+# scan_children <want_plans 0|1> [<exclude>] [<parent task file>] - sets SCAN_OUT for
+# I_PARENT; errors exit 1.
 SCAN_OUT=""
 scan_children() {
     local py rc=0 errf
     py="$(resolve_python 2>/dev/null)" || err "the child scan needs python3 with PyYAML (ait setup repairs it)"
     errf="$_INT_SNAP_ROOT/scan.err"
     SCAN_OUT="$("$py" -B -c "$_INT_SCAN_PY" "$SCRIPT_DIR/lib" "$TASK_DIR" "$PLAN_DIR" \
-        "$I_PARENT" "$1" "${2:-}" 2>"$errf")" || rc=$?
+        "$I_PARENT" "$1" "${2:-}" "${3:-}" 2>"$errf")" || rc=$?
     [[ "$rc" -eq 0 ]] || err "cannot read the children of t$I_PARENT: $(cat "$errf" 2>/dev/null)"
 }
 
@@ -745,36 +839,162 @@ ancestry() {
     esac
 }
 
+hash_text() { printf '%s\n' "$1" | git hash-object --stdin; }
+
+# archived_children - print the ids of every archived child of I_PARENT, sorted,
+# comma separated. A finished child can be a loose file here and an entry of a
+# bundle in another clone (`ait zip-old`), so both are read, and loose files twice:
+# zip-old writes the bundle before it deletes the file, unpacking writes the file
+# before it drops the bundle entry, so a record on the move is always seen. A place
+# that is there and cannot be read is an error, never a shorter list.
+archived_children() {
+    local dir="$ARCHIVED_DIR/t$I_PARENT" numbered b f listing pass ids=""
+    local rx="(^|/)t${I_PARENT}/t(${I_PARENT}_[0-9]+)_[^/]*\.md$"
+    for pass in loose bundled loose; do
+        if [[ "$pass" == loose ]]; then
+            [[ -e "$dir" || -L "$dir" ]] || continue
+            [[ -d "$dir" && -r "$dir" && -x "$dir" ]] || { echo "cannot read $dir" >&2; return 1; }
+            for f in "$dir"/*.md; do
+                [[ "$f" =~ $rx ]] && ids+="${BASH_REMATCH[2]}"$'\n'
+            done
+            continue
+        fi
+        numbered="$(archive_path_for_id "$I_PARENT" "$ARCHIVED_DIR")"
+        for b in "$numbered" "${numbered%.tar.zst}.tar.gz" \
+                 "$ARCHIVED_DIR/old.tar.zst" "$ARCHIVED_DIR/old.tar.gz"; do
+            [[ -e "$b" || -L "$b" ]] || continue
+            listing="$(_archive_list_checked "$b")" || { echo "cannot list the archive $b" >&2; return 1; }
+            while IFS= read -r f; do
+                [[ "$f" =~ $rx ]] && ids+="${BASH_REMATCH[2]}"$'\n'
+            done <<<"$listing"
+        done
+    done
+    printf '%s' "$ids" | sort -t_ -k2,2n -u | paste -sd, -
+}
+
+# clean_merge <commit> <parent 1> <parent 2> - is the merge's content exactly what git
+# produces from its two parents? Not when git cannot tell (a git without
+# `merge-tree --write-tree` included).
+clean_merge() {
+    local tree
+    tree="$(git merge-tree --write-tree --no-messages "$2" "$3" 2>/dev/null)" || return 1
+    [[ -n "$tree" && "$tree" == "$(git rev-parse --verify --quiet "$1^{tree}" 2>/dev/null)" ]]
+}
+
+# since_approval <approved> <tip> <target tip|missing> - the SINCE_APPROVAL value.
+since_approval() {
+    local c p1 p2 more revs out=""
+    case "$(ancestry "$1" "$2")" in
+        yes) ;;
+        no) echo rewritten; return 0 ;;
+        *) return 1 ;;
+    esac
+    local -a not_new=("^$1")
+    [[ "$3" == missing ]] || not_new+=("^$3")
+    revs="$(git rev-list --topo-order --reverse --parents "$2" "${not_new[@]}")" || return 1
+    while read -r c p1 p2 more; do
+        [[ -n "$c" ]] || continue
+        if [[ -n "$p2" && -z "$more" && "$3" != missing && "$(ancestry "$p2" "$3")" == yes ]] \
+                && clean_merge "$c" "$p1" "$p2"; then
+            continue
+        fi
+        out+="${out:+,}$c"
+    done <<<"$revs"
+    echo "${out:-none}"
+}
+
+# next_state <listed csv> <active ids, space separated> - sets F_NEXT (see NEXT: above).
+next_state() {
+    local c both="" one="" n
+    local listed=" ${1//,/ } " active=" $2 "
+    if [[ "$I_LANDING" == intent ]]; then F_NEXT=UNRECONCILED; return 0; fi
+    for c in $listed; do
+        if [[ "$active" == *" $c "* ]]; then both+=" $c"; else one+="${one:+,}$c"; fi
+    done
+    for c in $active; do
+        [[ "$listed" == *" $c "* ]] || one+="${one:+,}$c"
+    done
+    if [[ "$I_LANDING" == landed ]]; then
+        for c in $both; do one+="${one:+,}$c"; done
+        F_NEXT="${one:+CHILDREN_DISAGREE:$one}"
+        F_NEXT="${F_NEXT:-LANDED}"
+        return 0
+    fi
+    # One child that both name is pending, whatever else the two disagree about.
+    if [[ -n "$both" ]]; then F_NEXT=CHILDREN_PENDING; return 0; fi
+    if [[ -n "$one" ]]; then F_NEXT="CHILDREN_DISAGREE:$one"; return 0; fi
+    if [[ -z "$F_CHILDREN" ]]; then F_NEXT=NOT_SPLIT; return 0; fi
+    if [[ "$F_TTIP" == missing ]]; then F_NEXT=TARGET_MISSING; return 0; fi
+    owned_worktree_state
+    if [[ "$F_ITIP" == missing && "$WT_STATE" == NONE ]]; then F_NEXT=NOT_CUT; return 0; fi
+    if [[ "$WT_STATE" != USABLE ]]; then F_NEXT="WORKTREE:$WT_STATE"; return 0; fi
+    n="$(count_dirty "$E_ABS")" || err "cannot read the state of $E_ABS"
+    # A merge whose resolution equals the branch's own content shows no change.
+    ! git -C "$E_ABS" rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1 || n=$((n + 1))
+    if [[ "$n" -gt 0 ]]; then F_NEXT="WORKTREE_DIRTY:$n"; else F_NEXT=READY; fi
+}
+
+# final_evidence [<approved sha>] - read all that final-status prints, into F_*. For
+# MODE=INTEGRATION only. Prints nothing; an error exits 1.
+final_evidence() {
+    local approved="${1:-}" cid status rest listed="" active=""
+    F_CHILD_LINES="" F_PENDING=0 F_SINCE=""
+    scan_children 0 "" "$I_PARENT_FILE"
+    while IFS=$'\x1f' read -r cid status rest; do
+        [[ -n "$cid" ]] || continue
+        if [[ "$cid" == "=" ]]; then listed="$status"; continue; fi
+        F_CHILD_LINES+="CHILD:$cid|$status"$'\n'
+        case "$status" in
+            Done|Folded) ;;
+            *) F_PENDING=$((F_PENDING + 1)) ;;
+        esac
+        [[ "$status" == Folded ]] || active+="${active:+ }$cid"
+    done <<<"$SCAN_OUT"
+
+    F_ITIP="$(tip_of "$I_BRANCH")"
+    F_TTIP="$(tip_of "$I_TARGET")"
+    F_DECLARED="DECLARED:$I_BRANCH|$I_BASE|$I_TARGET|parent=$I_PARENT|worktree=$E_REL"
+    F_DECLARATION="$(hash_text "$F_DECLARED")" || err "cannot hash the declaration"
+    F_CHILDREN="$(archived_children)" || err "cannot read the archived children of t$I_PARENT"
+    F_KEY="$(hash_text "$F_ITIP $F_DECLARATION $F_CHILDREN")" || err "cannot hash the evidence"
+    F_ROOT_DIRTY="$(git -C "$I_MAIN_ROOT" status --porcelain --untracked-files=no 2>/dev/null)" \
+        || err "cannot read the state of $I_MAIN_ROOT"
+    F_ROOT_DIRTY="$(printf '%s' "$F_ROOT_DIRTY" | grep -c '^' || true)"
+    next_state "$listed" "$active"
+    if [[ -n "$approved" ]]; then
+        integration_commit_exists "$approved" || err "$approved is not a commit in this repository"
+        [[ "$F_ITIP" != missing ]] || err "branch '$I_BRANCH' does not exist"
+        F_SINCE="$(since_approval "$approved" "$F_ITIP" "$F_TTIP")" \
+            || err "cannot compare branch '$I_BRANCH' with the approved commit $approved"
+    fi
+}
+
+is_oid() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
+
 cmd_final_status() {
-    [[ $# -eq 1 ]] || usage
-    local id cid status rest pending=0 itip ttip counts ahead behind evidence=""
+    local id approved="" counts
+    if [[ $# -eq 3 && "$2" == --approved ]]; then
+        approved="$3"
+        is_oid "$approved" || { echo "aitask_integration: --approved needs a full commit id" >&2; usage; }
+    elif [[ $# -ne 1 ]]; then
+        usage
+    fi
     id="$(need_parent_id "$1")"
     mode_for "$id"
     if [[ "$MODE" == NONE ]]; then
         echo NOT_INTEGRATION
         exit 1
     fi
-    scan_children 0
-    while IFS=$'\x1f' read -r cid status rest; do
-        [[ -n "$cid" ]] || continue
-        evidence+="CHILD:$cid|$status"$'\n'
-        case "$status" in
-            Done|Folded) ;;
-            *) pending=$((pending + 1)) ;;
-        esac
-    done <<<"$SCAN_OUT"
-    printf '%s' "$evidence"
-    echo "PENDING:$pending"
+    final_evidence "$approved"
 
-    itip="$(tip_of "$I_BRANCH")"
-    ttip="$(tip_of "$I_TARGET")"
-    echo "INTEGRATION_TIP:$itip"
-    echo "TARGET_TIP:$ttip"
-    if [[ "$itip" != missing && "$ttip" != missing ]]; then
-        echo "TARGET_IN_INTEGRATION:$(ancestry "$ttip" "$itip")"
-        if counts="$(git rev-list --left-right --count "$itip...$ttip" 2>/dev/null)"; then
-            read -r ahead behind <<<"$counts"
-            echo "AHEAD_BEHIND:$ahead|$behind"
+    printf '%s' "$F_CHILD_LINES"
+    echo "PENDING:$F_PENDING"
+    echo "INTEGRATION_TIP:$F_ITIP"
+    echo "TARGET_TIP:$F_TTIP"
+    if [[ "$F_ITIP" != missing && "$F_TTIP" != missing ]]; then
+        echo "TARGET_IN_INTEGRATION:$(ancestry "$F_TTIP" "$F_ITIP")"
+        if counts="$(git rev-list --left-right --count "$F_ITIP...$F_TTIP" 2>/dev/null)"; then
+            echo "AHEAD_BEHIND:${counts/[[:space:]]/|}"
         else
             echo "AHEAD_BEHIND:unknown"
         fi
@@ -786,11 +1006,392 @@ cmd_final_status() {
     echo "LANDING:$I_LANDING|$I_LANDING_SHA|$I_LANDING_TS"
     if [[ "$I_LANDING" == none ]]; then
         echo "LANDING_IN_TARGET:n/a"
-    elif [[ "$ttip" == missing ]] || ! integration_commit_exists "$I_LANDING_SHA"; then
-        echo "LANDING_IN_TARGET:unknown"
     else
-        echo "LANDING_IN_TARGET:$(ancestry "$I_LANDING_SHA" "$ttip")"
+        echo "LANDING_IN_TARGET:$(landing_in_target)"
     fi
+    echo "$F_DECLARED"
+    echo "DECLARATION:$F_DECLARATION"
+    echo "CHILDREN:$F_CHILDREN"
+    echo "VERIFY_KEY:$F_KEY"
+    echo "ROOT_DIRTY:$F_ROOT_DIRTY"
+    echo "NEXT:$F_NEXT"
+    [[ -z "$approved" ]] || echo "SINCE_APPROVAL:$F_SINCE"
+}
+
+# --- the landing record -------------------------------------------------------------------
+
+# landing_in_target - does the target contain the recorded commit, right now?
+# yes | no | unknown (no such branch, or no such commit in this clone)
+landing_in_target() {
+    local ttip
+    ttip="$(tip_of "$I_TARGET")"
+    if [[ "$ttip" == missing ]] || ! integration_commit_exists "$I_LANDING_SHA"; then
+        echo unknown
+    else
+        ancestry "$I_LANDING_SHA" "$ttip"
+    fi
+}
+
+cmd_landing_check() {
+    [[ $# -eq 1 ]] || usage
+    local id why
+    id="$(need_parent_id "$1")"
+    mode_for "$id"
+    if [[ "$MODE" == NONE ]]; then
+        echo NONE
+        return 0
+    fi
+    case "$I_LANDING" in
+        none)   why=no_record ;;
+        intent) why=intent ;;
+        landed)
+            case "$(landing_in_target)" in
+                yes) echo "LANDED:$I_BRANCH|$I_TARGET"; return 0 ;;
+                no)  why=not_in_target ;;
+                *)   why=commit_or_target_unknown ;;
+            esac ;;
+        *) err "t$id: unexpected landing state '$I_LANDING'" ;;
+    esac
+    echo "NOT_LANDED:$I_BRANCH|$I_TARGET|$why"
+}
+
+# only_record_edits - may the parent's task file be committed for the landing record?
+# The record is committed with the whole file, so no when the file differs from its
+# last commit in anything a person could have written. What the framework writes and
+# leaves for the next commit goes along: the record itself, updated_at, the
+# active_gates fields and the entries of `## Gate Runs`. Every gate run adds some.
+only_record_edits() {
+    local was now
+    was="$(task_git show "HEAD:$I_PARENT_FILE" 2>/dev/null)" || return 1
+    now="$(cat -- "$I_PARENT_FILE" 2>/dev/null)" || return 1
+    [[ "$(written_by_people "$was")" == "$(written_by_people "$now")" ]]
+}
+
+# written_by_people <task file text> - the text without what the framework writes in it.
+# Blank lines around the ledger come and go with it, so runs of them count as one.
+written_by_people() {
+    awk '
+        NR == 1 && $0 == "---" { front = 1; print; next }
+        front && $0 == "---"   { front = 0; print; next }
+        front && /^(integration_landing|updated_at|active_gates[a-z_]*): / { next }
+        !front && /^## /       { ledger = ($0 == "## Gate Runs") }
+        ledger && (/^## Gate Runs$/ || /^>/ || /^<!-- .* -->$/) { next }
+        /^[[:space:]]*$/       { if (!front) { blank = 1; next } }
+        blank                  { print ""; blank = 0 }
+        { print }
+    ' <<<"$1"
+}
+
+# recorded_landing <HEAD|file> - the landing record as committed, or as it stands in the
+# working file. Empty when there is none; 1 when it cannot be read.
+recorded_landing() {
+    local text
+    if [[ "$1" == HEAD ]]; then
+        text="$(task_git show "HEAD:$I_PARENT_FILE" 2>/dev/null)" || return 1
+    else
+        text="$(cat -- "$I_PARENT_FILE" 2>/dev/null)" || return 1
+    fi
+    awk 'NR > 1 && $0 == "---" { exit }
+         sub(/^integration_landing: /, "") { print; exit }' <<<"$text"
+}
+
+# write_landing <record|""> - write (or clear) the record and commit it, for a caller that
+# holds the child lock. 0 only when the last commit really says so.
+write_landing() {
+    local got
+    "$SCRIPT_DIR/aitask_update.sh" --batch "$I_PARENT" --integration-landing "$1" \
+        --commit --silent >/dev/null || true
+    got="$(recorded_landing file)" && [[ "$got" == "$1" ]] || return 1
+    got="$(recorded_landing HEAD)" && [[ "$got" == "$1" ]]
+}
+
+# landing_record <intent|landed> <sha> - the record's text, dated now.
+landing_record() {
+    printf '%s %s @ %s on %s into %s' "$1" "$2" "$(date '+%Y-%m-%d %H:%M')" "$I_BRANCH" "$I_TARGET"
+}
+
+# broker <verb> <args...> - the merge broker, from the main checkout.
+broker() { ( cd "$I_MAIN_ROOT" && "$SCRIPT_DIR/aitask_merge_task.sh" "$@" ); }
+
+# --- final-land -----------------------------------------------------------------------------
+
+# answer <line> - let the child lock go, then print the one answer line.
+answer() {
+    drop_child_lock || warn "the parent's child creation lock was not released (see above)"
+    echo "$1"
+    exit 0
+}
+
+# declaration_now - the DECLARATION token as the task file has it now; empty when it is
+# no longer usable. In a subshell: a declaration that cannot be read exits there.
+declaration_now() (
+    mode_for "$1" 2>/dev/null
+    [[ "$MODE" == INTEGRATION ]] || exit 0
+    hash_text "DECLARED:$I_BRANCH|$I_BASE|$I_TARGET|parent=$I_PARENT|worktree=$E_REL"
+)
+
+land_seam() {
+    [[ -n "${AIT_INTEGRATION_LAND_HOOK:-}" ]] || return 0
+    [[ -f "$(dirname -- "$_INT_LOCK_DIR")/.ait_merge_test_seams" ]] || return 0
+    warn "aitask_integration: TEST SEAM ACTIVE - running the landing hook"
+    eval "$AIT_INTEGRATION_LAND_HOOK" || true
+}
+
+cmd_final_land() {
+    local id declaration="" approved="" source="" target_tip="" children="" n=0 now out rc=0 cleared
+    [[ $# -ge 1 ]] || usage
+    id="$(need_parent_id "$1")"; shift
+    while [[ $# -gt 0 ]]; do
+        [[ $# -ge 2 ]] || usage
+        case "$1" in
+            --declaration) declaration="$2" ;;
+            --approved)    approved="$2" ;;
+            --source)      source="$2" ;;
+            --target-tip)  target_tip="$2" ;;
+            --children)    children="$2" ;;
+            *) usage ;;
+        esac
+        n=$((n + 1)); shift 2
+    done
+    if [[ "$n" -ne 5 || -z "$declaration" || -z "$children" ]] \
+            || ! is_oid "$approved" || ! is_oid "$source" || ! is_oid "$target_tip"; then
+        echo "aitask_integration: final-land needs --declaration, --approved, --source, --target-tip and --children, with full commit ids" >&2
+        usage
+    fi
+    if [[ "${AIT_INTEGRATION_PREVIEW:-}" != 1 ]]; then
+        echo NOT_INTEGRATION
+        exit 1
+    fi
+
+    # New children wait from here on.
+    take_child_lock "$id" "integration final-land"
+    mode_for "$id"
+    [[ "$MODE" != NONE ]] || answer DECLARATION_CHANGED
+    final_evidence "$approved"
+    [[ "$F_DECLARATION" == "$declaration" ]] || answer DECLARATION_CHANGED
+    [[ "$I_LANDING" == none ]] || refuse "LANDING_RECORD $I_LANDING" \
+        "t$id already has a landing record. Settle it first: ./.aitask-scripts/aitask_integration.sh reconcile $id"
+    case "$F_NEXT" in
+        CHILDREN_*|NOT_SPLIT) answer CHILDREN_CHANGED ;;
+        TARGET_MISSING) refuse "$F_NEXT" "integration_target '$I_TARGET' is not a local branch" ;;
+    esac
+    [[ "$F_CHILDREN" == "$children" ]] || answer CHILDREN_CHANGED
+    [[ "$F_TTIP" == "$target_tip" ]] || answer TARGET_ADVANCED
+    [[ "$F_ITIP" == "$source" && "$F_SINCE" == none ]] || answer SOURCE_CHANGED
+    [[ "$F_NEXT" == READY ]] || refuse "$F_NEXT" "the integration worktree $E_REL is not ready; nothing was merged"
+
+    # A reservation this parent already holds is an earlier merge that nobody settled.
+    out="$(broker status 2>/dev/null)" || rc=$?
+    case "$rc:$out" in
+        0:HELD:"$id|"*) refuse "RESERVATION_HELD" \
+            "t$id already holds the merge reservation. Settle it first: ./.aitask-scripts/aitask_merge_task.sh status" ;;
+        0:FREE|0:FREE_GUARD_PRESENT:*|0:HELD:*) ;;
+        *) refuse "BROKER_STATUS ${out:-exit $rc}" "the merge broker's state cannot be read; nothing was merged" ;;
+    esac
+    only_record_edits || refuse "TASK_FILE_EDITED $I_PARENT_FILE" \
+        "$I_PARENT_FILE has changes that are not committed. The landing record is committed with this file, so commit or undo them first."
+
+    if ! write_landing "$(landing_record intent "$source")"; then
+        now="$(declaration_now "$id")" || now=""
+        write_landing "" || refuse "RECORD_NOT_CLEARED" \
+            "the landing record of t$id could not be written, or removed again. Nothing was merged. Look at: ./ait git status -- $I_PARENT_FILE"
+        [[ "$now" == "$declaration" ]] || answer DECLARATION_CHANGED
+        refuse "INTENT_NOT_RECORDED" "the landing record of t$id could not be committed; nothing was merged"
+    fi
+    # An edit of the declaration does not take the child lock, so one can arrive after
+    # the comparison above. From here on aitask_update.sh refuses it, because a
+    # record exists; and a record does not name the base.
+    now="$(declaration_now "$id")" || now=""
+    if [[ "$now" != "$declaration" ]]; then
+        write_landing "" || refuse "RECORD_NOT_CLEARED" \
+            "the declaration of t$id changed and its landing record could not be removed. Nothing was merged. Run: ./.aitask-scripts/aitask_integration.sh reconcile $id"
+        answer DECLARATION_CHANGED
+    fi
+
+    # The one landing call.
+    rc=0
+    out="$(broker begin "$id" "$I_TARGET" "$I_BRANCH" --wait-secs 0 --expect-source "$source" \
+        --expect-target "$target_tip" --child-lock "$_INT_LOCK_TOKEN")" || rc=$?
+    if [[ "$rc" -ne 0 || -z "$out" || "$out" == *$'\n'* ]]; then
+        echo "The merge broker gave no answer, so its merge may still be running. The landing record stays until reconcile can decide." >&2
+        answer "NOT_LANDED:NO_VERDICT:$rc"
+    fi
+    case "$out" in
+        MERGE_OK:*) land_seam ;;
+        # Somebody else owns the child lock now, and with it the record.
+        CHILD_LOCK_LOST|RETAINED:CHILD_LOCK_LOST) answer "NOT_LANDED:$out" ;;
+    esac
+
+    # What happened is decided by the target, not by the verdict.
+    I_LANDING_SHA="$source"
+    cleared=false
+    case "$(landing_in_target)" in
+        yes)
+            if write_landing "$(landing_record landed "$source")"; then answer "LANDED:$source"; fi
+            echo "t$id HAS landed on $I_TARGET, but the record could not be committed." >&2
+            answer "LANDED_UNRECORDED:$source" ;;
+        no) ! write_landing "" || cleared=true ;;
+    esac
+    # The late form of an early answer gets the early answer's name.
+    case "$out" in
+        TARGET_ADVANCED|SOURCE_CHANGED) now="$out" ;;
+        *) now="NOT_LANDED:$out" ;;
+    esac
+    # A record that is still there would refuse every retry, so an answer that allows
+    # one is not given. One that leaves the reservation held must be seen as it is.
+    case "$out" in
+        MERGE_FAILED:*|MERGE_CONFLICT:*|MERGE_OK:*|RETAINED:*) ;;
+        *) $cleared || refuse "RECORD_NOT_CLEARED" \
+               "the landing did not happen ($out), and its record could not be removed. Run: ./.aitask-scripts/aitask_integration.sh reconcile $id" ;;
+    esac
+    $cleared || echo "The landing record of t$id is still there; the next pick settles it." >&2
+    answer "$now"
+}
+
+# --- reconcile ------------------------------------------------------------------------------
+
+cmd_reconcile() {
+    local id token="" own_lock=true lock_dir out rc r
+    if [[ $# -eq 3 && "$2" == --child-lock && -n "$3" ]]; then
+        token="$3"; own_lock=false
+    elif [[ $# -ne 1 ]]; then
+        usage
+    fi
+    id="$(need_parent_id "$1")"
+    mode_for "$id"
+    if [[ "$MODE" == NONE || "$I_LANDING" == none ]]; then
+        echo RECONCILED:none
+        return 0
+    fi
+    # The child lock BEFORE anything about the merge mutex is read. A broker does it
+    # the other way round: mutex, then the owner of this lock, and it keeps the
+    # mutex once it merges. So either its reservation is seen here, or it finds
+    # that this lock has a new owner and lands nothing.
+    if $own_lock; then
+        take_child_lock "$id" "integration reconcile"
+    else
+        lock_dir="$(ait_lock_dir "child_$id")" || err "cannot resolve the child lock base for parent $id"
+        [[ "$(cat -- "$lock_dir/owner" 2>/dev/null)" == "$token" ]] \
+            || refuse "CHILD_LOCK_LOST" "the child creation lock of t$id has another owner"
+    fi
+    mode_for "$id"
+    if [[ "$MODE" == NONE || "$I_LANDING" == none ]]; then
+        drop_child_lock || true
+        echo RECONCILED:none
+        return 0
+    fi
+
+    local way_out="Try again when the other merge is done. If it is this parent's own, pick the parent: /aitask-pick $id"
+    if [[ "$I_LANDING" == landed && "$(recorded_landing HEAD)" == "$(recorded_landing file)" ]]; then
+        drop_child_lock || true
+        echo RECONCILED:landed
+        return 0
+    fi
+    only_record_edits || refuse "TASK_FILE_EDITED $I_PARENT_FILE" \
+        "$I_PARENT_FILE has changes that are not committed. The landing record is committed with this file, so commit or undo them first."
+    if [[ "$I_LANDING" == landed ]]; then
+        # It reached the file, but not its commit.
+        write_landing "$(recorded_landing file)" || refuse "RECORD_NOT_COMMITTED" \
+            "t$id has landed, but its record cannot be committed. Look at: ./ait git status -- $I_PARENT_FILE"
+        drop_child_lock || true
+        echo RECONCILED:landed
+        return 0
+    fi
+
+    # The order is the argument: the target, then the mutex, then the target again.
+    for r in before after; do
+        case "$(landing_in_target)" in
+            yes)
+                write_landing "$(landing_record landed "$I_LANDING_SHA")" \
+                    || refuse "RECORD_NOT_COMMITTED" "t$id has landed, but its record cannot be committed"
+                drop_child_lock || true
+                echo RECONCILED:promoted
+                return 0 ;;
+            no) ;;
+            *) refuse "UNDECIDED commit_or_target_unknown" \
+                   "this clone has no branch '$I_TARGET' or no commit $I_LANDING_SHA, so it cannot tell whether t$id landed. Fetch, then retry." ;;
+        esac
+        [[ "$r" == before ]] || break
+        rc=0
+        out="$(broker status 2>/dev/null)" || rc=$?
+        [[ "$rc" -eq 0 && "$out" == FREE ]] || refuse "MERGE_IN_PROGRESS ${out:-exit $rc}" \
+            "a landing of t$id may still be running. $way_out"
+    done
+    for r in $(git remote); do
+        if [[ "$(ancestry "$I_LANDING_SHA" "refs/remotes/$r/$I_TARGET")" == yes ]]; then
+            refuse "LANDED_ON_REMOTE $r/$I_TARGET" \
+                "$r/$I_TARGET contains the commit, but the local '$I_TARGET' does not. Bring '$I_TARGET' up to date, then retry."
+        fi
+    done
+    write_landing "" || refuse "RECORD_NOT_CLEARED" "the landing of t$id did not happen, but its record cannot be removed"
+    drop_child_lock || true
+    echo RECONCILED:cleared
+}
+
+# --- release-sync -----------------------------------------------------------------------------
+
+# release_answer <broker verdict> <suffix> - answer for a `finish`, or an `abort` that let go.
+release_answer() {
+    case "$1" in
+        RELEASED|ABORTED|RELEASED_NO_MERGE) echo "RELEASED$2"; exit 0 ;;
+        NOT_HELD|NOT_HOLDER:*) echo NOT_HELD; exit 0 ;;
+        RETAINED:*) echo "STILL_HELD:$1"; exit 1 ;;
+        *) echo "UNKNOWN:${1:-no_answer}"; exit 1 ;;
+    esac
+}
+
+cmd_release_sync() {
+    local id stop=false dir out why tree git_dir unfinished="" dirty
+    if [[ $# -eq 2 && "$2" == --stop ]]; then stop=true; elif [[ $# -ne 1 ]]; then usage; fi
+    id="$(need_parent_id "$1")"
+    # shellcheck source=lib/merge_lock.sh
+    source "$SCRIPT_DIR/lib/merge_lock.sh"
+    # The reservation alone decides, never the declaration: this verb also ends runs
+    # whose declaration changed under them.
+    I_MAIN_ROOT="$PWD"
+    dir="$(merge_lock_dir)" || { echo UNKNOWN:lock_dir; exit 1; }
+    out="$(broker status 2>/dev/null)" || { echo UNKNOWN:status_failed; exit 1; }
+    case "$out" in
+        FREE|FREE_GUARD_PRESENT:*) echo NOT_HELD; exit 0 ;;
+        HELD:"$id|"*) ;;
+        HELD:*) echo NOT_HELD; exit 0 ;;
+        *) echo "UNKNOWN:${out:-no_answer}"; exit 1 ;;
+    esac
+    if ! why="$(merge_lock_authorize "$dir" "$id")"; then
+        case "$why" in NOT_HOLDER:*) echo NOT_HELD; exit 0 ;; esac
+        echo "UNKNOWN:$why"; exit 1
+    fi
+    merge_lock_tree "$dir" || { echo UNKNOWN:record_damaged; exit 1; }
+    tree="$_MERGE_LOCK_TREE"
+    case "$_MERGE_LOCK_MODE" in
+        linked) ;;
+        root) echo LANDING_HELD; exit 1 ;;
+        *) echo UNKNOWN:record_without_checkout; exit 1 ;;
+    esac
+
+    if ! git_dir="$(git -C "$tree" rev-parse --path-format=absolute --git-dir 2>/dev/null)" ||
+       ! dirty="$(git -C "$tree" status --porcelain --untracked-files=no 2>/dev/null)"; then
+        echo UNKNOWN:worktree_unreadable; exit 1
+    fi
+    if [[ -f "$git_dir/MERGE_HEAD" ]] || grep -qE '^(DD|AU|UD|UA|DU|AA|UU) ' <<<"$dirty"; then
+        unfinished=merge
+    elif [[ -n "$dirty" ]]; then
+        unfinished=edits
+    fi
+    if [[ -n "$unfinished" ]] && ! $stop; then
+        echo "UNRESOLVED:$unfinished"; exit 1
+    fi
+    if [[ "$unfinished" == merge ]]; then
+        out="$(broker abort "$id" 2>/dev/null)" || out=""
+        case "$out" in
+            ABORT_FAILED:*|ABORT_UNSAFE:*) unfinished=merge_left ;;
+            *) release_answer "$out" "" ;;
+        esac
+    elif [[ "$unfinished" == edits ]]; then
+        unfinished=edits_left
+    fi
+    out="$(broker finish "$id" 2>/dev/null)" || out=""
+    release_answer "$out" "${unfinished:+:$unfinished}"
 }
 
 # --- child-plan ---------------------------------------------------------------------------
@@ -1197,6 +1798,10 @@ case "$cmd" in
     ensure)           cmd_ensure "$@" ;;
     active-children)  cmd_active_children "$@" ;;
     final-status)     cmd_final_status "$@" ;;
+    landing-check)    cmd_landing_check "$@" ;;
+    final-land)       cmd_final_land "$@" ;;
+    reconcile)        cmd_reconcile "$@" ;;
+    release-sync)     cmd_release_sync "$@" ;;
     child-plan)       cmd_child_plan "$@" ;;
     child-edits)      cmd_child_edits "$@" ;;
     repair-open)      cmd_repair_open "$@" ;;

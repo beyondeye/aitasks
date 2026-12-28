@@ -25,6 +25,25 @@
 # call names it and a recovery can never reach the main checkout by mistake. The
 # directory is proven before every use (_enter_merge_dir), never trusted.
 #
+# LANDING ONE EXACT COMMIT. `begin <N> <target> <branch> --expect-source <sha>
+# --expect-target <sha> --child-lock <token>` is the last merge of a parent's
+# integration branch (aitask_integration.sh final-land). The three options are
+# preconditions of that one merge, all or none, from the main checkout only:
+#   - it lands nothing unless both branches are still at the named commits, and
+#     then fast-forwards <target> to exactly <sha>, whatever merge.ff says;
+#   - <token> is the owner of the parent's child-creation lock (child_<N>). It is
+#     compared right AFTER the mutex is taken, and the mutex is kept once the
+#     merge has started. `aitask_integration.sh reconcile` owns that lock BEFORE it
+#     looks at the mutex. So a landing whose caller died either is seen by
+#     reconcile, or finds a new owner here and does nothing (CHILD_LOCK_LOST);
+#   - it never joins a reservation the parent already holds (exit 2).
+#
+# FILES GIT DOES NOT TRACK. git silently replaces an ignored file when a merge
+# starts tracking its path; --no-overwrite-ignore stops that for a fast-forward
+# only. A landing and every --in-worktree merge therefore look first
+# (_would_overwrite) and refuse with WOULD_OVERWRITE. A plain `begin` keeps
+# git's default.
+#
 # TEST-ONLY SEAMS are gated on a MARKER FILE, never on AITASKS_LOCK_DIR:
 # stale_lock.sh documents AITASKS_LOCK_DIR as a DEPLOYMENT seam ("point it at an
 # admin-created shared base") for multi-user shared checkouts - precisely where
@@ -54,6 +73,7 @@ infra()    { warn "aitask_merge_task: $*"; exit 1; }
 usage_err(){ warn "aitask_merge_task: $*"; exit 2; }
 
 BRANCH_RE='^[A-Za-z0-9._/-]+$'
+OID_RE='^([0-9a-f]{40}|[0-9a-f]{64})$'
 
 # --- test-only seams -------------------------------------------------------
 _test_seams_enabled() {
@@ -124,6 +144,8 @@ _head_branch() {
         refs/heads/?*) printf '%s' "${ref#refs/heads/}" ;;
     esac
 }
+
+_branch_tip() { git rev-parse --verify --quiet "refs/heads/$1^{commit}" 2>/dev/null || true; }
 
 # _proven_worktree <output_branch> — print the directory of the registered linked
 # worktree that really has <output_branch> checked out, or return 1. The proof is
@@ -209,6 +231,89 @@ _enter_recorded_dir() {
     esac
 }
 
+# _would_overwrite <tree-ish> — list, one per line, the untracked and ignored
+# files in this checkout that switching from HEAD to <tree-ish> would replace: a
+# file where a new path goes, files inside a directory that a new path replaces,
+# and a file or symbolic link where a new path needs a parent directory. Returns
+# 1 when git cannot answer; then nothing printed counts.
+#
+# Paths come from the two trees, so the user's own files are never enumerated.
+# Whether something at such a path is untracked is git's answer, not a -e test: on
+# a case-insensitive file system a renamed README also "exists" as Readme.
+_would_overwrite() {
+    local top list p d rest hit absent rc=0
+    local -A checked=()
+    top="$(git rev-parse --show-toplevel)" || return 1
+    list="$(mktemp "${TMPDIR:-/tmp}/aitask_merge_paths.XXXXXX")" || return 1
+    if ! git diff-tree -r --no-renames --diff-filter=A --name-only -z 'HEAD^{tree}' "$1" \
+            >"$list" 2>/dev/null; then
+        rm -f -- "$list"
+        return 1
+    fi
+    while IFS= read -r -d '' p; do
+        # The parents, outermost first: the first thing that is not a real
+        # directory decides, because nothing below it is reachable as a path. When
+        # that is nothing at all, no file is in the way. Every string is a possible
+        # file name, so this is a flag of its own.
+        hit="" absent=0 d="" rest="$p"
+        while [[ "$rest" == */* ]]; do
+            d="${d:+$d/}${rest%%/*}"
+            rest="${rest#*/}"
+            [[ -z "${checked[$d]:-}" ]] || continue
+            if [[ -L "$top/$d" || ( -e "$top/$d" && ! -d "$top/$d" ) ]]; then hit="$d"; break; fi
+            if [[ ! -e "$top/$d" ]]; then absent=1; break; fi
+            checked[$d]=1
+        done
+        [[ "$absent" -eq 0 ]] || continue
+        if [[ -z "$hit" ]]; then
+            [[ -e "$top/$p" || -L "$top/$p" ]] || continue
+            hit="$p"
+        fi
+        # The loop runs in the pipeline's subshell: leaving that with an error is
+        # what makes the whole pipeline, and so this function, fail.
+        git -C "$top" ls-files -o -z -- ":(top,literal)$hit" 2>/dev/null | tr '\n\0' '?\n' || exit 1
+    done <"$list" | LC_ALL=C sort -u || rc=1
+    rm -f -- "$list"
+    return "$rc"
+}
+
+# _refuse_moved <lock_dir> <source branch> <source sha> <target branch> <target sha>
+# — release and answer when a landing's branches are not where the caller verified them.
+_refuse_moved() {
+    [[ "$(_branch_tip "$2")" == "$3" ]] || _release_and_verdict "$1" "SOURCE_CHANGED"
+    [[ "$(_branch_tip "$4")" == "$5" ]] || _release_and_verdict "$1" "TARGET_ADVANCED"
+}
+
+# _refuse_other_head <lock_dir> <output_branch> — release and answer when this checkout
+# is not on the branch the merge is meant to move. Equal commits do not show that.
+_refuse_other_head() {
+    local now; now="$(_head_branch)"
+    [[ "$now" == "$2" ]] || _release_and_verdict "$1" "PREFLIGHT_HEAD_MISMATCH:$2:${now:-DETACHED}"
+}
+
+# _unlanded_commits <branch> <target> — how many commits of <branch> the target does
+# not contain. 0 when the branch is gone, "unknown" when git cannot say.
+_unlanded_commits() {
+    [[ -n "$(_branch_tip "$1")" ]] || { printf '0'; return 0; }
+    git rev-list --count "refs/heads/$1" "^refs/heads/$2" 2>/dev/null || printf 'unknown'
+}
+
+# _refuse_overwrite <lock_dir> <tree-ish> — release and answer WOULD_OVERWRITE when
+# the merge would replace a local file, or when that cannot be found out.
+_refuse_overwrite() {
+    local d="$1" lost n
+    if ! lost="$(_would_overwrite "$2")"; then
+        _release_and_verdict "$d" "WOULD_OVERWRITE:(not checked - git could not compare the merge result with this checkout)"
+    fi
+    [[ -n "$lost" ]] || return 0
+    n="$(grep -c . <<<"$lost")"
+    progress "These files are not tracked by git, and the merge would replace them:"
+    progress "$lost"
+    lost="$(head -n 20 <<<"$lost" | paste -sd, -)"
+    [[ "$n" -le 20 ]] || lost="$lost,(+$((n - 20)) more)"
+    _release_and_verdict "$d" "WOULD_OVERWRITE:$lost"
+}
+
 # _cleanup_lock_and_report <lock_dir> <verdict> — release then emit. Used on
 # every PRE-MERGE refusal: the reservation is only retained once a merge was
 # actually attempted.
@@ -291,10 +396,19 @@ cmd_begin() {
     local task_id="${1:-}" out_branch="${2:-}" task_branch="${3:-}"
     shift 3 || usage_err "begin needs <task_id> <output_branch> <task_branch>"
     local wait_secs=0 approval="" in_wt="" in_wt_set=0 merge_dir=""
+    local want_src="" want_tgt="" child_token="" n_landing=0 landing=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --wait-secs) wait_secs="${2:-0}"; shift 2 ;;
             --approval) approval="${2:-}"; shift 2 ;;
+            --expect-source|--expect-target|--child-lock)
+                [[ $# -ge 2 && -n "$2" ]] || usage_err "$1 needs a value"
+                case "$1" in
+                    --expect-source) want_src="$2" ;;
+                    --expect-target) want_tgt="$2" ;;
+                    *)               child_token="$2" ;;
+                esac
+                n_landing=$((n_landing + 1)); shift 2 ;;
             --in-worktree)
                 [[ $# -ge 2 ]] || usage_err "--in-worktree needs a path"
                 in_wt="$2"; in_wt_set=1; shift 2 ;;
@@ -304,6 +418,16 @@ cmd_begin() {
     [[ -n "$task_id" && -n "$out_branch" && -n "$task_branch" ]] ||
         usage_err "begin needs <task_id> <output_branch> <task_branch>"
     [[ "$wait_secs" =~ ^[0-9]+$ ]] || usage_err "--wait-secs must be an integer"
+    if [[ "$n_landing" -gt 0 ]]; then
+        [[ "$n_landing" -eq 3 && -n "$want_src" && -n "$want_tgt" && -n "$child_token" ]] ||
+            usage_err "--expect-source, --expect-target and --child-lock go together: all three or none"
+        [[ "$in_wt_set" -eq 0 ]] || usage_err "--expect-source cannot be combined with --in-worktree"
+        [[ "$want_src" =~ $OID_RE && "$want_tgt" =~ $OID_RE ]] ||
+            usage_err "--expect-source and --expect-target need full commit ids"
+        [[ "$task_id" =~ ^[0-9]+$ ]] || usage_err "--child-lock needs a parent task id, not '$task_id'"
+        merge_lock_is_main . || usage_err "a landing runs in the main checkout"
+        landing=1
+    fi
 
     # User-authored refs never reach a command line as literals.
     local b
@@ -333,6 +457,8 @@ cmd_begin() {
             *)  guard="${guard#MERGE_REFUSED:}"
                 usage_err "APPROVAL_REFUSED:${guard:-merge_guard_failed} - the merge was not approved as asked; ask for the merge approval again (aidocs/codeagents/codex_questions.md)" ;;
         esac
+        [[ "$landing" -eq 0 || -z "$approved_rev" || "$approved_rev" == "$want_src" ]] ||
+            usage_err "APPROVAL_REFUSED:approved_revision_differs - the approval names $approved_rev, the landing $want_src"
     fi
 
     # Merge in a linked worktree: name it relative to the main checkout, and
@@ -364,6 +490,18 @@ cmd_begin() {
         fi
     fi
 
+    if [[ "$landing" -eq 1 ]]; then
+        # A landing takes a reservation of its own. One this parent already holds
+        # may belong to a newer run, so it is neither used nor released.
+        [[ "$_BEGIN_REENTERED" -eq 0 ]] ||
+            usage_err "t$task_id already holds the merge reservation - it is STILL HELD; finish or abort it before landing"
+        # Whose landing is this? Asked first, before anything is read or touched.
+        local child_dir
+        if ! child_dir="$(ait_lock_dir "child_$task_id")" ||
+           [[ "$(merge_lock_read "$child_dir" owner)" != "$child_token" ]]; then
+            _release_and_verdict "$dir" "CHILD_LOCK_LOST"
+        fi
+    fi
     if [[ "$_BEGIN_REENTERED" -eq 1 ]]; then
         # Recovery acts on what the reservation RECORDS, so a re-entry may not
         # merge anywhere else. A merge in a linked worktree, and an old record
@@ -420,35 +558,78 @@ cmd_begin() {
         _release_and_verdict "$dir" "PREFLIGHT_FOREIGN_WORKTREE:$foreign"
     fi
 
+    if [[ "$landing" -eq 1 ]]; then
+        _refuse_moved "$dir" "$task_branch" "$want_src" "$out_branch" "$want_tgt"
+        git merge-base --is-ancestor "$want_tgt" "$want_src" 2>/dev/null ||
+            _release_and_verdict "$dir" "NOT_FAST_FORWARD"
+    fi
+
     # These are PRE-MERGE refusals, so they RELEASE - and must therefore not be
     # reported as MERGE_FAILED, whose contract is that the reservation is
     # RETAINED. A caller told MERGE_FAILED runs the held-lock recovery path
     # (abort / force-release) against a lock that is already free.
     # A linked worktree is never switched: its HEAD is checked below instead.
     local co_out="" co_rc=0
-    if [[ -z "$merge_dir" ]]; then
+    if [[ "$landing" -eq 1 ]]; then
+        co_out="$(git checkout --no-overwrite-ignore "$out_branch" -- 2>&1)" || co_rc=$?
+    elif [[ -z "$merge_dir" ]]; then
         co_out="$(git checkout "$out_branch" -- 2>&1)" || co_rc=$?
     fi
     if [[ "$co_rc" -ne 0 ]]; then
         _release_and_verdict "$dir" \
             "PREFLIGHT_CHECKOUT_FAILED:$(printf '%s' "$co_out" | tr '\n' ' ' | cut -c1-200)"
     fi
-    local head_now; head_now="$(_head_branch)"
-    if [[ "$head_now" != "$out_branch" ]]; then
-        _release_and_verdict "$dir" "PREFLIGHT_HEAD_MISMATCH:$out_branch:${head_now:-DETACHED}"
-    fi
+    _refuse_other_head "$dir" "$out_branch"
 
     _seam_run_hook
+
+    # The last look before the merge, for the two kinds that check local files.
+    local in_rev=""
+    if [[ "$landing" -eq 1 ]]; then
+        # Nothing keeps other sessions from committing to either branch or from
+        # switching this checkout, and the steps above took time. All of it is compared
+        # before the files, whose answer is about this HEAD, and again after them.
+        _refuse_moved "$dir" "$task_branch" "$want_src" "$out_branch" "$want_tgt"
+        _refuse_other_head "$dir" "$out_branch"
+        _refuse_overwrite "$dir" "$want_src"
+        _refuse_moved "$dir" "$task_branch" "$want_src" "$out_branch" "$want_tgt"
+        _refuse_other_head "$dir" "$out_branch"
+    elif [[ -n "$merge_dir" ]]; then
+        # What is checked here must be what git merges below, although other sessions
+        # can commit in between. The incoming commit is resolved once and used for both;
+        # the next sync brings what came later. The merge itself starts from HEAD, so a
+        # HEAD that moved during the check is refused.
+        local base_rev; base_rev="$(git rev-parse --verify --quiet 'HEAD^{commit}' || true)"
+        in_rev="${approved_rev:-$(_branch_tip "$task_branch")}"
+        # The result of a real merge, conflicts included: exit 1 still names a tree. Both
+        # sides are named as in the merge below, because a file that is in the way of a
+        # directory is written as <path>~<that name>.
+        local merged_tree merged_rc=0
+        merged_tree="$(git merge-tree --write-tree HEAD "$in_rev" 2>/dev/null)" ||
+            merged_rc=$?
+        merged_tree="${merged_tree%%$'\n'*}"
+        [[ "$merged_rc" -le 1 && "$merged_tree" =~ $OID_RE ]] || merged_tree=""
+        _refuse_overwrite "$dir" "$merged_tree"
+        _refuse_other_head "$dir" "$out_branch"
+        [[ "$(_branch_tip "$out_branch")" == "$base_rev" ]] ||
+            _release_and_verdict "$dir" "WOULD_OVERWRITE:(not checked - $out_branch got a new commit during the check)"
+    fi
 
     # From here the lock is RETAINED on every outcome - that retention is what
     # keeps a conflict-parked tree reserved.
     local merge_out merge_rc=0
-    if [[ -n "$approved_rev" ]]; then
+    if [[ "$landing" -eq 1 ]]; then
+        merge_out="$(git merge --ff-only --no-overwrite-ignore "$want_src" 2>&1)" || merge_rc=$?
+        if [[ "$merge_rc" -eq 0 && "$(_branch_tip "$out_branch")" != "$want_src" ]]; then
+            merge_rc=1
+            merge_out="$out_branch is not at $want_src after the merge: $merge_out"
+        fi
+    elif [[ -n "${in_rev:-$approved_rev}" ]]; then
         merge_out="$(git merge -m "Merge branch '$task_branch' into $out_branch" \
-            "$approved_rev" 2>&1)" || merge_rc=$?
-    elif [[ -n "$merge_dir" ]] || ! merge_lock_is_main .; then
-        # Any merge in a linked worktree. The full ref: git prefers a tag over a
-        # branch of the same short name.
+            "${in_rev:-$approved_rev}" 2>&1)" || merge_rc=$?
+    elif ! merge_lock_is_main .; then
+        # A linked worktree that --in-worktree did not name. The full ref: git prefers
+        # a tag over a branch of the same short name.
         merge_out="$(git merge -m "Merge branch '$task_branch' into $out_branch" \
             "refs/heads/$task_branch" 2>&1)" || merge_rc=$?
     else
@@ -737,26 +918,94 @@ cmd_cleanup() {
         rm_args+=(--merged-into "$(merge_lock_read "$dir" output_branch)")
     fi
 
-    # Delegate to the canonical classifier/teardown (t1548). It resolves the
-    # worktree from its own git record, so a MOVED worktree is torn down rather
-    # than silently missed - which is why no worktree path is accepted here.
-    # It never runs `git worktree prune` and never uses `git branch -D`.
-    local out rc=0
-    out="$("$SCRIPT_DIR/aitask_task_worktree.sh" remove "$task_name" "${rm_args[@]}" 2>/dev/null)" || rc=$?
-    local n; n="$(printf '%s' "$out" | grep -c . || true)"
+    # A parent's integration branch can get a commit after its landing. The worktree
+    # it was made in stays until somebody has decided where that work belongs.
+    if [[ -n "$ref" ]]; then
+        local left; left="$(_unlanded_commits "$ref" "$(merge_lock_read "$dir" output_branch)")"
+        [[ "$left" == 0 ]] || { verdict "CLEANUP_UNLANDED_COMMITS:$left"; exit 0; }
+    fi
+
+    verdict "$(_teardown "$task_name" "${rm_args[@]}")"; exit 0
+}
+
+# _teardown <task_name> <remove options...> — remove the worktree and its branch,
+# and print CLEANED or CLEANED_PARTIAL:<what is left>.
+#
+# Delegates to the canonical classifier/teardown (t1548). It resolves the
+# worktree from its own git record, so a MOVED worktree is torn down rather
+# than silently missed - which is why no worktree path is accepted here.
+# It never runs `git worktree prune` and never uses `git branch -D`.
+_teardown() {
+    local out rc=0 n last remains
+    out="$("$SCRIPT_DIR/aitask_task_worktree.sh" remove "$@" 2>/dev/null)" || rc=$?
+    n="$(printf '%s' "$out" | grep -c . || true)"
     if [[ "$rc" -gt 1 || "$n" -ne 3 ]]; then
         # exit 2/3 print NOTHING to stdout: the cleanup did not run. Never
-        # report that as success, and keep the reservation.
-        verdict "CLEANED_PARTIAL:cleanup_did_not_run"; exit 0
+        # report that as success.
+        printf 'CLEANED_PARTIAL:cleanup_did_not_run'; return 0
     fi
-    local last; last="$(printf '%s\n' "$out" | tail -n1)"
+    last="$(printf '%s\n' "$out" | tail -n1)"
     if [[ "$rc" -eq 0 && "$last" == "CLEAN" ]]; then
-        verdict "CLEANED"; exit 0
+        printf 'CLEANED'; return 0
     fi
-    local remains
     remains="$(printf '%s\n' "$out" | grep -E '^(WORKTREE_KEPT|BRANCH_KEPT)' | awk '{print $1"="$2}' | paste -sd, - || true)"
     [[ -n "$remains" ]] || remains="$last"
-    verdict "CLEANED_PARTIAL:$remains"; exit 0
+    printf 'CLEANED_PARTIAL:%s' "$remains"
+}
+
+# ============================ recover-cleanup ==============================
+# recover-cleanup <parent_id> <parent_name> --branch <ref> --landed <sha>
+#                 --target <branch> [--wait-secs N]
+#
+# Remove a parent's integration worktree and branch after its work has landed,
+# from ANY session: `cleanup` needs the reservation of the landing itself, and that
+# died with its session. It takes a reservation of its own (never one that is
+# held), removes nothing unless <target> contains <sha> and everything on <ref>,
+# and ALWAYS releases. A worktree or branch that is already gone is fine.
+# shellcheck disable=SC2329  # invoked indirectly (attempt fn)
+_recover_attempt() { merge_lock_acquire "$2" "$3" "$4" "merge lock (recover-cleanup)"; }
+
+cmd_recover_cleanup() {
+    local task_id="${1:-}" task_name="${2:-}"
+    shift 2 2>/dev/null || usage_err "recover-cleanup needs <parent_id> <parent_name>"
+    local ref="" landed="" target="" wait_secs=0 b
+    while [[ $# -gt 0 ]]; do
+        [[ $# -ge 2 ]] || usage_err "recover-cleanup: $1 needs a value"
+        case "$1" in
+            --branch)    ref="$2" ;;
+            --landed)    landed="$2" ;;
+            --target)    target="$2" ;;
+            --wait-secs) wait_secs="$2" ;;
+            *) usage_err "unknown recover-cleanup flag: $1" ;;
+        esac
+        shift 2
+    done
+    [[ "$task_id" =~ ^[0-9]+$ ]] || usage_err "recover-cleanup: '$task_id' is not a parent task id"
+    [[ "$task_name" =~ ^[A-Za-z0-9_.-]+$ ]] || usage_err "recover-cleanup: bad task name '$task_name'"
+    [[ "$landed" =~ $OID_RE ]] || usage_err "recover-cleanup: --landed needs a full commit id"
+    [[ "$wait_secs" =~ ^[0-9]+$ ]] || usage_err "--wait-secs must be an integer"
+    for b in "$ref" "$target"; do
+        if ! [[ "$b" =~ $BRANCH_RE ]] || ! git check-ref-format --branch "$b" >/dev/null 2>&1; then
+            usage_err "recover-cleanup: --branch and --target need valid branch names"
+        fi
+    done
+    merge_lock_is_main . || usage_err "recover-cleanup runs in the main checkout"
+    _anchor_or_refuse >/dev/null || { verdict "NO_SESSION_ANCHOR"; exit 0; }
+
+    local dir holder
+    dir="$(merge_lock_dir)" || infra "could not resolve the merge lock dir"
+    if ! _acquire_with_wait "$dir" "$wait_secs" _recover_attempt "$task_id" "$target" "$ref"; then
+        holder="$(merge_lock_read "$dir" task_id)"
+        verdict "BUSY:${holder:-unknown}:$_ACQ_WAITED"; exit 0
+    fi
+
+    local left; left="$(_unlanded_commits "$ref" "$target")"
+    if ! git merge-base --is-ancestor "$landed" "refs/heads/$target" 2>/dev/null; then
+        [[ "$left" != 0 ]] || left="unknown"
+        _release_and_verdict "$dir" "CLEANUP_UNLANDED_COMMITS:$left"
+    fi
+    [[ "$left" == 0 ]] || _release_and_verdict "$dir" "CLEANUP_UNLANDED_COMMITS:$left"
+    _release_and_verdict "$dir" "$(_teardown "$task_name" --strict --branch "$ref" --merged-into "$target")"
 }
 
 # ============================ status =======================================
@@ -980,10 +1229,11 @@ cmd_force_release() {
 
 # ======================= verdict vocabulary ================================
 # BEGIN_VERDICT_VOCABULARY  (t1560_2 parses this block - keep the markers)
-_VERDICTS_BEGIN="MERGE_OK MERGE_CONFLICT MERGE_FAILED BUSY PREFLIGHT_MISSING UNSAFE_OUTPUT_BRANCH PREFLIGHT_FOREIGN_WORKTREE PREFLIGHT_CHECKOUT_FAILED PREFLIGHT_HEAD_MISMATCH DIRTY_TREE STALE_MERGE_RESIDUE NO_SESSION_ANCHOR LOCK_UNAVAILABLE RETAINED"
+_VERDICTS_BEGIN="MERGE_OK MERGE_CONFLICT MERGE_FAILED BUSY PREFLIGHT_MISSING UNSAFE_OUTPUT_BRANCH PREFLIGHT_FOREIGN_WORKTREE PREFLIGHT_CHECKOUT_FAILED PREFLIGHT_HEAD_MISMATCH DIRTY_TREE STALE_MERGE_RESIDUE NO_SESSION_ANCHOR LOCK_UNAVAILABLE RETAINED WOULD_OVERWRITE CHILD_LOCK_LOST SOURCE_CHANGED TARGET_ADVANCED NOT_FAST_FORWARD"
 _VERDICTS_FINISH="RELEASED NOT_HELD NOT_HOLDER NOT_OWNER_SESSION RETAINED HOLDER_INCOMPLETE"
 _VERDICTS_ABORT="ABORTED ABORT_FAILED ABORT_UNSAFE RELEASED_NO_MERGE NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE RETAINED"
-_VERDICTS_CLEANUP="CLEANED CLEANED_PARTIAL CLEANUP_REQUIRES_COMPLETION TARGET_MISMATCH NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE"
+_VERDICTS_CLEANUP="CLEANED CLEANED_PARTIAL CLEANUP_UNLANDED_COMMITS CLEANUP_REQUIRES_COMPLETION TARGET_MISMATCH NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE"
+_VERDICTS_RECOVER_CLEANUP="CLEANED CLEANED_PARTIAL CLEANUP_UNLANDED_COMMITS BUSY NO_SESSION_ANCHOR RETAINED"
 _VERDICTS_STATUS="FREE FREE_GUARD_PRESENT HELD HOLDER_INCOMPLETE"
 _VERDICTS_SYNC_TARGET="SYNCED SYNC_UP_TO_DATE SYNC_DIVERGED BUSY SYNC_FETCH_FAILED SYNC_NO_REMOTE_REF DIRTY_TREE STALE_MERGE_RESIDUE PREFLIGHT_MISSING PREFLIGHT_FOREIGN_WORKTREE SYNC_FAILED UNSAFE_OUTPUT_BRANCH NO_SESSION_ANCHOR SYNC_HELD_BY_SELF RETAINED"
 _VERDICTS_HANDOFF_REPAIR="HANDED_OFF NOTHING_TO_HAND_OFF REPAIR_STAGED REPAIR_UNNAMED_DIRTY REPAIR_PATH_INVALID REPAIR_PATH_SYMLINK REPAIR_PATH_UNREADABLE REPAIR_PATH_UNCHANGED REPAIR_NO_WORKTREE REPAIR_WORKTREE_DIRTY REPAIR_PATCH_FAILED REPAIR_APPLY_FAILED REPAIR_VERIFY_FAILED REPAIR_INTERNAL_ERROR STALE_MERGE_RESIDUE TARGET_MISMATCH NOT_HELD NOT_HOLDER NOT_OWNER_SESSION HOLDER_INCOMPLETE"
@@ -991,12 +1241,13 @@ _VERDICTS_FORCE_RELEASE="DRY_RUN FORCE_RELEASED REFUSED_LIVE_HOLDER HOLDER_CHANG
 # END_VERDICT_VOCABULARY
 cmd_list_verdicts() {
     local v
-    for v in begin finish abort cleanup status force-release sync-target handoff-repair; do
+    for v in begin finish abort cleanup recover-cleanup status force-release sync-target handoff-repair; do
         case "$v" in
             begin)         printf 'begin: %s\n'         "$_VERDICTS_BEGIN" ;;
             finish)        printf 'finish: %s\n'        "$_VERDICTS_FINISH" ;;
             abort)         printf 'abort: %s\n'         "$_VERDICTS_ABORT" ;;
             cleanup)       printf 'cleanup: %s\n'       "$_VERDICTS_CLEANUP" ;;
+            recover-cleanup) printf 'recover-cleanup: %s\n' "$_VERDICTS_RECOVER_CLEANUP" ;;
             status)        printf 'status: %s\n'        "$_VERDICTS_STATUS" ;;
             force-release) printf 'force-release: %s\n' "$_VERDICTS_FORCE_RELEASE" ;;
             sync-target)   printf 'sync-target: %s\n'   "$_VERDICTS_SYNC_TARGET" ;;
@@ -1229,13 +1480,14 @@ cmd_handoff_repair() {
 }
 
 # ============================ dispatch =====================================
-[[ $# -gt 0 ]] || usage_err "usage: aitask_merge_task.sh <begin|finish|abort|cleanup|status|force-release|sync-target|handoff-repair|--list-verdicts> ..."
+[[ $# -gt 0 ]] || usage_err "usage: aitask_merge_task.sh <begin|finish|abort|cleanup|recover-cleanup|status|force-release|sync-target|handoff-repair|--list-verdicts> ..."
 cmd="$1"; shift
 case "$cmd" in
     begin)           cmd_begin "$@" ;;
     finish)          cmd_finish "$@" ;;
     abort)           cmd_abort "$@" ;;
     cleanup)         cmd_cleanup "$@" ;;
+    recover-cleanup) cmd_recover_cleanup "$@" ;;
     status)          cmd_status "$@" ;;
     force-release)   cmd_force_release "$@" ;;
     sync-target)     cmd_sync_target "$@" ;;

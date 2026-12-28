@@ -111,6 +111,25 @@ which *ends the workflow* when it fires. A task that is still a normal
 approved plan" body, re-running only the idempotent ownership guard and Agent
 Attribution (which re-records the resuming agent).
 
+### A parent whose integration branch is due does not use this routing
+
+Its state is on branches and in its landing record, not in the gate ledger. So
+`SKILL.md` Step 3 asks `aitask_integration.sh final-status` first (Check 0). When the
+children are finished, Checks 4 and 5 are skipped, and after Step 4 the workflow goes
+to `integration-final-merge.md` instead of Re-entry Routing.
+
+Every run starts by settling what an interrupted one left, from evidence:
+
+| Left behind | What the next pick does |
+|---|---|
+| landing record `intent` | `reconcile`: the target contains the commit → recorded as landed, without a second merge; proven not landed → the record is cleared; not decidable → stop |
+| landing record `landed` | `reconcile` first commits the record, if only the file has it; then the worktree and branch are removed and the parent is archived. Commits made on the branch after the landing, or a local target that does not contain the landing → nothing is removed, stop |
+| the sync's merge reservation | releases it, or stops when a merge or edits are unfinished |
+| the landing's merge reservation, with an `intent` that cannot be settled | releases nothing: the old process could still be running, so the user checks first |
+
+Approval and verification are not kept across sessions: a run that stopped before the
+landing asks and verifies again.
+
 ## Branch resolution on re-entry
 
 A resumed session carries none of the Step 5 branch variables, and may run under

@@ -552,6 +552,26 @@ update_parent_children_to_implement() {
     _parent_add_child_writer "$1" "$2"
 }
 
+# refuse_child_of_landed_parent <parent_num> [<suffix>] -- under the child lock this
+# invocation holds: no child joins a parent whose integration branch has landed, or
+# may be landing right now. A landing that was interrupted is settled here first
+# (`reconcile`), which is why the lock's owner token goes along.
+refuse_child_of_landed_parent() {
+    local parent_num="$1" suffix="${2:-}" file answer rc=0
+    file=$(get_parent_task_file "$parent_num")
+    [[ -n "$file" && -f "$file" ]] || return 0
+    integration_frontmatter_unmentioned "$file" && return 0
+    answer=$("$SCRIPT_DIR/aitask_integration.sh" reconcile "$parent_num" \
+        --child-lock "$_CHILD_LOCK_TOKEN") || rc=$?
+    case "$rc:$answer" in
+        0:RECONCILED:none|0:RECONCILED:cleared) return 0 ;;
+        0:RECONCILED:landed|0:RECONCILED:promoted)
+            _child_create_refused "$parent_num" "child task not created: the integration branch of t${parent_num} has already landed. Create a standalone task instead.${suffix}" ;;
+        *)
+            _child_create_refused "$parent_num" "child task not created: a landing of t${parent_num}'s integration branch may still be in progress (${answer:-aitask_integration.sh reconcile failed with $rc}). See the message above.${suffix}" ;;
+    esac
+}
+
 # _child_create_refused <parent_num> <message> -- release the child lock this
 # invocation holds and die with <message> (the die status must carry it, so the
 # release runs first and the EXIT trap is cleared).
@@ -1012,6 +1032,8 @@ finalize_draft() {
         acquire_child_lock "$parent_num"
         trap '_child_lock_exit_trap' EXIT
         ait_archive_rearm_exit_trap
+        refuse_child_of_landed_parent "$parent_num" "
+Draft left at $draft_path; nothing was written."
 
         local child_num
         child_num=$(get_next_child_number "$parent_num")
@@ -2569,6 +2591,7 @@ run_batch_mode() {
                 ait_archive_rearm_exit_trap
                 die "Parent task t$BATCH_PARENT not found"
             fi
+            refuse_child_of_landed_parent "$BATCH_PARENT"
 
             local child_num
             child_num=$(get_next_child_number "$BATCH_PARENT")

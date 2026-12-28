@@ -104,6 +104,9 @@ WRAPPED_FILES_VARYING=(
     # create_worktree (which worktree a new child gets) and headless (no
     # prompts in the sibling warning and the verification rounds).
     "integration-child.md"
+    # The final merge of such a parent. Varies on headless (which stops before the
+    # claim and renders none of the merge) and record_gates (the approval record).
+    "integration-final-merge.md"
 )
 WRAPPED_FILES_INVARIANT=(
     "remote-drift-check.md"

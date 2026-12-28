@@ -36,6 +36,7 @@ This skill is invoked by other skills (e.g., aitask-pick, aitask-explore, aitask
 | `integration` | object/null | For a child whose parent declares an integration branch: the fields of the resolver's answer. Set by `integration-child.md` `## Entry` (Step 5, Re-entry Routing). Initialized to `null`, which is every other task. |
 | `integration_mode` | string/null | `shared` (work in the parent's integration worktree) or `own` (a worktree cut from the integration branch); `null` otherwise. The Step 7, 8 and 9 hooks apply only when it is set. |
 | `integration_phase` | string/null | `fresh`, `deferred` or `resume` for an integration child; see `integration-child.md`. Initialized to `null`. |
+| `final_merge` | boolean | `true` when the task is a parent whose integration branch is to be merged into its target now. Set by Step 3 Check 0 (`integration-final-merge.md` `## Before the claim`); read at the end of Step 4. Initialized to `false`. |
 | `review_requested_recorded` | boolean | Set by Step 8's **Record review-requested checkpoint** only once its write is confirmed to have landed, so the request is recorded once per session across "Need more changes" rounds. Initialized to `false`. |
 | `review_cycle_repair_attempted` | boolean | Set by Re-entry Routing's `POSTIMPL` **Review-cycle self-heal** so it runs at most once per session. Initialized to `false`. |
 
@@ -44,6 +45,10 @@ This skill is invoked by other skills (e.g., aitask-pick, aitask-explore, aitask
 ### Step 3: Task Status Checks
 
 After a task is selected and confirmed, perform these checks before proceeding to Step 4.
+
+**Check 0 - Parent with an integration branch (parent tasks only):**
+- Run `./.aitask-scripts/aitask_integration.sh resolve <taskid>`. `NONE` → continue with Check 1; this is every ordinary task.
+- Anything else, a non-zero exit included → execute the **Integration Final Merge Procedure** (see `integration-final-merge.md`) section **`## Before the claim`**. It returns here for the checks below, or ends the workflow, or sets `final_merge=true`: then only Check 6 runs, followed by Step 4.
 
 **Check 1 - Done but unarchived task:**
 - Read the task file's frontmatter `status` field
@@ -336,6 +341,8 @@ If none of the checks trigger, proceed to Step 4 as normal.
 - **Store previous status for potential abort** (remember the `previous_status` from context)
 
 - **Re-entry Routing gate:** After ownership is held (via **any** success path above — `OWNED`, `FORCE_UNLOCKED` + `OWNED`, or crash-recovery → `reclaim`), check the `resume_point` context variable set by Step 3 Check 5. If it is `IMPLEMENT` or `POSTIMPL`, follow the **Re-entry Routing** procedure below **instead of** proceeding to Step 5 → Step 6. Otherwise (unset, or `PLAN`), proceed to Step 5 normally. (The routing is gated on `resume_point`, not on which ownership path was taken — a force-unlock takeover of an in-flight task returns plain `OWNED` with no reclaim signal, and its resume must not be lost.)
+
+**With `final_merge=true`** (set by Step 3 Check 0), ownership is now held: execute the **Integration Final Merge Procedure** (see `integration-final-merge.md`) section **`## Final merge`** instead of Re-entry Routing and Steps 5 to 8. It ends the workflow itself, or continues at Step 9's **Run the archive script**.
 
 ### Re-entry Routing
 
@@ -1080,6 +1087,8 @@ today.) Instead use `AskUserQuestion`:
   Feedback) — the implementation work was completed — and then to **Step 10**,
   which ends the run with the `in-flight` banner.
 
+**Integration guard — `INTEGRATION_NOT_LANDED:<branch>|<target>` (exit code 2 as well):** the parent's children landed on `<branch>`, which has not been merged into `<target>`. Nothing was archived. Show the message the script printed, do not look for a way around it, then show the **Stopped** banner (see `workflow-end.md`) with `outcome=in-flight` (or the task's actual state, when this run never claimed it), reason "the integration branch `<branch>` has not been merged into `<target>`", next "`/aitask-pick <task_num>` to run the final merge" (for a parent that never had children, the command from the message that removes the declaration), and end the workflow.
+
 **Parse the script output and handle interactive follow-ups:**
 
 The script outputs structured lines. Parse each line and handle accordingly:
@@ -1140,6 +1149,7 @@ The script outputs structured lines. Parse each line and handle accordingly:
   - Note: Uses the primary `task_id` (not `folded_task_num`) so the comment references the primary task's commits and plan file
 - `FOLDED_WARNING:<task_num>:<status>` — Warn the user: "Folded task t<N> has status '<status>' — skipping automatic deletion. Please handle it manually."
 - `PARENT_ARCHIVED:<path>` — Inform user: "All child tasks complete! Parent task also archived."
+- `PARENT_INTEGRATION_PENDING:<parent>|<branch>|<target>` — Inform user: "All child tasks of t\<parent\> are complete. Its work is on '\<branch\>' and still has to be merged into '\<target\>': `/aitask-pick <parent>`." The parent stays active. The banner's `next sibling:` line says the same (see `workflow-end.md`, **Next sibling**).
 - `COMMITTED:<hash>` — Archival commit was created
 
 **Push after archival:**
@@ -1211,6 +1221,7 @@ The following procedures are in individual files — read on demand when referen
 - **Approved-Plan Stop Sequence** (`plan-approved-stop.md`) — The one release-and-revert sequence for a session that ends on an approved-but-not-implemented plan: record the approval (once, `record_gates`-gated), commit the plan, release the lock, revert to `Ready`, push. Referenced from planning.md's "Approve and stop here", remote-drift-check.md's "Stop and re-verify plan", and resource-admission.md's park — a shared reference so no branch can drop a step by partial copy.
 - **Merge-Target Sync Pre-flight Procedure** (`merge-target-sync.md`) — Refresh the merge target before a resumed task reaches Step 9, which never fetches. Fast-forward-only recovery; never reverts the task. Referenced from **Re-entry Routing**'s `POSTIMPL` route.
 - **Integration Child Procedure** (`integration-child.md`) — How a child of a parent with an integration branch takes that branch as base and output, works in the integration worktree (or its own), and is verified there. Read only when `aitask_integration.sh child-plan` answers something other than `NONE`, or a repair marker is open. Referenced from Step 3 (Checks 1, 3 and 4), Re-entry Routing, Steps 5, 7, 8 and 9, `planning.md`, `remote-drift-check.md`, `manual-verification.md` and `task-abort.md`.
+- **Integration Final Merge Procedure** (`integration-final-merge.md`) — How a parent with an integration branch ends: approval, sync with the target, verification, one recorded landing, cleanup, archive, and the recovery of an interrupted run. Read only when `aitask_integration.sh resolve` answers something other than `NONE` for a parent id. Referenced from Step 3 (Check 0) and the end of Step 4.
 - **Execution Profile Selection Procedure** (`execution-profile-selection.md`) — Interactive profile scan and selection. Referenced from Step 0a in calling skills.
 - **Execution Profile Selection Procedure — Auto-Select** (`execution-profile-selection-auto.md`) — Non-interactive auto-select. Not run by any shipped skill: aitask-pickrem and aitask-pickweb resolve their profile in the skill stub (`aitask_skill_resolve_profile.sh`).
 - **Batch Task Creation Procedure** (`task-creation-batch.md`) — Canonical command templates for creating tasks via `aitask_create.sh --batch`. Referenced from planning.md and multiple skills (explore, review, qa, wrap, pr-import, revert).

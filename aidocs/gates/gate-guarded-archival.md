@@ -208,6 +208,42 @@ gates). It is the script-level realization of the framework table's
 autonomous lane (t635_17) wires a profile to. task-workflow itself never passes
 it (it defers instead).
 
+The guard for unlanded integration parents, described next, still applies.
+
+## A parent with an integration branch
+
+While `AIT_INTEGRATION_PREVIEW=1` is set, a parent can declare an integration branch.
+Its children land there, so "all children are archived" does not mean that the work
+is on the target. Such a parent is completed only after its branch has landed:
+
+- **The last child does not archive it.** `aitask_archive.sh <child>` prints
+  `PARENT_INTEGRATION_PENDING:<parent>|<branch>|<target>` instead of
+  `PARENT_ARCHIVED:`, and the parent stays active.
+- **Nothing completes it directly.** Archiving it, in every form (`--dry-run`,
+  `--obsolete`, `--superseded` and `--ignore-gates` included), and
+  `aitask_update.sh --status Done` answer
+  `INTEGRATION_NOT_LANDED:<branch>|<target>` with exit 2, before the gate guard and
+  before the first write. When no landing was ever recorded, the message also prints
+  the command that clears the declaration, for abandoned work and for a parent that
+  never had children. An update that changes the integration fields as well is judged
+  by the fields it would leave behind, so no single call declares a parent and
+  completes it.
+- **"Landed" needs evidence.** The parent's `integration_landing`
+  record must say `landed`, and the target in this clone must contain that commit
+  (`aitask_integration.sh landing-check`).
+
+`/aitask-pick <parent>` runs the final merge (`task-workflow/integration-final-merge.md`)
+and then this document's normal archival, gate guard included. The parent's machine
+gates are verified on the integration branch with the target merged in, before the
+landing. The workflow writes a task's two risk levels when its implementation starts,
+which a split parent never does. So the procedure copies them from the plan's
+`## Risk` section; without them the parent's own `risk_evaluated` gate would block
+the archive.
+
+`merge_approved` covers the approved commit, the target branch and the list of
+children, plus clean merges of the target. The ledger does not store that binding:
+`final-land` compares it, and a later session asks again.
+
 ## Dormancy / sequencing
 
 The guard keys off the **enforced active set**, whose input (and fallback) is

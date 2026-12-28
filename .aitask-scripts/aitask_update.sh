@@ -1770,6 +1770,9 @@ handle_child_task_completion() {
 }
 
 # Validate that parent cannot be completed with pending children
+# validate_parent_completion <id> <status> <children> <file> [<branch> <target> <changed>]
+# The last three describe the declaration this call would leave behind, when it can
+# change one: <changed> is true when any integration field differs from the file.
 validate_parent_completion() {
     local task_id="$1"
     local new_status="$2"
@@ -1785,7 +1788,27 @@ validate_parent_completion() {
         die "Cannot complete parent task: children_to_implement still contains: $children"
     fi
 
-    return 0
+    # A parent whose children land on an integration branch is complete only once
+    # that branch has landed on its target.
+    [[ ! "$task_id" =~ ^t?[0-9]+_ ]] || return 0
+    local answer num="${task_id#t}"
+    if [[ "${7:-false}" == true ]]; then
+        # The file does not say what the task will be. Without a declaration nothing
+        # has to land. A declaration or record made here cannot have been checked
+        # against the branches yet, so it never completes the parent by itself.
+        [[ -n "$5" ]] || return 0
+        answer="NOT_LANDED:$5|$6|changed_in_this_call"
+    else
+        answer=$(integration_landing_check "$num" "$4") \
+            || die "Cannot complete parent task: cannot tell whether its integration branch has landed (see above)"
+    fi
+    case "$answer" in
+        NONE|LANDED:*) return 0 ;;
+    esac
+    answer="${answer#NOT_LANDED:}"
+    echo "INTEGRATION_NOT_LANDED:$(cut -d'|' -f1,2 <<<"$answer")"
+    integration_not_landed_help "$num" "$answer" >&2
+    exit 2
 }
 
 # --- Interactive Mode ---
@@ -2383,7 +2406,7 @@ interactive_save_locked() {
     fi
 
     # 7. The save-time checks, on the merged values and the fresh file.
-    validate_parent_completion "$task_num" "$IS_OUT_STATUS" "$CURRENT_CHILDREN_TO_IMPLEMENT"
+    validate_parent_completion "$task_num" "$IS_OUT_STATUS" "$CURRENT_CHILDREN_TO_IMPLEMENT" "$file_path"
     # Cross-field invariant on the RESULTING pair (t1468_1), same rule the batch
     # path applies. Interactive mode can edit issue_type but not followup_kind,
     # so the type-only violation is the reachable one here. The type menu
@@ -3332,7 +3355,16 @@ run_batch_mode() {
     fi
 
     # Validate parent completion (cannot complete parent with pending children)
-    validate_parent_completion "$BATCH_TASK_NUM" "$new_status" "$new_children"
+    # and, for a parent with an integration branch, on the declaration this call leaves.
+    local _int_changed=false
+    if [[ "$new_integration_branch" != "$CURRENT_INTEGRATION_BRANCH" \
+        || "$new_integration_base" != "$CURRENT_INTEGRATION_BASE" \
+        || "$new_integration_target" != "$CURRENT_INTEGRATION_TARGET" \
+        || "$new_integration_landing" != "$CURRENT_INTEGRATION_LANDING" ]]; then
+        _int_changed=true
+    fi
+    validate_parent_completion "$BATCH_TASK_NUM" "$new_status" "$new_children" "$file_path" \
+        "$new_integration_branch" "$new_integration_target" "$_int_changed"
 
     local sanitized_name=""
     if [[ -n "$BATCH_NAME" ]]; then

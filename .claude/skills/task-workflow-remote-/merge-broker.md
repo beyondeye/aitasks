@@ -54,6 +54,11 @@ else is still using.
   told, whichever directory they are run from. The main checkout's branch and
   edits do not matter and are never touched. A path that is not the registered
   worktree of the output branch is refused with exit 2, before the mutex.
+- **The final merge of a parent's integration branch** (`integration-final-merge.md`)
+  never calls the landing `begin` itself: `aitask_integration.sh final-land` does, with
+  the exact commits and its own child lock, and passes this table's verdicts on as
+  `NOT_LANDED:<verdict>`. That procedure says what follows each of them, and never
+  asks the user anything while the mutex is held.
 
 ## Invariant
 
@@ -203,6 +208,11 @@ leaves a reservation held that you do not know you own.
 | `UNSAFE_OUTPUT_BRANCH:<b>` | none | none | n/a | stop | n/a |
 | `NO_SESSION_ANCHOR` | none | none | n/a | stop | n/a |
 | `LOCK_UNAVAILABLE` | none | none | n/a | stop | n/a |
+| `WOULD_OVERWRITE:<paths>` | none | none | n/a | stop | n/a |
+| `CHILD_LOCK_LOST` | none | none | n/a | stop | n/a |
+| `SOURCE_CHANGED` | none | none | n/a | stop | n/a |
+| `TARGET_ADVANCED` | none | none | n/a | stop | n/a |
+| `NOT_FAST_FORWARD` | none | none | n/a | stop | n/a |
 
 #### begin / MERGE_OK
 
@@ -319,7 +329,9 @@ wait: nothing was merged, there or anywhere else.
 #### begin / PREFLIGHT_HEAD_MISMATCH
 
 After checkout, HEAD is not on `$output_branch` (the reported value is the actual
-head, or `DETACHED`). Merging would commit onto no branch. **The lock was
+head, or `DETACHED`). Merging would move another branch, or none. A landing, and a
+merge in an integration worktree, look again right before merging, so it can also mean
+that somebody switched that checkout meanwhile. **The lock was
 released**, exactly as for `PREFLIGHT_CHECKOUT_FAILED`: `terminal-release`
 `none`, `continues-to` `stop`.
 
@@ -343,6 +355,45 @@ The lock infrastructure itself is unavailable. Nothing was acquired:
 `terminal-release` `none`, `continues-to` `stop`. Surface the reason and stop.
 (The shipped broker emits this only from `force-release`; the branch exists
 because `begin` declares it in its vocabulary.)
+
+#### begin / WOULD_OVERWRITE
+
+The merge would replace files that git does not track, ignored ones included, and git
+does not always warn about those. Nothing was merged and the lock was released:
+`terminal-release` `none`, `continues-to` `stop`. List the named files (stderr has the
+full list) and ask the user to move them away or delete them. **Never delete them
+yourself.** "(not checked …)" instead of paths means that there is no answer about the
+files: git could not compute the merge result, or somebody committed to the output
+branch during the check. The text says which. After such a commit there is nothing to
+move away; the same `begin` can simply run again. Only a merge with `--in-worktree` and
+a parent's landing answer this.
+
+#### begin / CHILD_LOCK_LOST
+
+Only a parent's landing: the child-creation lock it was started under has another
+owner by now, so its `final-land` is gone and somebody else decides about the landing
+record. Nothing was merged and the lock was released: `terminal-release` `none`,
+`continues-to` `stop`. The next pick of the parent settles the record.
+
+#### begin / SOURCE_CHANGED
+
+Only a parent's landing: the integration branch is not at the verified commit any
+more. Nothing was merged and the lock was released: `terminal-release` `none`,
+`continues-to` `stop`. `integration-final-merge.md` syncs and verifies again.
+
+#### begin / TARGET_ADVANCED
+
+Only a parent's landing: the target is not at the commit the verification included.
+Nothing was merged and the lock was released: `terminal-release` `none`,
+`continues-to` `stop`. `integration-final-merge.md` syncs and verifies again, without a
+new approval.
+
+#### begin / NOT_FAST_FORWARD
+
+Only a parent's landing: the target is not part of the verified commit, so landing it
+would need a merge that nobody verified. Nothing was merged and the lock was released:
+`terminal-release` `none`, `continues-to` `stop`. The final merge starts over with its
+sync.
 
 ## Return to Step 9 — Verify implementation
 
@@ -562,6 +613,7 @@ an in-flight path from deleting the branch its resume needs.
 |---|---|---|---|---|---|
 | `CLEANED` | ours-held | finish | immediate | archival | released |
 | `CLEANED_PARTIAL:<remains>` | ours-held | finish | immediate | stop-in-flight | released |
+| `CLEANUP_UNLANDED_COMMITS:<n>` | ours-held | finish | immediate | stop-in-flight | released |
 | `CLEANUP_REQUIRES_COMPLETION` | ours-held | finish | immediate | stop-in-flight | released |
 | `TARGET_MISMATCH:<recorded>` | ours-held | finish | immediate | stop-in-flight | released |
 | `NOT_HELD` | none | none | n/a | stop-in-flight | n/a |
@@ -610,6 +662,14 @@ Whichever option is taken, the reservation is released, so the ladder terminates
 — but a partial cleanup is never reported as success and never completes the
 task.
 
+#### cleanup / CLEANUP_UNLANDED_COMMITS
+
+Only for a parent's integration branch (`--branch`). It has `<n>` commits that the
+target does not contain (`unknown` when git cannot say). Nothing was removed, the
+worktree included, and the reservation is **kept**: `terminal-release` `finish`,
+`continues-to` `stop-in-flight`. `recover-cleanup / CLEANUP_UNLANDED_COMMITS` says how
+to find the cause and what repairs it.
+
 #### cleanup / CLEANUP_REQUIRES_COMPLETION
 
 `--task-complete` was not passed, so nothing was touched. This is a **defect in
@@ -648,6 +708,63 @@ dead session.
 The lock records no task id, so ownership can never be matched. Surface;
 `terminal-release` `none`, `continues-to` `stop-in-flight`, and point at
 `## Recovery ladder`.
+
+### `recover-cleanup` verdicts
+
+| verdict | lock | terminal-release | lock-through | continues-to | terminal-lock |
+|---|---|---|---|---|---|
+| `CLEANED` | none | none | n/a | caller-path | n/a |
+| `CLEANED_PARTIAL:<remains>` | none | none | n/a | stop-in-flight | n/a |
+| `CLEANUP_UNLANDED_COMMITS:<n>` | none | none | n/a | stop-in-flight | n/a |
+| `BUSY:<holder>:<waited>` | none | none | n/a | stop-in-flight | n/a |
+| `NO_SESSION_ANCHOR` | none | none | n/a | stop | n/a |
+| `RETAINED:<inner>` | ours-held | ladder | immediate | recovery | held-ladder |
+
+Removes the worktree and branch of a parent whose integration branch **has landed**,
+from any session. It takes a reservation of its own, never one that is held, and
+always releases it. It removes nothing unless the target contains the landed commit
+and everything on the branch. Only `integration-final-merge.md` calls it.
+
+#### recover-cleanup / CLEANED
+
+The worktree and the branch are gone, or were gone already. `terminal-release` `none`,
+`continues-to` `caller-path`: the final merge goes on to the archive.
+
+#### recover-cleanup / CLEANED_PARTIAL
+
+Something remains, reported as for `cleanup / CLEANED_PARTIAL`, but the mutex is free:
+`terminal-release` `none`, `continues-to` `stop-in-flight`. A `BRANCH_KEPT` can mean that
+the target is checked out nowhere. Fix the reason, then retry; only `CLEANED` reaches
+archival.
+
+#### recover-cleanup / CLEANUP_UNLANDED_COMMITS
+
+Nothing was removed: `terminal-release` `none`, `continues-to` `stop-in-flight`. The
+branch has `<n>` commits that the local target does not contain (`unknown` when git
+cannot say). The number does not tell why, and the two causes need different repairs:
+
+- `final-status <parent_id>` says `LANDING_IN_TARGET:yes` → somebody committed to the
+  branch after the landing. Show them with `git log <target>..<branch>`; the user
+  decides where they belong.
+- anything else → the local target does not contain the recorded landing, so it is
+  behind, or was moved back. The branch is as it should be: bring the target up to
+  date, then retry.
+
+#### recover-cleanup / BUSY
+
+Another task holds the mutex, or a live session of this parent. Nothing was removed:
+`terminal-release` `none`, `continues-to` `stop-in-flight`. Try again when it is done.
+
+#### recover-cleanup / NO_SESSION_ANCHOR
+
+As for `begin / NO_SESSION_ANCHOR`: nothing was acquired or removed.
+`terminal-release` `none`, `continues-to` `stop`.
+
+#### recover-cleanup / RETAINED
+
+The work is done, or was refused, as the wrapped verdict says, but the release
+**failed**: the mutex is still held. `terminal-release` `ladder`, `continues-to`
+`recovery`, `terminal-lock` `held-ladder`. Go to `## Recovery ladder`.
 
 ### `finish` verdicts
 

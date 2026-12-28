@@ -30,6 +30,9 @@ source "$SCRIPT_DIR/lib/task_utils.sh"
 # children_list_may_contain (folded-child parent cleanup).
 # shellcheck source=lib/frontmatter_keys.sh
 source "$SCRIPT_DIR/lib/frontmatter_keys.sh"
+# integration_landing_check (a parent whose children land on a branch of its own).
+# shellcheck source=lib/integration_fields.sh
+source "$SCRIPT_DIR/lib/integration_fields.sh"
 
 # --- Configuration ---
 DRY_RUN=false
@@ -65,6 +68,12 @@ FOLDED_PARENT_PATHS=()
 # no other child is left to implement once this child -- and the folded siblings
 # this run deletes -- leave the parent's children_to_implement (t2281).
 CHILD_RUN_ARCHIVES_PARENT=false
+
+# Set by archive_child_preflight: "<branch>|<target>" when the parent declares an
+# integration branch. Its work reaches the target in a merge of its own, so its
+# last child never archives it.
+PARENT_INTEGRATION=""
+DRY_RUN_LAST_CHILD=false
 
 # Set by `verification_gate_and_carryover check`: a carry-over task is due, and is
 # created by `verification_gate_and_carryover create` only after every refusal.
@@ -113,6 +122,10 @@ Output format (structured lines for skill parsing):
   ISSUE:<task_num>:<issue_url>      Task has linked issue needing user action
   PR:<task_num>:<pr_url>            Task has linked PR needing user action
   PARENT_ARCHIVED:<path>            Parent task also archived (all children done)
+  PARENT_INTEGRATION_PENDING:<parent>|<branch>|<target>
+                                    All children are done, but the parent's
+                                    integration branch still has to be merged into
+                                    its target: /aitask-pick <parent>
   PARENT_ISSUE:<task_num>:<url>     Parent has linked issue needing user action
   PARENT_PR:<task_num>:<url>        Parent has linked PR needing user action
   FOLDED_DELETED:<task_num>:<path>  Folded task was deleted
@@ -123,6 +136,9 @@ Output format (structured lines for skill parsing):
   CARRYOVER_CREATED:<task_id>:<path> Carry-over manual_verification task
                                     created for deferred items
   GATE_PENDING:<csv>                Declared gates not all `pass` (gate-guard)
+  INTEGRATION_NOT_LANDED:<branch>|<target>
+                                    The parent's integration branch has not been
+                                    merged into its target; nothing was changed
 
 Exit codes:
   0  Success
@@ -131,7 +147,9 @@ Exit codes:
        - manual_verification items pending/deferred (VERIFICATION_PENDING /
          VERIFICATION_DEFERRED on stdout), or
        - declared gates not all `pass` (GATE_PENDING:<csv> + GATE_BLOCKED on
-         stdout; override with --ignore-gates)
+         stdout; override with --ignore-gates), or
+       - a parent whose integration branch has not landed
+         (INTEGRATION_NOT_LANDED on stdout; --ignore-gates does not override it)
 
 Examples:
   ./.aitask-scripts/aitask_archive.sh 166          # Archive parent task t166
@@ -590,6 +608,13 @@ archive_parent() {
     # Handle folded tasks (before moving, so we can read from original path)
     handle_folded_tasks "$task_num" "$task_file"
 
+    # A parent with an integration branch outlives its last child, whose run left
+    # these behind. rmdir removes them only when they are empty.
+    if [[ "$DRY_RUN" != true ]] && ! integration_frontmatter_unmentioned "$task_file"; then
+        rmdir "$TASK_DIR/t${task_num}/" 2>/dev/null || true
+        rmdir "$PLAN_DIR/p${task_num}/" 2>/dev/null || true
+    fi
+
     # Update metadata (the run's reason names this task)
     archive_metadata_update "$task_file" "$ARCHIVE_REASON"
 
@@ -1014,6 +1039,17 @@ archive_child_preflight() {
     done < <(read_yaml_list "$parent_task_file" "children_to_implement" | tr ',' '\n')
     CHILD_RUN_ARCHIVES_PARENT=false
     [[ -n "$other" ]] || CHILD_RUN_ARCHIVES_PARENT=true
+    PARENT_INTEGRATION=$(integration_landing_check "$parent_num" "$parent_task_file") \
+        || die "archival refused before any change: cannot tell whether parent t${parent_num} has an integration branch that still has to land (see above)"
+    case "$PARENT_INTEGRATION" in
+        NONE) PARENT_INTEGRATION="" ;;
+        *)
+            PARENT_INTEGRATION="${PARENT_INTEGRATION#*:}"
+            PARENT_INTEGRATION=$(cut -d'|' -f1,2 <<<"$PARENT_INTEGRATION")
+            [[ "$CHILD_RUN_ARCHIVES_PARENT" == false || "$DRY_RUN" != true ]] || DRY_RUN_LAST_CHILD=true
+            CHILD_RUN_ARCHIVES_PARENT=false
+            ;;
+    esac
 
     [[ "$CHILD_RUN_ARCHIVES_PARENT" == true ]] && approval_guard "$parent_num"
     if [[ "$DRY_RUN" != true ]]; then
@@ -1127,6 +1163,14 @@ archive_child() {
     # Check if all children are complete
     local remaining_children
     remaining_children=$(read_yaml_list "$parent_task_file" "children_to_implement")
+
+    # Decided from the list as it is now, so that the later of two children that
+    # finish together reports it. A dry run removed nothing from the list.
+    if [[ -n "$PARENT_INTEGRATION" ]] \
+        && [[ -z "$remaining_children" || "$DRY_RUN_LAST_CHILD" == true ]]; then
+        echo "PARENT_INTEGRATION_PENDING:${parent_num}|${PARENT_INTEGRATION}"
+        info "All child tasks complete — parent t${parent_num} stays open until its integration branch is merged: /aitask-pick ${parent_num}"
+    fi
 
     # Both must agree: the list as it is now, and the decision the preflight
     # checked approvals and writer refusals for. A disagreement means another
@@ -1497,6 +1541,24 @@ gate_guard() {
     esac
 }
 
+# --- Helper: integration guard ---
+# A parent that declares an integration branch is completed only once that branch
+# has landed on its target. Neither --ignore-gates nor a reason flag covers it: they
+# say nothing about where the children's work is.
+integration_guard() {
+    local task_num="$1" answer
+    [[ "$task_num" != *_* ]] || return 0
+    answer=$(integration_landing_check "$task_num" "$(resolve_task_file "$task_num")") \
+        || die "archival refused before any change: cannot tell whether the integration branch of t${task_num} has landed (see above)"
+    case "$answer" in
+        NONE|LANDED:*) return 0 ;;
+    esac
+    answer="${answer#NOT_LANDED:}"
+    echo "INTEGRATION_NOT_LANDED:$(cut -d'|' -f1,2 <<<"$answer")"
+    integration_not_landed_help "$task_num" "$answer" >&2
+    exit 2
+}
+
 # --- Helper: approval guard for attended Codex (t2281) ---
 # In a Codex tool shell, a task is not archived while one of its approval
 # questions (plan, review, merge) is unanswered, declined, voided, answered
@@ -1568,6 +1630,7 @@ main() {
     # Every refusal first -- the gates, the approvals, and the writer checks for
     # every file the archival rewrites -- then the first write.
     verification_gate_and_carryover check "$TASK_NUM"
+    integration_guard "$TASK_NUM"
     gate_guard "$TASK_NUM"
     approval_guard "$TASK_NUM"
 

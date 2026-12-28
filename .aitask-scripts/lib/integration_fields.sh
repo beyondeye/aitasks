@@ -374,6 +374,51 @@ integration_frontmatter_unmentioned() {
     ' < <(LC_ALL=C tr '\r' '\n' < "$file")
 }
 
+# integration_landing_check <parent_id> <parent task file>
+#   May this parent be completed? The caller side of `aitask_integration.sh
+#   landing-check` (its answer, one line: NONE, LANDED:..., NOT_LANDED:...), for the
+#   scripts that complete a task. A file that never mentions integration is
+#   answered here, so an ordinary task does not start the helper. 1 = unknown.
+integration_landing_check() {
+    if integration_frontmatter_unmentioned "$2"; then
+        echo NONE
+        return 0
+    fi
+    "$_AIT_INTEGRATION_LIB_DIR/../aitask_integration.sh" landing-check "$1"
+}
+
+# integration_not_landed_help <parent_id> <branch>|<target>|<reason>
+#   What a user can do about a parent that must not be completed yet.
+integration_not_landed_help() {
+    local branch target reason
+    IFS='|' read -r branch target reason <<<"$2"
+    case "$reason" in
+        not_in_target|commit_or_target_unknown)
+            cat <<EOF
+t$1 is recorded as landed, but the local branch '$target' does not contain its commit ($reason).
+  It was probably landed in another clone. Bring '$target' up to date, then try again.
+EOF
+            return 0 ;;
+        changed_in_this_call)
+            cat <<EOF
+t$1 cannot be Done with these integration fields: '$branch' has to be merged into '$target' first, and nothing has checked that yet.
+  Nothing was written. Change the integration fields in a call of their own, while the task is not Done. Then merge and finish:  /aitask-pick $1
+EOF
+            return 0 ;;
+    esac
+    cat <<EOF
+t$1 is not complete: its integration branch '$branch' has not been merged into '$target' ($reason).
+  Merge it and finish the task:  /aitask-pick $1
+EOF
+    if [[ "$reason" == no_record ]]; then
+        cat <<EOF
+  If it never had children, or the work is abandoned, remove the declaration first.
+  An existing branch is kept:
+    ./.aitask-scripts/aitask_update.sh --batch $1 --integration-branch "" --integration-base "" --integration-target "" --commit
+EOF
+    fi
+}
+
 # integration_preflight <file> <interprets> <branch> <base> <target> <landing>
 #   Run before ANY side effect of a call that will rewrite <file> with the
 #   line-oriented writer. 0 = safe to rewrite; 1 = refuse, the reason printed on

@@ -243,7 +243,9 @@ Name the `Ready`, unblocked sibling that this run's work best sets up, using
 what you just learned: your plan's notes for sibling tasks, the shared code you
 created, the sibling your work unblocks. Write it as `t<P>_<M> — <one-line
 reason>`. When no sibling is a sensible next pick, write `none` (optionally
-`none — <reason>`). The sitrep harvest records the pick on the parent's
+`none — <reason>`). When the archive printed
+`PARENT_INTEGRATION_PENDING:<P>|<branch>|<target>`, no sibling is left and the line reads
+`none — all children done; /aitask-pick <P> runs the final merge into <target>`. The sitrep harvest records the pick on the parent's
 next-sibling record. It checks the pick against the task files and the picker's
 dependency rules, and falls back to a mechanical pick when the line is missing
 or the pick is not pickable.
