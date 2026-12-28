@@ -77,3 +77,5 @@ The user has to hand-type JSON into a one-line field, and must also tell `next`,
 > **✅ gate:plan_approved** run=2026-12-28T09:56:21Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T10:13:06Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-28T11:05:36Z status=pass attempt=1 type=human
