@@ -1600,6 +1600,29 @@
             "runs": 1
           }
         }
+      },
+      "verifiedstats": {
+        "changelog": {
+          "all_time": {
+            "runs": 1,
+            "score_sum": 100
+          },
+          "prev_month": {
+            "period": "",
+            "runs": 0,
+            "score_sum": 0
+          },
+          "month": {
+            "period": "2026-12",
+            "runs": 1,
+            "score_sum": 100
+          },
+          "week": {
+            "period": "2026-W53",
+            "runs": 1,
+            "score_sum": 100
+          }
+        }
       }
     }
   }
