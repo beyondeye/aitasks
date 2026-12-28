@@ -15,7 +15,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2281
 followup_kind: manual_verification
 created_at: 2026-12-28 13:06
-updated_at: 2026-12-28 13:26
+updated_at: 2026-12-28 13:42
 ---
 
 ## Manual Verification Task
@@ -30,8 +30,8 @@ archived; Defer is allowed but creates a carry-over task.
 
 ## Verification Checklist
 
-- [ ] In Codex with a real model, open a five-option multi-select question, press Esc, and check that the agent relays every numbered choice with its full description and how to answer
-- [ ] Reply at the prompt with `1,3`, then check that the agent forwards the exact words and says which options were recorded
-- [ ] On a question with more than six options, reply `all` on page 1 and check that page 2 opens and the agent does not treat it as the whole question
-- [ ] Type a wrong reply such as `1-3` in the Codex form and check that the form comes back with a clear reason
-- [ ] In `ait monitor`, check that a Codex pane showing a multi-select form is marked as waiting for you
+- [x] In Codex with a real model, open a five-option multi-select question, press Esc, and check that the agent relays every numbered choice with its full description and how to answer — PASS 2026-12-28 13:42 auto: Codex 0.179.0, gpt-6.3-astra; Esc on a five-option form, all 5 numbered choices relayed with full descriptions (text compared) plus how to answer
+- [x] Reply at the prompt with `1,3`, then check that the agent forwards the exact words and says which options were recorded — PASS 2026-12-28 13:42 auto: prompt_answer sent as "1,3" unchanged; agent reported Installation guide and Monitor reference as recorded
+- [x] On a question with more than six options, reply `all` on page 1 and check that page 2 opens and the agent does not treat it as the whole question — PASS 2026-12-28 13:42 auto: eight options, all on page 1 typed in the form and again at the prompt; page 2 opened with 6 selected both times, final answer left option 8 out
+- [x] Type a wrong reply such as `1-3` in the Codex form and check that the form comes back with a clear reason — PASS 2026-12-28 13:42 auto: 1-3 in the form; same form returned with: Not recorded: "1-3" is a range, list each number.
+- [x] In `ait monitor`, check that a Codex pane showing a multi-select form is marked as waiting for you — PASS 2026-12-28 13:42 auto: ait monitor showed PROMPT and 1 awaiting while the form was open, Active while the agent worked
