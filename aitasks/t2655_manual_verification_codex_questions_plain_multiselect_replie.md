@@ -5,6 +5,10 @@ depends: [2649]
 issue_type: manual_verification
 status: Implementing
 labels: [verification, manual]
+active_gates: []
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.08c6f06389cd
 verifies: [2649]
 premise_baseline: 4c0f0d1dffa605e8c833bb43e749b5358918b820 @ 2026-12-28 13:06
 assigned_to: dario-e@beyond-eye.com
