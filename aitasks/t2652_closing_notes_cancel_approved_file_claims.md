@@ -1,5 +1,7 @@
 ---
 priority: medium-high
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -83,3 +85,5 @@ These say that closing notes end the approval: `aidocs/framework/file_claims.md`
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-28T10:59:26Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-28T11:08:56Z status=pass attempt=1 type=human
