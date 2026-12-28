@@ -36,3 +36,14 @@ Found while the trials of `/aitask-priority` assessed t2622, which is about the 
 ## Suggested fix
 
 Use the compare-and-swap rewrite `ait_cas_rewrite` from `.aitask-scripts/lib/registry_cas.sh`, as `setup_edit_capture` does, and test it with a write that lands between the read and the swap. t2622 needs the same change in the neighbouring function, so doing both together saves work.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2657** id=2026-12-28T19:47:43Z.4756d261b08cc8cf84f2afeb from=t2657 from_verified=yes at=2026-12-28T19:47:43Z base=11edeeab4f2b8140c0d3af22a47fc389f492b61c base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from work on the neighbouring `merge_opencode_settings` in `aitask_setup.sh` (commit 11edeeab4):
+> | 
+> | - `merge_claude_settings` has the same fault that was fixed there: its merge runs in an unguarded `merged="$(...)"`, so a malformed `.claude/settings.local.json` ends the whole `ait setup` under `set -e`. Seen by reading the code, not reproduced for this function.
+> | - The new code in `merge_opencode_settings` may be reusable: a loader that names the file and the reason, refuses input that is not a plain JSON object, NaN / Infinity, invalid UTF-8 and too deep nesting, and a caller that goes on after a failed merge. `merge_claude_settings` also has a `jq` path, which that loader does not cover.
+> | - Replacing the file by rename splits a hard-linked file. `merge_opencode_settings` refuses that case (`os.fstat(...).st_nlink > 1`).
