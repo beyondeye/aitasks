@@ -832,3 +832,78 @@ verify, archive, write notes for the sibling tasks, and send the two t2542 notes
 ### Planned mitigations
 - timing: pre-phase | name: characterize_parent_autoarchive | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: parent auto-archive regression | desc: pin today's PARENT_ARCHIVED behaviour for ordinary parents before editing the archive script
 - timing: pre-phase | name: pin_undeclared_paths | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: new branches in child creation, direct completion and begin | desc: pin output and result of the shared paths for a parent without a declaration
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-28 13:45)
+- **Requested by user:** six review concerns, to be verified and fixed when valid. All six were reproduced or confirmed in the code, and all six are fixed.
+- **Changes made:**
+  - *Late source movement* — the broker compares both branch tips again as the last step before the fast-forward, after the checkout, the hook and the local-file check. A late commit answers `SOURCE_CHANGED`, merges nothing and releases. `cleanup --branch` now answers `CLEANUP_UNLANDED_COMMITS:<n>` and removes nothing when the integration branch has commits the target lacks, as `recover-cleanup` already did; before, it removed the worktree and kept only the branch.
+  - *Uncommitted landing record* — a pick that finds any landing record, `landed` included, runs `reconcile` before the cleanup. `REFUSED RECORD_NOT_COMMITTED` removes nothing and stops, saying that the work has landed. `reconcile` no longer asks for a clean task file when the `landed` record is committed already.
+  - *Ignored file named `-`* — the overwrite check uses a flag of its own instead of the path `-` for "nothing is there".
+  - *Completion guard* — `--status Done` is judged by the declaration the call would leave. A call that changes integration fields and leaves the parent Done with a declaration is refused (`INTEGRATION_NOT_LANDED:`, exit 2, nothing written); removing the declaration and completing in one call works. The interactive editor cannot change these fields, so its check on the freshly read file stands.
+  - *Recovery control flow* — new section `### Landing left open`: one `reconcile`, then the cleanup or a terminal stop. `NOT_LANDED:NO_VERDICT`, the row for unknown answers (which had the same cycle) and `### Safe stop`'s `LANDING_HELD` go there. It never leads back to the landing or to `### Safe stop`.
+  - *Feedback while held* — `### Stop in flight` asks the broker's `status` who holds the mutex now. Free, or held by another task: normal Step 9b. Otherwise recovery is shown first and only the usage step (Step 0) of `satisfaction-feedback.md` runs. That file listed "the only valid skips" of its question, so this caller was added there.
+- **Files affected:** `.aitask-scripts/aitask_merge_task.sh`, `aitask_integration.sh`, `aitask_update.sh`, `lib/integration_fields.sh`; `.claude/skills/task-workflow/integration-final-merge.md`, `merge-broker.md`, `satisfaction-feedback.md` (added with `ait claims add`) with their goldens and remote prerenders; `tests/test_integration_final_merge.sh`; `aidocs/gates/gate-guarded-archival.md`, `aidocs/gates/ledger-driven-reentry.md`.
+- **Tests added:** a commit from the broker's hook after the checkout; a commit between landing and cleanup; a record that reached the file but not its commit; a lost broker answer settled by the same session; files and directories named `-` and `@`; the combined flags in both directions; checks on the rendered text for the open-landing routes, the settled record, and the held stop including the indirect question of the default profile. Five new single-defect copies, all caught (21 of 21).
+- **Concern resolutions:** no feedback item was about a documentation page. The behaviour two pages describe changed: `ledger-driven-reentry.md` (row for a `landed` record) and `gate-guarded-archival.md` (update that also changes the fields) were corrected and reviewed again.
+- **Also checked:** the note from t2642 (landed as 2e4a78db5). Its paragraph in `merge-broker.md` is kept, and the cleanup question now points to its remedies.
+
+### Change Request 2 (2026-12-28 15:35)
+- **Requested by user:** two further concerns, both reproduced and valid.
+- **Changes made:**
+  - *Wrong destination branch* — right before the merge the broker now also checks which branch is checked out, not only which commits the refs name. Another branch, or a detached checkout, answers `PREFLIGHT_HEAD_MISMATCH:<target>:<actual>`, merges nothing and releases. The branch and both tips are compared before the local-file check and again after it. The sync in the integration worktree had the same window and gets the same check. After a landing the broker looks at the target branch itself, no longer at HEAD.
+  - *Stale target recovery* — `CLEANUP_UNLANDED_COMMITS` has two causes. The procedure reads `LANDING_IN_TARGET:` from `final-status` first: `yes` → later commits on the branch, with the repair for those; otherwise the local target lacks the recorded landing → bring the target up to date and pick again, with no change to the integration branch. `merge-broker.md` explains both causes for `cleanup` and `recover-cleanup`.
+- **Files affected:** `.aitask-scripts/aitask_merge_task.sh`; `integration-final-merge.md`, `merge-broker.md` with goldens and remote prerenders; `tests/test_integration_final_merge.sh`; `aidocs/gates/ledger-driven-reentry.md`.
+- **Tests added:** a switch to another branch at the same commit, and a detached checkout, both from the broker's hook, for the landing; the branch switch for the sync; the same approval lands afterwards; a stale target and a later commit giving the same answer with different evidence; checks on the rendered recovery guidance with planted defects. 23 of 23 single-defect copies caught.
+- **Concern resolutions:** no feedback item was about a documentation page. The row for a `landed` record in `ledger-driven-reentry.md` now names the stale target too, and was reviewed again.
+
+### Change Request 3 (2026-12-28 16:35)
+- **Requested by user:** one concern, reproduced and valid: a merge with `--in-worktree` checked local files against one incoming commit and could merge a newer one, silently replacing an ignored file.
+- **Changes made:**
+  - The incoming commit (the approved revision when there is one, else the branch tip) is resolved once and used for the check and for the merge. What the target got later comes with the next round, which sees the file.
+  - The other input had the same gap, found while testing: a commit on the integration branch after the file comparison let git replace a file that this commit had just stopped tracking. The checkout's commit is now read before the check and compared after it. A difference answers `WOULD_OVERWRITE:(not checked - <branch> got a new commit during the check)`, merges nothing and releases.
+  - The computed merge names both sides exactly as the real one does. On a file/directory conflict git writes `<path>~<side>`, so another name would hide an ignored file there. A test found this in the first version of this fix.
+  - `merge-broker.md` and the final-merge procedure explain that answer: there is no file to move, the same call can run again.
+  - This also covers a child's merge into the integration branch, which uses the same call. The landing was not affected: it already merges the exact commit it checked.
+- **Files affected:** `.aitask-scripts/aitask_merge_task.sh`; `merge-broker.md`, `integration-final-merge.md` with goldens and remote prerenders; `tests/test_integration_final_merge.sh`, `tests/test_merge_lock_broker.sh` (added with `ait claims add`: one control followed the changed line, one control is new).
+- **Tests added:** a `git` wrapper that commits once, right after a chosen git subcommand: on the target after the merge result was computed, and on the integration branch after the files were compared. Both check the bytes, the merged commit, the mutex and the next sync. Ignored files at the two names git makes up in a file/directory conflict. Three new single-defect copies; all 26 are caught.
+- **Concern resolutions:** no feedback item was about a documentation page, and no described behaviour changed there; both pages' claims were checked again.
+
+### Review conclusion (2026-12-28 17:40)
+- The last review confirmed the synchronisation fix and asked for no further change here. It deferred two concerns, both tracked before the commit; see **Deferred by the user** below.
+
+## Final Implementation Notes
+
+- **Actual work done:** all plan steps. Archiving the last child of a parent with an integration branch leaves the parent in flight (`PARENT_INTEGRATION_PENDING:`). `/aitask-pick <parent>` then follows `integration-final-merge.md`: settle leftovers, approve, sync, verify, land once, clean up, archive. Behind it are `landing-check`, the new `final-status` lines, `final-land`, `reconcile` and `release-sync` in `aitask_integration.sh`, and the landing form of `begin` and `recover-cleanup` in `aitask_merge_task.sh`. The archive script, `--status Done` and child creation ask the same helper. Everything is behind `AIT_INTEGRATION_PREVIEW=1`; undeclared parents and legacy mode are pinned by a test.
+- **Deviations from plan:**
+  - A headless run and an attended Codex session stop **before** the claim (`outcome=unchanged`), not in flight after it.
+  - `NEXT:` has one more state, `TARGET_MISSING`. A `landed` record with a child still named gives `CHILDREN_DISAGREE`.
+  - `release-sync` is not gated by the preview variable: it only lets go of what this parent holds.
+  - Uncommitted gate records in the parent's task file are committed with the landing record. Refusing them would have refused every landing, because each gate run leaves some.
+  - A declared parent that never had children is refused at archive too. The message prints the command that removes the declaration.
+  - From the review rounds: `cleanup --branch` answers `CLEANUP_UNLANDED_COMMITS`, a section `### Landing left open`, and a stop that asks nothing while the mutex may be held (see Change Requests 1 to 3).
+- **Files added during implementation:** `.aitask-scripts/lib/integration_fields.sh`, `tests/test_integration_fields_roundtrip.sh`, `.claude/skills/task-workflow/satisfaction-feedback.md` with its rendered copies, `tests/test_merge_lock_broker.sh`. The claims list also names `tests/fixtures/skills/task-workflow/satisfaction-feedback.md.pre-rewrite` and a website blog post: a file search matched them by name, and they were not changed.
+- **Issues encountered:**
+  - Four review findings had one cause: something was checked, and something else was used afterwards (a branch name read twice, the commit compared but not the checked-out branch, only one of the two inputs of a merge, a stored declaration instead of the resulting one). The rule that came out of it: read each input once, use exactly that, and compare what can still move right before the write.
+  - `git merge-tree` must be given the same names as the real merge. In a file/directory conflict git writes `<path>~<name of the side>`.
+  - `--no-overwrite-ignore` protects ignored files only in a fast-forward. For a real merge git ignores the option, so the broker checks the files itself.
+- **Key decisions:**
+  - An approval covers the approved commit, the target branch and the list of children, plus clean merges of the target. `final-land` enforces it; the procedure does not argue with its answer.
+  - The target decides whether a landing happened, never the broker's answer. After a lost answer: `reconcile`, no retry.
+  - Lock order: `child_<N>`, then the merge mutex. `integration_landing` is written only while `child_<N>` is held.
+  - The answer names follow t2542, as agreed at planning.
+- **Documentation review:** `aidocs/gates/gate-guarded-archival.md` and `aidocs/gates/ledger-driven-reentry.md`: level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. The one finding on each page, no `depth` field, is left as it is: aidocs pages carry no site frontmatter.
+- **Deferred by the user:**
+  - *Child ID reuse* → note `2026-12-28T15:43:07Z.1bd9818b318689b30c5f5547` to t2510_6. `get_next_child_number` does not read numbered bundles, and `archived_children` counts two children with one id as one, so an approval can outlive a changed set of children. t2510_6 covers it with its child-numbering requirement.
+  - *Landing-record commits can take along a later edit of the parent* → bug task t2663. `write_landing` commits the whole task file, and an edit that arrives after the first cleanliness check goes with it. t2510_9 depends on t2663, so the mode is not switched on before it is fixed.
+- **Known gap, open during the preview:** a session that dies in the middle of a landing can leave a git process writing while another task takes over the reservation. t2510_8 must test it, and t2510_9 may not activate the mode without a fix or an explicit acceptance.
+- **Upstream defects identified:**
+  - `tests/test_task_workflow_reentry_drift.sh:466-485 — its negative controls break and restore the real workflow files in .claude/skills/task-workflow, so a session that renders or tests them at that moment reads the broken text (it caused one false golden failure here)`
+- **Notes for sibling tasks:**
+  - Test fixtures: `tests/lib/integration_fixture.sh` (`int_wrap` runs commands before the broker or the task writer) and `tests/test_integration_final_merge.sh` (`ready_family`, `approve`, `sync_ok`, `land`, `finish`). Run single groups by name, for example `bash tests/test_integration_final_merge.sh late untracked`.
+  - The group `procedure` checks the rendered text with planted defects. A new `begin` verdict needs a row in the procedure's landing table, otherwise that group fails.
+  - `cleanup` and `recover-cleanup` answer `CLEANUP_UNLANDED_COMMITS` for two different causes; read `LANDING_IN_TARGET:` before advising anything.
+  - t2510_7: `final-status` gives everything a display needs (`NEXT:`, `CHILDREN:`, `LANDING:`) and changes nothing.
+  - t2510_8: the walk-through of the text covered a moved target, a repair with a renewed approval, the landing and the archive. A stale target, a lost broker answer and an uncommitted record were tested through the helpers only.
+  - Existing procedures that ask the user while holding the merge mutex (Step 9's fix rounds, the own mode in `integration-child.md`, "Retry cleanup" in `merge-broker.md`) are unchanged; t2648 was told about the first two.
