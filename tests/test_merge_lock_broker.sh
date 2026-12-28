@@ -367,6 +367,38 @@ assert_contains "case10: an unmerged branch is a PARTIAL cleanup, never CLEANED"
 assert_dir_exists "case10: CLEANED_PARTIAL keeps the reservation" "$LOCKD"
 broker "$R10b" "$A10b" finish tA >/dev/null
 
+# Another branch's checkout at aiwork/<task_name>, or a symlink to one, is not
+# this task's to remove -> CLEANED_PARTIAL naming it, then CLEANED on the retry
+# once the documented remedy is applied.
+for kind in other_worktree symlink_to_checkout; do
+    free_lock
+    R10c="$(new_repo "r10c_$kind")"; spawn_anchor A10c
+    broker "$R10c" "$A10c" begin tA main aitask/tclean >/dev/null
+    away="$TMP/r10c_${kind}_away"
+    if [[ "$kind" == other_worktree ]]; then
+        git -C "$R10c" worktree add -q -b feat/x aiwork/tclean main
+        printf 'edit\n' > "$R10c/aiwork/tclean/edit.txt"
+    else
+        git -C "$R10c" worktree add -q -b feat/x "$away" main
+        printf 'edit\n' > "$away/edit.txt"
+        mkdir -p "$R10c/aiwork"; ln -s "$away" "$R10c/aiwork/tclean"
+    fi
+    out="$(broker "$R10c" "$A10c" cleanup tA tclean --task-complete)"
+    assert_eq "case10 $kind: partial, naming the reason" \
+        "CLEANED_PARTIAL:WORKTREE_KEPT=$kind,BRANCH_KEPT=skipped" "$out"
+    assert_eq "case10 $kind: the checkout is untouched" "edit" "$(cat "$R10c/aiwork/tclean/edit.txt" 2>/dev/null)"
+    assert_dir_exists "case10 $kind: the reservation is kept for the retry" "$LOCKD"
+    if [[ "$kind" == other_worktree ]]; then
+        git -C "$R10c" worktree move aiwork/tclean "$away"
+    else
+        rm "$R10c/aiwork/tclean"
+    fi
+    assert_eq "case10 $kind: the retry after the remedy is clean" "CLEANED" \
+        "$(broker "$R10c" "$A10c" cleanup tA tclean --task-complete)"
+    assert_eq "case10 $kind: the checkout is still there" "edit" "$(cat "$away/edit.txt" 2>/dev/null)"
+    broker "$R10c" "$A10c" finish tA >/dev/null
+done
+
 # ---------------------------------------------------------------------------
 echo "--- Case 14: the guarded section preserves caller traps ---"
 # stale_lock_guarded_section is a shared-library export and the file's first

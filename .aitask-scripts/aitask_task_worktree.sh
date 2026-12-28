@@ -20,6 +20,16 @@
 #   * NEVER follows a `gitdir:` pointer stored inside a directory it is about to
 #     delete. Administrative metadata is resolved from git's own registry only.
 #   * Refuses (rather than guesses) whenever git itself is refusing.
+#   * NEVER knowingly removes a checkout at aiwork/<task_name> that is not the
+#     worktree resolved for the task. That conventional path is a fallback for a
+#     leftover directory only, and two guards protect it: git's worktree listing,
+#     and, directly before the `rm -rf`, the directory's own `.git`. The same
+#     `.git` check applies before a task worktree that encloses that path is
+#     removed. It covers what the listing cannot: a worktree moved there by hand,
+#     another repository's checkout, a registration made after the listing was
+#     read. It narrows that last race and does not close it: a checkout created
+#     between the check and the removal, or whose `.git` is not written yet, is
+#     lost.
 #
 # Usage:
 #   aitask_task_worktree.sh resolve <task_name> [--branch <name>]
@@ -30,9 +40,10 @@
 #             (a branch name, not refs/heads/...) instead of aitask/<task_name>.
 #             Used for a parent's integration branch (t2510_2). With --branch,
 #             `remove` touches ONLY the registered worktree bound to <name>: the
-#             conventional aiwork/<task_name> fallback is never added, because a
-#             different branch's worktree can sit at that path and --force would
-#             discard its edits. An invalid name is a usage error (exit 2).
+#             conventional aiwork/<task_name> fallback is never added, not even
+#             for a leftover directory, because only git's registry says which
+#             directory belongs to <name>. An invalid name is a usage error
+#             (exit 2).
 #             The main worktree root is resolved with a same-repository check
 #             (lib/data_symlinks.sh ait_main_worktree_root --same-repo); a root
 #             that cannot be proven is an environment error (exit 3).
@@ -61,11 +72,25 @@
 #   CLEAN | PRESERVED | RESIDUE
 #
 #   worktree reasons: stale_record locked main_worktree dirty unsafe_path
-#                     nested_worktree unknown
+#                     nested_worktree other_worktree unregistered_checkout
+#                     symlink_to_checkout unknown
 #     nested_worktree: another registered worktree (e.g. an AgentCrew worktree
 #     created inside this one) lies beneath the named target, so THAT target
 #     is kept. Other candidates in the same run (e.g. an unregistered
 #     conventional leftover) are still processed.
+#     unsafe_path: as UNSAFE above, and the path is percent-encoded here too.
+#     The next three are about the conventional aiwork/<task_name> path only, and
+#     what they name was not touched. A symlink there, or an unsafe_path, is
+#     reported as such, whatever else would apply:
+#     other_worktree: git has a worktree registered there that is not the one
+#     resolved for this task (another branch's, or one with a detached HEAD).
+#     unregistered_checkout: a directory whose own `.git` suggests a checkout,
+#     with no registration there in the listing this run read. When it lies
+#     inside the task's own worktree, that worktree is kept too, and the path
+#     printed is the checkout's real one.
+#     symlink_to_checkout: the path is a symlink to a checkout, or to a directory
+#     with a registered worktree in it. That is elsewhere, where it belongs; only
+#     the link is in the way.
 #   branch   reasons: checked_out skipped unmerged_into:<ref> unknown
 #                     target_not_checked_out:<branch> (--merged-into only)
 #
@@ -375,21 +400,75 @@ record_admin_dir() {
     printf '%s' "$actual"
 }
 
-# has_nested_registration <target> - 0 when another registered worktree lies
-# strictly beneath <target> (from the NUL-safe listing classify_record read).
-# Removing <target> -- by git --force or the rm fallback -- would destroy it.
+# has_nested_registration <target> [<extra>] - 0 when another registered worktree
+# lies strictly beneath <target> (from the NUL-safe listing classify_record read),
+# or when <extra>, a checkout git has not registered, does. NESTED_HIT is then the
+# path found; a registered one is found first. Removing <target> -- by git --force
+# or the rm fallback -- would destroy it.
+NESTED_HIT=""
 has_nested_registration() {
-    local t="${1%/}" ct r cr
+    local t="${1%/}" extra="${2:-}" ct r cr
+    NESTED_HIT=""
     ct="$(ait_canon_path "$t" 2>/dev/null)" || ct=""
-    for r in "${ALL_REC_PATHS[@]}"; do
+    for r in "${ALL_REC_PATHS[@]}" ${extra:+"$extra"}; do
         [[ "$r" == "$t" ]] && continue
-        [[ "$r" == "$t"/* ]] && return 0
+        if [[ "$r" == "$t"/* ]]; then NESTED_HIT="$r"; return 0; fi
         if [[ -n "$ct" && -d "$r" ]]; then
             cr="$(ait_canon_path "$r" 2>/dev/null)" || continue
-            [[ "$cr" != "$ct" && "$cr" == "$ct"/* ]] && return 0
+            if [[ "$cr" != "$ct" && "$cr" == "$ct"/* ]]; then NESTED_HIT="$r"; return 0; fi
         fi
     done
     return 1
+}
+
+# exact_canon_path <dir> - set EXACT_CANON to the canonical path of <dir>, byte
+# for byte. `$(ait_canon_path ...)` alone drops newlines at the end of the name.
+EXACT_CANON=""
+exact_canon_path() {
+    EXACT_CANON="$(ait_canon_path "$1" 2>/dev/null && printf x)" || return 1
+    EXACT_CANON="${EXACT_CANON%$'\nx'}"
+}
+
+# holds_other_worktree <dir> - 0 when git has a worktree registered at <dir> that
+# is not the one resolved for this task ($REC_PATH), from the listing
+# classify_record read. Compared canonically as well, so a symlink to such a
+# worktree counts. A symlink to $REC_PATH does not.
+holds_other_worktree() {
+    local d="${1%/}" cdir r cr
+    cdir="$(ait_canon_path "$d" 2>/dev/null)" || cdir=""
+    for r in "${ALL_REC_PATHS[@]}"; do
+        [[ "$r" == "$REC_PATH" ]] && continue
+        [[ "$r" == "$d" ]] && return 0
+        [[ -n "$cdir" && -d "$r" ]] || continue
+        cr="$(ait_canon_path "$r" 2>/dev/null)" || continue
+        [[ "$cr" == "$cdir" ]] && return 0
+    done
+    return 1
+}
+
+# suggests_checkout <dir> - 0 when <dir>/.git suggests that <dir> is a checkout.
+# Only the text of a regular `.git` file is read; its pointer is never followed.
+# One text is no checkout: a pointer to this repository's own git dir, which a
+# linked worktree never has. Everything else counts as one, unreadable included.
+suggests_checkout() {
+    local dotgit="$1/.git" line=""
+    [[ -e "$dotgit" || -L "$dotgit" ]] || return 1
+    [[ -f "$dotgit" && ! -L "$dotgit" ]] || return 0
+    { IFS= read -r line < "$dotgit"; } 2>/dev/null || [[ -n "$line" ]] || return 0
+    [[ "$line" != "gitdir: $GIT_COMMON_DIR" && "$line" != "gitdir: $GIT_COMMON_DIR_CANON" ]]
+}
+
+# fallback_reason <dir> <reason> - print the reason for keeping a checkout at the
+# conventional path: <reason>, unless the path is a symlink or really lies inside
+# a protected place. Both need another remedy than moving the checkout.
+fallback_reason() {
+    if [[ -L "$1" ]]; then
+        printf 'symlink_to_checkout'
+    elif is_protected_path "$1"; then
+        printf 'unsafe_path'
+    else
+        printf '%s' "$2"
+    fi
 }
 BRANCH_REF_FIELD="branch $BRANCH_REF"
 
@@ -510,14 +589,48 @@ cmd_remove() {
                 wt_line="WORKTREE_NONE"
             else
                 local removed_path="" kept_path="" kept_reason=""
-                local target rc
+                local target rc is_fallback inner
+                # keep_fallback <reason> - keep $target. A reason already recorded
+                # for the task's own worktree wins: that is the user's own work.
+                keep_fallback() {
+                    [[ -z "$kept_path" ]] || return 0
+                    kept_path="$target"; kept_reason="$(fallback_reason "$target" "$1")"
+                }
                 for target in "${candidates[@]}"; do
-                    if has_nested_registration "$target"; then
-                        kept_path="$target"; kept_reason="nested_worktree"
+                    is_fallback=true
+                    [[ "$target" == "$REC_PATH" ]] && is_fallback=false
+                    if $is_fallback && holds_other_worktree "$target"; then
+                        keep_fallback other_worktree
+                        continue
+                    fi
+                    # The task's own worktree can enclose the conventional path.
+                    # An unregistered checkout there would go with it, and git's
+                    # listing does not name it. Its real location is what counts:
+                    # a symlink inside the worktree loses nothing.
+                    inner=""
+                    if ! $is_fallback && suggests_checkout "$conventional" \
+                        && ! holds_other_worktree "$conventional"; then
+                        inner="$conventional"
+                        exact_canon_path "$conventional" && inner="$EXACT_CANON"
+                    fi
+                    if has_nested_registration "$target" "$inner"; then
+                        if $is_fallback; then
+                            keep_fallback nested_worktree
+                        elif [[ -n "$inner" && "$NESTED_HIT" == "$inner" ]]; then
+                            # Moving the inner checkout is the remedy, so name it.
+                            kept_path="$inner"
+                            kept_reason="$(fallback_reason "$inner" unregistered_checkout)"
+                        else
+                            kept_path="$target"; kept_reason="nested_worktree"
+                        fi
                         continue
                     fi
                     rc=0
-                    if $FORCE; then
+                    if $is_fallback; then
+                        # Never handed to git: it is not in the listing, so the
+                        # call could only succeed on a worktree registered since.
+                        rc=1
+                    elif $FORCE; then
                         git worktree remove "$target" --force >/dev/null 2>&1 || rc=$?
                     else
                         git worktree remove "$target" >/dev/null 2>&1 || rc=$?
@@ -527,8 +640,13 @@ cmd_remove() {
                         continue
                     fi
                     # `git worktree remove` declined. Without --force that is the
-                    # documented dirty-tree refusal and we honour it.
+                    # documented dirty-tree refusal and we honour it. A fallback
+                    # directory is never removed without --force either.
                     if ! $FORCE && [[ -d "$target" ]]; then
+                        if $is_fallback && suggests_checkout "$target"; then
+                            keep_fallback unregistered_checkout
+                            continue
+                        fi
                         kept_path="$target"; kept_reason="dirty"
                         continue
                     fi
@@ -536,6 +654,10 @@ cmd_remove() {
                     # and is control-character free.
                     if [[ -z "$target" || "$target" == "$MAIN_ROOT" ]] || has_control_char "$target" \
                         || is_protected_path "$target"; then
+                        if $is_fallback && suggests_checkout "$target"; then
+                            keep_fallback unregistered_checkout
+                            continue
+                        fi
                         kept_path="$target"; kept_reason="unknown"
                         continue
                     fi
@@ -548,7 +670,12 @@ cmd_remove() {
                         [[ -n "$admin" ]] && rm -rf "$admin"
                     elif [[ "$target" == "$conventional" ]]; then
                         # Unregistered leftover: remove that directory and nothing
-                        # else. No metadata handling, no pointer following.
+                        # else. No metadata handling, no pointer following. Keep
+                        # this guard directly before the removal.
+                        if suggests_checkout "$target"; then
+                            keep_fallback unregistered_checkout
+                            continue
+                        fi
                         rm -rf "$target"
                     else
                         kept_path="$target"; kept_reason="unknown"
@@ -562,6 +689,9 @@ cmd_remove() {
                 done
 
                 if [[ -n "$kept_path" ]]; then
+                    # Printed as resolve's UNSAFE is, so the answer stays one line.
+                    has_control_char "$kept_path" && kept_reason="unsafe_path"
+                    [[ "$kept_reason" != "unsafe_path" ]] || kept_path="$(pct_encode "$kept_path")"
                     wt_line="WORKTREE_KEPT $kept_reason $kept_path"
                     skip_branch=true
                     verdict="RESIDUE"

@@ -588,6 +588,15 @@ remains (the reported `WORKTREE_KEPT=<reason>` / `BRANCH_KEPT=<reason>` pairs, o
 `cleanup_did_not_run` when the delegate never produced a well-formed result) and
 offer "Retry cleanup" / "Release and stop in-flight".
 
+For `WORKTREE_KEPT=other_worktree`, `unregistered_checkout` or
+`symlink_to_checkout`, what sits at `aiwork/<task_name>` is not this task's, and a
+retry alone repeats the answer. Give the user the remedy for that reason from the
+`RESIDUE` list in `task-abort.md`, and retry once they have applied it, instead of
+removing the rest by hand. The verdict carries no path: for
+`unregistered_checkout` it is `aiwork/<task_name>`, or the directory that a symlink
+there points to. For `symlink_to_checkout`, only the link is removed, never the
+checkout it points to.
+
 - **Retry cleanup** → run `cleanup` again and branch on the **new** verdict.
   Only a fresh `CLEANED` reaches archival.
 - **Release and stop in-flight** → `terminal-release` `finish`, `continues-to`

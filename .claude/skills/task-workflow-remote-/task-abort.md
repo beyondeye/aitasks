@@ -213,9 +213,12 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
       Remedy: check out another branch there first.
     - `unsafe_path` — the helper never touches this path, for one of two
       reasons:
-      - **Malformed:** the path contains a tab, newline or carriage return.
-        Remedy: move it somewhere without control characters
-        (`git worktree move`), then remove what is left by hand (see below).
+      - **Malformed:** the path contains a tab, newline or carriage return,
+        printed as `%09`, `%0A` or `%0D`. Remedy: move it somewhere without
+        control characters (`git worktree move`), then remove what is left by
+        hand (see below). If `git worktree list` does not show it, first find
+        out what it is as for `unregistered_checkout`. This task's own worktree
+        may enclose it and was then kept too.
       - **Protected:** the path is the repository's git directory or one of
         its ancestors, the `.aitask-data` task-data worktree, or an AgentCrew
         workspace under `.aitask-crews/`. That directory is not this task's
@@ -238,6 +241,49 @@ When abort is selected at any checkpoint after Step 4, execute these steps:
       - **Any other nested checkout:** finish or commit its work, move it out
         with `git worktree move <nested path> <new path>`, then remove what
         is left by hand (see below).
+    - `other_worktree` — git has a worktree registered at `aiwork/<task_name>`
+      that is not the one resolved for this task: another branch's, or one with a
+      detached HEAD. It was not touched. `git worktree list` shows what it is.
+      Remedy:
+      - **Other work:** leave it alone, or let the user move it out of the way
+        with `git worktree move aiwork/<task_name> <new path>`. If another
+        worktree lies inside it, handle that one first (see `nested_worktree`).
+      - **This task's own checkout with a detached HEAD**, for example in an
+        unfinished rebase: finish or abort the rebase, then remove what is left
+        by hand (see below).
+    - `unregistered_checkout` — the directory `<path>` has a `.git` of its own,
+      but git has no worktree registered there. It was not touched. When it lies
+      inside this task's own worktree, that worktree was kept too, because
+      removing it would delete this directory as well: get this one out first.
+      Remedy: find out what it is, starting with the type of its `.git`, without
+      opening it: `ls -ld <path>/.git`. The first character decides:
+      - **`-`, a regular file:** only now read its first line
+        (`head -n 1 <path>/.git`). It has the form `gitdir: <git directory>` and
+        names the repository that the checkout belongs to:
+        - **This repository's own git directory:** look for the checkout in
+          `git worktree list`. Listed at this path: it was registered in the
+          meantime, so follow `other_worktree`. Listed at another path that no
+          longer exists: it was moved by hand. `git worktree repair <path>`
+          links it again, and then the user can move it. Not listed: its
+          registration is gone, and these files may be the only copy.
+        - **Another repository:** the user moves it from that repository, with
+          `git worktree move` there.
+      - **`d`, a directory:** a standalone repository. Its commits may exist
+        nowhere else. The user moves the whole directory away.
+      - **Anything else** (a symlink, a special file, an entry that cannot be
+        read, or a file without a `gitdir:` line): do not open or follow it, and
+        change nothing. Leave the directory where it is until the user has
+        inspected it.
+
+      It is deleted by hand only when the user is sure that nothing in it is
+      needed.
+    - `symlink_to_checkout` — `aiwork/<task_name>` is only a symlink. The
+      checkout it points to is somewhere else, where it belongs. Neither was
+      touched. Remedy: once the user confirms that nothing uses the link, remove
+      **the link only**, with no `-r` and no trailing slash:
+      `[ -L aiwork/<task_name> ] && rm aiwork/<task_name>`. Never move or delete
+      the checkout it points to: that is other work, and it may be a protected
+      workspace (see `unsafe_path`).
 
   **After `RESIDUE`, recovery is the user's, never an automatic retry.** Go on to
   the release step below, and report the kept items after it. By the time the user
