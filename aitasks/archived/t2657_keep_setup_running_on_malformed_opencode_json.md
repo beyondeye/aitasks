@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [setup, opencode]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 1343
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-28 15:14
-updated_at: 2026-12-28 17:26
+updated_at: 2026-12-28 21:48
+completed_at: 2026-12-28 21:48
+archival_id: arc_cdf91fefdeb04472
 ---
 
 ## Origin
@@ -48,3 +50,14 @@ Guard the merge like the Codex one: on failure, warn with the file name, leave `
 > **✅ gate:review_requested** run=2026-12-28T15:29:38Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-28T19:43:42Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-28T19:47:50Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:d49b0a9e6c19ac1e
+
+> **✅ gate:risk_evaluated** run=2026-12-28T19:47:50Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2657/risk_evaluated_2026-12-28T19:47:50Z-risk_evaluated-a1.log`
