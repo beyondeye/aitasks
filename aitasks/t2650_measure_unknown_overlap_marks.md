@@ -13,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1343
 followup_kind: risk_mitigation
 created_at: 2026-12-27 22:43
-updated_at: 2026-12-28 09:00
+updated_at: 2026-12-28 09:02
 ---
 
 ## Origin
@@ -32,6 +32,8 @@ Minimonitor marks each agent card with the declared file overlap of its task. A 
 
 After about a week of use (the mark landed on 2026-12-27, so not before 2027-01-03), count how often cards show `?` and why. Then recommend whether to relax a rule or leave it as it is. This task measures and recommends. A rule change is a separate task.
 
+**Known defects do not wait for this task.** The first known cause, closing notes that end the approval of a plan, has its own bug task, t2652. The findings of 2026-12-28 were sent to t1343_6 the same day.
+
 ## Starting point
 
 `./.aitask-scripts/aitask_claims.sh scan` prints one `TASK:` line per task being worked on. The second field is the result and the last field is the reason. The levels and the 30-second limit are in `.aitask-scripts/lib/claims_overlap.py`, the reasons in `.aitask-scripts/lib/file_claims.py`, and their plain wording in `.aitask-scripts/monitor/claims_dialog.py`.
@@ -49,13 +51,15 @@ Baseline, one scan on 2026-12-27 while t1343_3 was being finished: 15 tasks, all
 
 1. Take scans at different times over several working days, not one scan. Keep the raw lines so that the counts can be checked.
 2. Count results and reasons per scan. Separate tasks that have a live agent (`live`) from the others (`lock_only`, `status_only`), because only live agents have a card.
-3. For `own_approval_unverified`, find out why in each case. The reason alone cannot tell: the plan may never have been approved, or it changed after its approval, for example because notes were added.
+3. For `own_approval_unverified`, find out why in each case. The reason alone cannot tell: the plan may never have been approved, or it changed after its approval. On 2026-12-28 all four cases came from closing notes alone (t2652). Count those apart from other changes, and note whether t2652 had landed at the time of the scan.
 4. For `peer_unapproved`, count how many tasks stand in the way and what they are doing. One live task that is still planning is enough to prevent "clear" for everyone.
 5. Also count real overlaps (`⇄` and above). For each, check whether both tasks really edited the shared file.
-6. Compare the options and recommend one: leave the rules, compare only the plan's file list instead of the whole plan when checking the approval, or treat a peer that is still planning differently. State for each what a user could then be told wrongly.
+6. Compare the options and recommend one: leave the rules, or treat a peer that is still planning differently. Two rules are out of scope: closing notes belong to t2652, and comparing only the file list instead of the whole plan was turned down in the review of the parent plan (concern "Same list, rewritten plan stays approved"). State for each what a user could then be told wrongly.
+
+7. Send the measurements to **both** t1343_6 and t2652 with `./ait note`: the counts, the reasons, the dates, and what they mean for that task. Do it as soon as the numbers exist, before the recommendation is finished. If t2652 is already archived, its note only documents the result, because nobody picks that task again. If closing notes still end approvals after its fix, create a new bug task.
 
 ## Limits
 
 - "Clear" shows as an empty space, so a relaxed rule must never turn a real unknown into "clear".
-- t1343_6 plans to use observed edits for the same levels. Send it the measurements with `./ait note`, and do not decide here what it owns.
+- t1343_6 plans to use observed edits for the same levels, and t2652 owns the closing-notes rule. Do not decide here what they own.
 - A count of `?` marks says how often the mark is silent. It does not say how accurate the warnings are.
