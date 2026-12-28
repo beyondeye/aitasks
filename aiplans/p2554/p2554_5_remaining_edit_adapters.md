@@ -194,3 +194,47 @@ Then review, commit and archive as in Step 9 of the task workflow. The parent ta
 ### Planned mitigations
 - timing: pre-phase | name: codex_event_check | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement, unconfirmed Codex 0.179.0 event and success text | desc: One live Codex turn that confirms the project hook runs and shows its event before code depends on it
 - timing: post-phase | name: codex_review_prompt_check | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement, the hook review may hold up a started agent | desc: Start Codex without a turn and with an unaccepted hook, then document what the user sees
+
+## Final Implementation Notes
+
+- **Actual work done:** `ait who-edits` records and names Codex `apply_patch` edits beside Claude Code's. Steps 1 to 7 and both risk mitigations are done.
+  - Pre-phase `codex_event_check` (1 turn): a project hook runs beside other hooks, below the pane's own Codex process. A failing patch gives no event.
+  - Post-phase `codex_review_prompt_check` (no turn): with the shipped hook not accepted, Codex 0.179.0 stops at its start at "Hooks need review" and waits. Nothing was recorded. The setup message and the guide say so.
+  - Live runs, 12 of 12 turns: two runs of two Codex sessions with a task switch, one mixed with Claude Code, one with patches (several files, move, delete, two trees), one launched as the framework does. Every row, name and level matched, the barrier held, the personal configuration was unchanged.
+  - Offline timing, p50 at a load of about 3: 139 ms for 1 file, 194 ms for 10, 321 ms for 50, 275 ms for 200 files with 4000 already stored.
+- **Deviations from plan:**
+  - The live cost of the Codex hook is not measured: the session without the hook put its ten edits into one patch, so no pair was usable. The rule for this was in the plan. With the hook on, 10 patches had a median of 249 ms.
+  - The reserve turn went to a launch without `--no-daemon`. All other runs passed that flag, and the framework does not.
+  - `tests/data/edit_hooks/codex_apply_patch.json` was not kept: the fixture rules of that folder refuse patch text. The two recorded events, with ids and folder replaced, are in `tests/test_edit_observations.py`.
+  - `tests/test_edit_capture_setup.sh` is unchanged. The checks for both agents together are in `tests/test_codex_edit_capture_setup.sh`.
+  - `bash tests/run_all_python_tests.sh <file>` runs the whole suite serially. The unit tests were run with `python -m pytest -q <file>` instead. The full Python suite passed once at the end (16292 and 67 tests).
+- **Files added during implementation:** None
+- **Issues encountered:** Removing the entry from a file that held nothing else gave an empty text, which the shared writer takes for a failed one. A newline is left instead. Two stand-ins in `tests/test_edit_observations.py` had to accept an argument; no existing assertion changed.
+- **Commit note:** `tests/test_who_edits.sh` also held an uncommitted hunk of t2644 (four lines at the top). It was left out of the commit and stays in the working tree.
+- **Key decisions:** Only an entry equal to the shipped one is trusted. A Codex app-server is never named (`shared_service`). Codex sessions are shown by the last 8 characters of their id. No question in the full `ait setup`.
+- **Documentation review:** `who-edits.md` and `setup-install.md`: level ok, prose ok, reader not run (not beginner pages), claims ok. `file_claims.md`, `edit_attribution_evaluation.md`, `edit_hook_feasibility.md`: prose ok, claims ok, one finding each (no `depth` field), left as it is: they are contributor design docs without frontmatter, like the other pages in `aidocs/framework/`.
+- **Upstream defects identified:**
+  - `.aitask-scripts/lib/agent_prompt_patterns.py:320` — the monitor does not recognise Codex's "Hooks need review" screen, so an agent that waits there is not shown as waiting for input
+- **Notes for sibling tasks:** For t2554_6: not covered or not tested are OpenCode, Codex on its shared app-server (offline test only), an npm install of Codex, headless runs with the shipped hook, accepting the hook in the real dialog, the live cost for Codex, and single repeated or late Codex callbacks (its call ids differ between hook and transcript). Live scenarios: `who_edits`, `who_edits_mixed`, `who_edits_patches` in `tests/lib/edit_hook_live.py` and `cost_codex` in `tests/lib/edit_field_trial.py`. A naming run now fails unless every row matches.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-27 22:22)
+- **Requested by user:** six concerns from a review of the change, to be verified and fixed if valid. All six were confirmed in the code.
+- **Changes made:**
+  1. Codex setup followed a link to a config outside the project. `codex_edit_hook.py` now refuses `config.toml` or `hooks.json` when `.codex` or the file leads out of the project, for status, install, remove and for the copy that the shared writer passes. The shared writer is unchanged. A link inside the project still works.
+  2. A busy or damaged record of one checkout cost the other checkout's edit. Each checkout is now written on its own. A failure is one line on stderr that names the checkout. `capture()` returns "" when nothing was stored.
+  3. Lookup and Claude Code capture failed when `codex_edit_hook.py` was missing. It is now loaded only when a Codex edit is recorded.
+  4. A wrong name did not stop later live runs. It now ends the batch like a guard change. This includes an answer about another path, and a name on the file in the task's own worktree, which was not judged before.
+  5. The guide called offline figures "added time per edit" for Codex. They are now labelled as offline run time, and the live value as not measured.
+  6. The patch run could pass without the planned patches. It now compares each patch's files with the plan and is inconclusive otherwise. The saved live run was judged again with this rule and did make the planned patches. This item was marked as a follow-up, but it was small.
+- **Checks:** each new test fails when its fix is undone in a scratch copy. No further live turn was used.
+- **Files affected:** `codex_edit_hook.py`, `edit_observations.py`, `edit_hook_live.py`, `test_codex_edit_capture_setup.sh`, `test_edit_observations.py`, `test_who_edits.sh`, `test_edit_hook_probe.sh`, `who-edits.md`, `file_claims.md`
+- **Concern resolutions:** offline figures: fixed in `who-edits.md`. Links out of the project: fixed in the code, stated in `who-edits.md`. One record per checkout: stated in `file_claims.md`.
+
+### Change Request 2 (2026-12-28 09:53)
+- **Requested by user:** `merge()` checked the whole record twice for every file of a patch, so a large patch on a large record exceeded the hook's 5 seconds. Confirmed: 200 files on 4000 stored ones took 10.5 s (median) through the real hook.
+- **Changes made:** `merge()` takes all paths of one edit and checks the record once before and once after. The same case now takes 0.28 s. What is refused and how older events are handled did not change. The offline figures were measured again. t2619 stays a separate optimization.
+- **Checks:** a new test allows at most two checks whatever the patch size, and fails with the old loop. Another covers late events inside a patch.
+- **Files affected:** `edit_observations.py`, `test_edit_observations.py`, `edit_attribution_evaluation.md`, `edit_hook_feasibility.md`, `who-edits.md`
+- **Concern resolutions:** offline figures: replaced in all three pages.
