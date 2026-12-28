@@ -14,6 +14,10 @@ PASS=0; FAIL=0
 # shellcheck disable=SC2034  # mutated by the sourced asserts.sh helpers
 TOTAL=0
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Start from an empty read-only dir, never the invoking one.
+# shellcheck source=lib/scratch_cwd.sh disable=SC1091
+. "$PROJECT_DIR/tests/lib/scratch_cwd.sh"
+enter_scratch_cwd
 # shellcheck source=lib/asserts.sh
 . "$PROJECT_DIR/tests/lib/asserts.sh"
 # shellcheck source=lib/framework_copy.sh
@@ -106,7 +110,7 @@ assert_contains "and says so" "already installed" "$OUT"
 echo "=== after a full setup rewrote the file ==="
 printf '\n# note about mine\n[mcp_servers.mine]\ncommand = "x"\n' >>"$C"
 merge() {
-    ( cd "$P" && source .aitask-scripts/aitask_setup.sh --source-only &&
+    ( cd "$P" && source .aitask-scripts/aitask_setup.sh --source-only && \
         merge_codex_settings "$PROJECT_DIR/seed/codex_config.seed.toml" "$C" ) >"$RUN_TMPDIR/merge.log" 2>&1
 }
 merge; assert_eq "the merge ran" "0" "$?"
