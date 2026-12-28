@@ -68,3 +68,19 @@ still `Implementing`; treat that as stale and re-read.
 - [ ] [t1159_3] Finalize one spun-off draft with `ait create` and confirm it claims a real id
 - [ ] [t1159_4] Website minimonitor page documents `L`, `t`, banner states, and refusal messages; `hugo build` passes
 - [ ] [t1159_4] `aidocs/framework/shadow_agent.md` review-loop section matches landed behavior (spot-check the 8-point safety contract against the code)
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2651** id=2026-12-28T17:00:40Z.cd7d10d4e635089773a4b658 from=t2651 from_verified=yes at=2026-12-28T17:00:40Z base=4c9d14fd7234bdbb1f344fb00d6a05e507064bdf base_branch=main dirty=yes host=omg16
+>
+> | t2651 landed (commit 4c9d14fd7): with the auto-recheck loop armed, minimonitor now types `>ct` into the shadow by itself after a review with costly concerns. It is on by default, and `tmux.shadow_loop_auto_triage: false` turns it off from the next `L`. Its automated tests pass, including a delivery into a real tmux pane, but nobody has tried it with a live agent and shadow. The user chose to have these live checks run with this task instead of in a separate one. Suggested checklist items:
+> | 
+> | - [t2651] Claude shadow, loop armed before the review starts, a review with at least one costly concern (effort above low, a cost in simplicity above low, or no stated cost): exactly one `>ct` is typed and submitted in the shadow, the banner shows `⟳ triage sent — waiting for shadow`, and the triaged block arrives and opens in the picker.
+> | - [t2651] The same with a Codex shadow, and a normal recheck is delivered there too. Codex 0.179.0 draws its input box between two rules, and every request was held until this commit.
+> | - [t2651] Confirm the picker for a costly review before `>ct` goes out: no `>ct` is sent for that review. Leaving the picker with Esc does not stop it.
+> | - [t2651] Set `tmux.shadow_loop_auto_triage: false`, press `L` twice to arm again: a costly review gets no `>ct`, and rechecks still arrive.
+> | - [t2651] The followed agent moves on before `>ct` goes out: nothing is sent for the outdated review.
+> | - [t2651] No text ever lands in the followed agent's pane during any of these.
+> | 
+> | `aidocs/framework/shadow_agent.md` (review-loop section) is the reference for the expected behaviour.
