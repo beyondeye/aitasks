@@ -206,6 +206,14 @@ its window is still there; it brings back only `closed` and `stranded` viewers
 Closing a viewer keeps the record; dropping deletes it. Press **k**, then confirm at
 `Drop the frozen record and its capture? This cannot be undone.`
 
+Read the lines below the question before you confirm. **Drop** says whether the
+drop is allowed, and **Processing** says whether the work on this agent is
+finished or what it still needs
+([Drop confirmation]({{< relref "/docs/tuis/frozenagent/reference" >}}#drop-confirmation)).
+When something is open, cancel and take the agent through the
+[Frozen tab]({{< relref "/docs/tuis/sitrep/how-to" >}}#how-to-process-a-frozen-agent-end-to-end)
+of the sitrep TUI.
+
 Dropping deletes the retained capture along with the record, and closes the
 stand-in pane — and any scratchpad bound to it, whose task notes stay on disk
 until the task is archived. Other panes in the window stay; a minimonitor left

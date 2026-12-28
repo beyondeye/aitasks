@@ -54,11 +54,13 @@ You can always ask in your own words instead.
 5. **One proposal, one confirmation:** it works through the saved findings in parts, checks each against the list and the repository, then asks once with the whole proposal. Each item points at every part of the output it comes from, and the proposal names any part that does not fit in the item's context as not attached. A finding is the same as an existing item only when it is the same work: the same task, the same push, the same trail, or the same action or decision. Sharing a passage of output is not enough. An item that tracks the same work is shown as covering the finding, and is never edited. If an item it would close changes before you answer, it writes nothing and asks again with a fresh proposal.
 6. **Write:** on your yes, it writes each item with the passage of output it rests on and the frozen agent's window name, closes the linked triage and review items, records that the review of this output is done, and then rewrites the situation text of the directions involved. A direction whose text it cannot rewrite safely is reported with `>d <direction>`. When a write fails, it reports what landed and does not record the review.
 7. **Verdict:** three separate facts, then what a drop would lose:
-   - whether the drop gate lets a drop through (the harvest has run over this output);
+   - whether the drop gate lets a drop through (the harvest has run over this output, or there is no saved text to lose);
    - whether the review is done: the whole output read and its proposal decided;
    - what a drop keeps: an unparsed-output review that kept the whole output, and the passages the items point at.
 
    With the whole output kept, a drop loses no text. When the whole output has been read, in this run or in an interrupted earlier one, and this run checked every item that may come from it, and the agent has a task or a plain window name (letters, digits, `.`, `_` and `-`, other than `sitrep`) its items can carry, a drop deletes the output, and the listed passages are the only parts of it an item points at. Otherwise (a second `>a` of a recorded review, or a review that stopped early), or when the agent has neither a task nor a plain window name, it lists the items that may hold parts of it and calls the rest unverified rather than lost or saved. A harvest having run is never taken as proof that nothing would be lost. It names `h` → **Drop** in `ait monitor` or a minimonitor, and `k`, `R` (restore) and `P` (re-pick) in the frozen-agent viewer.
+
+The sitrep TUI has a drop of its own, which the verdict does not name: `k` on the [Frozen tab]({{< relref "/docs/tuis/sitrep/reference" >}}#the-frozen-tab), for an agent whose processing is finished.
 
 A second `>a` of the same output does not read it again: the review is recorded, so it only rewrites direction text that is still owed, then gives the verdict, in which what a drop would lose stays unverified. A review that was not recorded (declined, stopped, or a failed write) continues from the findings it saved instead of starting over: the parts already saved are not read again, and items that already landed are found instead of written twice. If the output changes while `>a` runs, for example because the agent was restored and frozen again, it stops and starts over; items already written stay.
 
@@ -77,7 +79,7 @@ You can drop a frozen agent while its follow-ups still wait for a priority: the 
 
 ## Requests from the sitrep TUI
 
-The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `v` on an item's details that show a frozen agent, `D` on the **Directions** tab, or `n`, `N` and `i` for the whole list:
+The sitrep TUI types one of these lines into the agent when you press a request key: `t`, `a`, `w` or `T` on an item, `v` or `t` on a frozen agent in the **Frozen** tab, `v` on an item's details that show a frozen agent, `D` on the **Directions** tab, or `n`, `N` and `i` for the whole list:
 
 - `>t c<N>` — triage that item;
 - `>q c<N> <question>` — answer a question about that item;
@@ -89,7 +91,12 @@ The sitrep TUI types one of these lines into the agent when you press a request 
 - `>i` — go through the priority questions (`i`);
 - `>a <record id>` — review that frozen agent before it is dropped (`v`). The agent resolves the id with the exact record form, never by window or task name.
 
-A request carries no more authority than the same line typed by you. Before handling one, the agent re-reads the list, because the TUI may have changed it since. It answers a request about an item that no longer fits (gone, already triaged, not a trail watch) by saying what it found, and writing nothing. Every write still waits for your confirmation, except the priority recommendations, which change no task ([Deciding priorities](#deciding-priorities)).
+A request carries no more authority than the same line typed by you. Before handling one, the agent re-reads the list, because the TUI may have changed it since. It answers a request about an item that no longer fits (gone, already triaged, not a trail watch) by saying what it found, and writing nothing. The items it proposes, the items it closes and everything it saves about a direction with `>d` wait for your confirmation. These writes do not:
+
+- the harvest that `>a` runs first, which can add wrap-up questions and review cases to the list;
+- the situation text that `>w` asks for, and the next-sibling item that `>ns` updates;
+- the Q&A log entry after an answer;
+- the priority recommendations, which change no task ([Deciding priorities](#deciding-priorities)).
 
 ## Done in the sitrep TUI, not here
 

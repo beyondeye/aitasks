@@ -2,7 +2,7 @@
 title: "Feature Reference"
 linkTitle: "Reference"
 weight: 20
-description: "Keybindings, columns, request results, timing and launch details of the sitrep TUI"
+description: "Keybindings, columns, the Directions and Frozen tabs, request results, timing and launch details of the sitrep TUI"
 maturity: [experimental]
 depth: [advanced]
 ---
@@ -18,19 +18,26 @@ A key whose condition does not hold is hidden from the footer and does nothing.
 their own run or request is in progress. While a dialog is open, none of the
 keys below apply.
 
+The exception is a selected frozen agent, on the **Frozen** tab or in its
+details. There `v`, `t`, `r` and `k` are always shown, whether or not the sitrep
+agent runs and also outside tmux. When one cannot run, a word in brackets after
+its label says so, such as **Review frozen (offline)**, and pressing the key
+shows the full reason. [Keys on a frozen agent](#keys-on-a-frozen-agent) lists
+the words.
+
 ### Main list
 
 | Key | Footer label | Action | Shown when |
 |-----|--------------|--------|------------|
-| `Enter` | Details | Open the highlighted item's details; on the **Directions** tab, the direction's details, or the items in no direction | An item row, a direction row or the "in no direction" line is highlighted |
-| `d` | Show done / Hide done | Show or hide the **Recently done** and **Dismissed** groups; showing moves the highlight to the first of them | Not on the **Directions** tab |
+| `Enter` | Details | Open the highlighted item's details; on the **Directions** tab, the direction's details, or the items in no direction; on the **Frozen** tab, the agent's details | An item row, a direction row, the "in no direction" line or a frozen agent is highlighted |
+| `d` | Show done / Hide done | Show or hide the **Recently done** and **Dismissed** groups; showing moves the highlight to the first of them | Not on the **Directions** or **Frozen** tab |
 | `l` | Q&A log | Open the Q&A log | Always |
-| `s` | Situation | Show or hide the situation text | Not on the **Directions** tab |
-| `f` | Labels | Open the label filter | Some task in the list has a label, or a filter is on; not on the **Directions** tab |
-| `F` | Clear filter | Clear the label filter and the "in no direction" view | One of them is on; not on the **Directions** tab |
-| `→` | Next tab | Show the next tab; after **Directions** comes **All** again | Always |
-| `←` | (hidden) | Show the previous tab; before **All** comes **Directions** | Always |
-| `r` | Refresh | Collect new wrap-ups, run the crash check, then re-check the list | Always; greyed out while a run is in progress |
+| `s` | Situation | Show or hide the situation text | Not on the **Directions** or **Frozen** tab |
+| `f` | Labels; **Find agent** on the **Frozen** tab | Open the label filter; on the **Frozen** tab, the search for an agent | Some task in the list has a label, or a filter is on; not on the **Directions** tab. Always on the **Frozen** tab |
+| `F` | Clear filter; **Clear find** on the **Frozen** tab | Clear the label filter and the "in no direction" view; on the **Frozen** tab, the search | One of them is on; not on the **Directions** tab. On the **Frozen** tab, while a search is on |
+| `→` | Next tab | Show the next tab; after **Frozen** comes **All** again | Always |
+| `←` | (hidden) | Show the previous tab; before **All** comes **Frozen** | Always |
+| `r` | Refresh | Collect new wrap-ups, run the crash check, then re-check the list | Always; greyed out while a run is in progress. With a frozen agent selected it reads **Refresh (running)** instead |
 | `x` | Dismiss | Dismiss the item, with a reason | The item is open or unknown |
 | `p` | Pick | Launch `/aitask-pick` for the item's task, or switch to its running agent window | An open task item that names a task of this repository; for a crash-recovery item, only the `crashed` and `orphan` categories |
 | `b` | Board | Show the item's task in the board | The item names a task of this repository |
@@ -38,7 +45,9 @@ keys below apply.
 | `P` | Push cmd | Show the push command, with a Copy button | The item is a push reminder |
 | `R` | Restore | Restore `todo.md` / `qa.md` from the last good copy | One of them cannot be read |
 | `A` | Respawn agent | Start the sitrep agent again beside the TUI | The agent is not running |
-| `t` | Triage | Request: `>t c<N>` | The agent runs, and the item is an open triage or unparsed-output review item |
+| `t` | Triage | Request: `>t c<N>`; on a frozen agent, for the item its next step names | The agent runs, and the item is an open triage or unparsed-output review item. Always with a frozen agent selected |
+| `v` | Review frozen | Request: `>a <record id>` for the selected frozen agent | A frozen agent is selected |
+| `k` | Drop agent | Drop the selected frozen agent, after a confirmation | A frozen agent is selected |
 | `a` | Ask agent | Request: `>q c<N> <question>` (asks for the question first) | The agent runs, and an item is highlighted |
 | `w` | Situation text | Request: `>w <direction>` | The agent runs, and the item's context names a direction (a line of work that several items belong to), or the item is a crash-recovery item: then it types `>w crashed-agents` |
 | `T` | Trail refresh | Request: `>tr c<N>` | The agent runs, and the item is an open watch that refresh checks through its trail |
@@ -52,7 +61,8 @@ keys below apply.
 
 `x`, `p`, `b`, `z`, `P` and the item requests `t`, `a`, `w`, `T` are also
 hidden while `todo.md` cannot be read. All request keys are hidden when the TUI
-does not run in a pane of the aitasks tmux server.
+does not run in a pane of the aitasks tmux server. Neither applies to `v` and
+`t` on a frozen agent, which stay shown and say why they cannot run.
 
 ### Item details
 
@@ -82,6 +92,36 @@ it opens the task's only trail, or a picker when there are several.
 | `N` | Pick advice | Request: `>p` | The agent runs |
 | `i` | Priorities | Request: `>i` | The agent runs |
 
+### Frozen agent details
+
+| Key | Footer label | Action | Shown when |
+|-----|--------------|--------|------------|
+| `Enter` | Open | On the **Next** row, start the step it names; on an item, open its details | The links list has focus |
+| `Tab` | Text/links | Move the focus between the text and the links list | Always |
+| `Escape` | Back | Close the details | Always |
+| `v` | Review frozen | Request: `>a <record id>` | Always |
+| `t` | Triage | Request: `>t c<N>` for the highlighted item, or on the **Next** row for the item it names | Always |
+| `r` | Refresh | As on the main list | Always |
+| `k` | Drop agent | Drop the agent, after a confirmation | Always |
+
+The keys that act on one item, such as `a` and `x`, are on that item's own
+details. `Escape` there, or a finished `x`, returns to the agent.
+
+### Keys on a frozen agent
+
+| Key | Word after the label | Means |
+|-----|----------------------|-------|
+| `v` `t` | `offline` | The sitrep agent is not running, or the TUI is not in tmux |
+| `v` `t` | `busy` | Another request is being delivered |
+| `v` `t` `k` | `checking` | The agent is being checked again. Wait, then read the label: the key may work, or another word of this table may take its place |
+| `v` | `n/a` | The saved output cannot be reviewed, or the state of its review is unknown |
+| `t` | `n/a` | The next step, or the highlighted item, is not a linked wrap-up question or review case that is open |
+| `r` | `running` | A collect-and-re-check run is in progress |
+| `k` | `dropping` | A frozen agent is being dropped |
+| `k` | `harvest first` | The harvest does not cover the saved output |
+| `k` | `not finished` | The agent still needs something; the message names it |
+| `k` | `n/a` | Whether it may be dropped, or whether it is finished, is not known |
+
 ### Source viewer
 
 | Key | Footer label | Action | Shown when |
@@ -110,6 +150,8 @@ Dialogs have no footer; `Escape` cancels each of them.
 | Ask | A one-line question field (`Enter` asks), **Ask** / **Cancel** |
 | Trail picker | `Enter` on a trail opens it; **Cancel** |
 | Frozen agent picker | `Enter` on an agent asks the sitrep agent to review it; **Cancel** |
+| Find a frozen agent | One field: the whole window name, the task (`t42` or `42`) or the record id; empty shows all agents (`Enter` finds). **Find** / **Cancel** |
+| Drop a frozen agent | **Drop** / **Cancel**; the focus starts on **Cancel** |
 | Direction trail | **Open trail** / **Cancel**; the focus starts on **Cancel** |
 | Request to type yourself | **Copy** / **Close** |
 | Result panel | **Close** |
@@ -120,9 +162,10 @@ A click in any list only selects the row; `Enter` opens it.
 
 | Screen | Scope |
 |--------|-------|
-| Main list (and the app-level keys shown on item details) | `sitrep_tui` |
+| Main list (and the app-level keys shown on item and frozen agent details) | `sitrep_tui` |
 | Item details | `sitrep_tui.detail` |
 | Direction details | `sitrep_tui.direction` |
+| Frozen agent details | `sitrep_tui.frozen` |
 | Source viewer | `sitrep_tui.viewer` |
 | Q&A log | `sitrep_tui.qa` |
 | Q&A entry | `sitrep_tui.qa_entry` |
@@ -130,7 +173,8 @@ A click in any list only selects the row; `Enter` opens it.
 The dialogs have no scope of their own. The pick dialog is the shared agent
 command dialog of the other TUIs. A rebind of `p`, `b`, `P`, `x`, `r`, `t`, `a`,
 `T` or `i` changes the key the items' **How** lines name. A rebind of `D` changes
-the key the **Directions** tab's empty line and its messages name.
+the key the **Directions** tab's empty line and its messages name. A rebind of
+`v`, `t`, `r` or `k` changes the key a frozen agent's next step names.
 
 **What now** is on `n`, **Pick advice** on `N` and **Priorities** on `i` by default. A
 shortcut you saved on one of those three keys keeps it. For example, with Pick advice saved
@@ -140,14 +184,25 @@ key: the TUI says so when it starts, and you type its code (`>n`, `>p`, `>i`) in
 agent or bind it with `?`. When both shortcuts belong to this TUI, the
 shortcut editor marks them as a collision until you rebind one.
 
-**Review frozen** on `v` (item details) moves the same way when a shortcut you
+**Review frozen** on `v` moves the same way when a shortcut you
 saved in `sitrep_tui` or `shared` takes `v`. It also moves when you saved an
 **Item details** shortcut (`sitrep_tui.detail`) on `v`: it then goes to the
 default key of that details action, for example `Escape` after you put Back on
 `v`. When that key is in use too, in the TUI or on the item details (`Enter`
 there is **Open**), it has no key: the TUI says so when it starts, and you type
 `>a` in the agent. An Item details shortcut never moves `n`, `N` or `i`,
-which also work on the main list. No other key moves this way.
+which also work on the main list.
+
+A **Frozen agent details** shortcut (`sitrep_tui.frozen`) on `v` counts too:
+**Review frozen** leaves `v`, and has no key when the freed key is in use
+elsewhere, as `Escape` is. After an Item details shortcut moved it to `Escape`,
+that key still means **Back** on a frozen agent's details. Press `Enter` on the
+**Next** row there, or type `>a` in the agent.
+
+**Drop agent** on `k` is never moved to another key. When a shortcut you saved
+takes `k`, it has no key: the TUI says so when it starts, and you bind it with
+`?`. `Enter` on a **Next** row that reads **Ready to drop** still drops the
+agent. No other key is moved or unbound this way.
 
 ## The main list
 
@@ -189,16 +244,21 @@ situation text under the direction's name in bold. Its top edge is titled
 `Situation · N directions` (`1 direction` for one), where N counts the
 directions that have text. The panel takes at most six rows, its titled edge
 included, and scrolls past that.
-`s` hides or shows it, and it is hidden on the **Directions** tab.
+`s` hides or shows it, and it is hidden on the **Directions** and **Frozen**
+tabs.
 
 ### Tabs
 
 The row above the column header holds one tab per item type, each with the
-number of its open items, and last the **Directions** tab with the number of
-directions. An item tab's count includes items the label filter hides. It
+number of its open items, then the **Directions** tab with the number of
+directions, and last the **Frozen** tab with the number of this repository's
+frozen agents. An item tab's count includes items the label filter hides. It
 leaves out done, dismissed and unknown items, but the tab still lists the
 unknown ones. The **Directions** count is followed by `!` while a direction is
-`STALE` or `unknown`.
+`STALE` or `unknown`. The **Frozen** count is followed by `!` when the agents
+could not be listed, or when the last full check found one that is not known to
+be finished. That check runs only while the tab or an agent's details are shown;
+the count itself is always kept up to date.
 
 | Tab | Shows |
 |-----|-------|
@@ -208,6 +268,7 @@ unknown ones. The **Directions** count is followed by `!` while a direction is
 | Recovery | Crash-recovery items, every category |
 | Watches | Watches, whether or not a re-check follows their trail |
 | Directions | The work directions, not items ([The Directions tab](#the-directions-tab)) |
+| Frozen | The frozen agents of this repository, not items ([The Frozen tab](#the-frozen-tab)) |
 
 Done, dismissed and unknown items are in the tab of their kind: a question in
 **Triage**, an action or a task in **Tasks** (a crash-recovery item in
@@ -217,10 +278,11 @@ filter work as on **All**. A tab with no item to show lists the single line
 
 On a narrow pane the labels get shorter, so that every tab stays on the row:
 `Tri 3`, then `Tri3`, then one character and the count (`A` All, `?` Triage,
-`T` Tasks, `R` Recovery, `W` Watches, `D` Directions), such as `?3`. When even
+`T` Tasks, `R` Recovery, `W` Watches, `D` Directions, `F` Frozen), such as `?3`. When even
 that row is wider than the pane, each tab gets an equal share of the row, and a
-count too wide for its share is cut to nines and a `+` (`99+` in a 30-column
-strip). The `!` of the **Directions** tab is never cut. Every tab stays visible
+count too wide for its share is cut to nines and a `+` (`T9+` in a 30-column
+strip). The `!` of the **Directions** and **Frozen** tabs is never cut; beside it
+the count can shrink to `+` alone (`F+!`). Every tab stays visible
 and clickable down to 30 columns.
 
 The active tab lasts until you quit the TUI. It is never saved in the list.
@@ -289,7 +351,7 @@ recommendation. Type `>ns t<P>`
 to the agent to evaluate it again.
 
 The **How** lines name the request keys even while the agent is not running;
-the keys themselves appear only once it runs.
+in an item's details and on its row, the keys themselves appear only once it runs.
 
 ## The Directions tab
 
@@ -351,6 +413,142 @@ this was open.`, or, when nothing limits the marks any more, a message asks you
 to press `z` again. When the list cannot be read, nothing opens. A direction
 with no linked trail opens nothing and names the `>d <name>` request.
 
+## The Frozen tab
+
+The tab lists this repository's [frozen agents]({{< relref "/docs/workflows/freeze-and-restore-agents" >}}),
+the one frozen longest first. The sitrep agent's own session is left out. For the
+steps from a frozen agent to its drop, see
+[How to Process a Frozen Agent End to End]({{< relref "/docs/tuis/sitrep/how-to" >}}#how-to-process-a-frozen-agent-end-to-end).
+
+The line above the list reads `Frozen agents (N)`, followed by
+`find “<text>”: N matches` during a search and by `checking…` until a check
+started since you opened the tab has finished. Each agent has up to three lines:
+
+| Line | Shows |
+|------|-------|
+| First | The window name, the task id and the freeze time, then `Drop:` (`eligible`, `harvest first` or `?`) and `Finished:` (`yes`, `no` or `?`) |
+| `Task:` | The task's id and title, with its status and `archived` in brackets. Left out when the agent has no task |
+| `Needs:` | What the agent still needs, or `nothing`; then `Next:`, the next step with its key and the word that says why the key cannot run |
+
+### What an agent's details show
+
+| Field | Values |
+|-------|--------|
+| Task, Frozen, Record | The task, the freeze time and the record id |
+| Output | `kept`; `empty — no text was saved`; `gone` |
+| Harvest | `harvested, with its items linked`; `harvested, without item links`; `not harvested`; `not needed — there is no saved text` |
+| Review | `not started`; `part-way`, with the lines read and the notes saved; `done`, with the time and the items it wrote; `out of date`, when the agent was frozen again or its output changed since the review |
+| Triage | `nothing to triage`; `open`; `answered` |
+| Decisions | `none open`; `open` |
+| Drop | `eligible — the harvest covers this capture`; `eligible — there is no saved text to lose`; `harvest first`; `unknown` |
+| Processing | `finished`; `not finished — needs …`; `unknown` |
+
+A field that could not be checked shows `?` and the reason.
+
+**Drop** and **Processing** are separate facts; "capture" in their texts is the
+saved output. The first `eligible` text says that the harvest ran over exactly
+this output. It does not say that the output was reviewed, or that all of its
+text was kept. The second is shown when the output is empty and when it is gone.
+
+### When an agent is finished
+
+**Processing** reads `finished` only when all of this holds:
+
+- the harvest covers the saved output, or the output is empty and needs none;
+- the output is reviewed, and neither it nor the freeze has changed since;
+- every item the harvest linked is done or dismissed;
+- no question or action from the session is open, or has an unknown state;
+- nothing else is unknown: every field above could be checked, the agent has a
+  task or a usable window name to tell its items by, and no undecided item is
+  listed under **May belong to this agent**.
+
+When one of the first four fails, it reads `not finished` and names what is
+needed. Losing the harvest's record after a finished review, for example, makes
+the agent `not finished` again, and its next step is **Harvest**. When the last
+one fails, it reads `unknown`, also when something is known to be missing.
+
+When the saved output is gone, **Drop** is `eligible`, the review cannot be
+confirmed and **Processing** stays `unknown`. An agent whose output is empty
+needs no harvest, and can still be reviewed.
+
+### Next steps
+
+The agent has one next step at a time. The first row of this table that applies
+is the one shown:
+
+| Step | When | `Enter` on it |
+|------|------|---------------|
+| Wait | A restore, a drop or a harvest is using the agent | Shows the reason |
+| Refresh | The harvest's record of this output cannot be read, or names no list or another list | As `r` |
+| Nothing to do here | Something else is unknown that no step here can clear; the row gives the reason. Also shown last, when all that is left is an item that may belong to this agent, or a saved output that is gone | Shows the reason |
+| Start the review | The output was not reviewed, and no progress is saved | As `v` |
+| Resume the review | A review of this output was started and has saved progress | As `v` |
+| Review again | The review is out of date | As `v` |
+| Harvest | The review is done, but the harvest does not cover this output | As `r` |
+| Triage `c<N>` | A linked item is open, and is still the wrap-up question or review case the harvest wrote | As `t` |
+| Inspect `c<N>` | Another linked item is not decided: its state is unknown, or it was renamed or changed to another kind, so `t` cannot triage it | Opens the item |
+| Decide `c<N>` | A question or action from the session is open | Opens the item |
+| Inspect `c<N>` | The state of a question or action from the session is unknown | Opens the item |
+| Ready to drop | Everything is reviewed, decided or handed off | As `k` |
+
+A review that you accept can close the linked triage items as well, so a step can
+be skipped.
+
+### The items of an agent
+
+Below the **Next** row, the details list the items that concern the agent:
+
+| Group | Holds | Keeps the agent unfinished |
+|-------|-------|----------------------------|
+| Linked by the harvest | The wrap-up questions and review cases the harvest tied to this freeze | While one is open or unknown |
+| Needs a decision | Questions and actions from the session that are open or whose state is unknown | Yes |
+| May belong to this agent | Items that name the same task or window, with nothing that ties them to this freeze | Its processing reads `unknown` until you decide them |
+| Tracked elsewhere | Tasks to pick, watches and priority questions. They stay in the list after the drop | Never |
+
+### What an unknown means
+
+These reasons can appear on the tab, in an agent's details and in the drop
+dialogs. Two that only the dialogs show are under
+[Drop confirmation]({{< relref "/docs/tuis/frozenagent/reference" >}}#drop-confirmation).
+
+| Reason shown | What to do |
+|--------------|------------|
+| A restore, drop or harvest holds this agent | Wait for it to end |
+| Something changed while this was read | Nothing; the next check reads it again |
+| The harvest receipt cannot be read, its item links cannot be read, it does not name its sitrep store, or it names another one | Press `r` |
+| The harvest receipt's item links are damaged | Press `r`. When the damage stays, run `./.aitask-scripts/aitask_sitrep_harvest.sh record <record id> --force` |
+| The sitrep list is missing from a store that was in use | Run `./.aitask-scripts/aitask_sitrep_todo.sh restore todo`, which brings back the last good copy |
+| The sitrep list cannot be read | Press `R` on the main list |
+| An item may belong to this agent | Open it under **May belong to this agent**, then decide or dismiss it |
+| An item of this agent is no longer in the list | Nothing here can confirm it; check the saved output yourself before a drop |
+| The saved output is gone | It cannot be reviewed any more. Drop the agent from a monitor or `ait frozenagent` |
+| The saved output, the review's findings or the record of the finished review cannot be read | Check the file and its permissions. A review stops while its findings cannot be read |
+| The list of agent sessions cannot be read | Check the file and its permissions ([Framework sessions]({{< relref "/docs/development/framework-session" >}})). No frozen agent can be checked until it reads |
+| The agent changed, because it was restored and frozen again | Nothing on the tab: the next check reads the new freeze. In a dialog, close it and open it again |
+| The check failed | Wait for the next check, or open the dialog again. If it stays, read the saved output yourself before a drop |
+| This is the sitrep agent's own session | Nothing to process; the sitrep agent is never harvested or reviewed |
+| The agent has no task and no usable window name | Its items cannot be told apart from others; look for them in the list yourself |
+| The agent is no longer frozen, belongs to another repository, or its repository cannot be found | Nothing to process here |
+
+### Dropping from the TUI
+
+`k` drops only an agent whose **Drop** is `eligible` and whose **Processing** is
+`finished`. An unfinished agent can be dropped from `ait monitor`, a minimonitor
+or `ait frozenagent`.
+
+The dialog names the agent, its record id and its task, repeats the **Drop** and
+**Processing** lines, and says that the saved output is deleted and the items
+stay in the list. After you confirm, the agent is checked once more. Nothing is
+dropped when one of these differs from what the dialog was opened on: the freeze
+(the agent was restored or frozen again), the saved output, the **Drop** result,
+the **Processing** result with what it needs, or the next step. The message is
+`<window> changed since the dialog opened — not dropped; look again`. The task
+line is for information only: a new title or status of the task does not stop
+the drop.
+
+The drop checks the freeze and the saved output again itself before it deletes
+anything. A drop that is refused opens a panel with the reason.
+
 ## Item details
 
 The title is `c<N> · <title>`. The body, in order:
@@ -360,13 +558,10 @@ The title is `c<N> · <title>`. The body, in order:
   reference itself).
 - **Frozen**, on a wrap-up triage question or a review case whose source agent
   is still frozen and was harvested into this store: one line per such agent,
-  naming its window, task and freeze time. To drop it, press `h` (Harvest) on
-  its card in `ait monitor` or `ait minimonitor`. If the card is missing (for
-  example after a tmux restart), run `ait frozenagent`, open the agent with
-  Enter and press `k` (Drop). The sitrep TUI never drops anything itself, but
-  `v` asks the sitrep agent to review the frozen agent first
-  (`>a <record id>`): with one **Frozen** line it is sent at once, with several
-  a picker asks which one.
+  naming its window, task and freeze time. `v` asks the sitrep agent to review
+  it (`>a <record id>`): with one **Frozen** line the request is sent at once,
+  with several a picker asks which one. The rest of its processing, and the drop,
+  are on [the Frozen tab](#the-frozen-tab).
   - It is checked when the details open, again about every 5 seconds while they
     stay open, and again each time you return to them.
   - It shows nothing when the agent's record cannot be read or is changing.
@@ -411,7 +606,7 @@ harvest's identity receipts (KEY sources) stay in the store but are not listed.
 
 | Key | Typed into the agent | Applies to |
 |-----|----------------------|------------|
-| `t` | `>t c<N>` | An open triage item, or an unparsed-output review item |
+| `t` | `>t c<N>` | An open triage item, or an unparsed-output review item; on a frozen agent, the linked item its next step names or the highlighted one |
 | `a` | `>q c<N> <question>` | Any item |
 | `w` | `>w <direction>` | An item whose context names a direction |
 | `T` | `>tr c<N>` | An open watch that refresh checks through its trail |
@@ -419,7 +614,7 @@ harvest's identity receipts (KEY sources) stay in the store but are not listed.
 | `N` | `>p` | The whole list |
 | `i` | `>i` | The whole list |
 | `D` | `>d <direction>`, or `>d` | The highlighted direction; `>d` on the "in no direction" line or when there is no direction yet |
-| `v` | `>a <record id>` | A frozen agent the item's **Frozen** line names (item details only) |
+| `v` | `>a <record id>` | The selected frozen agent, on the **Frozen** tab or its details; on an item's details, an agent its **Frozen** line names |
 
 These are the request lines the [`/aitask-sitrep`]({{< relref "/docs/skills/aitask-sitrep" >}})
 skill documents. The question in the ask dialog is one line of at most 300
@@ -428,9 +623,9 @@ characters, with no tabs or control characters, and it may not end with an
 Enter). Runs of spaces are collapsed to one.
 
 A request key works only while the agent is running, and one request at a time:
-a second press while one is being delivered is refused, never queued. Every key
-re-checks the item first: when it changed since the details were opened, nothing
-is sent. `D` also re-checks the direction against a fresh read of the list just
+a second press while one is being delivered is refused, never queued. A key that
+acts on an item re-checks that item first: when it changed since the details were
+opened, nothing is sent. `D` also re-checks the direction against a fresh read of the list just
 before it types, after waiting for the agent to be ready: when the direction
 changed since its row was drawn or its details opened, nothing is typed
 (`refused:stale_target`) and the tab or the details show the new state. A
@@ -438,17 +633,27 @@ direction whose name makes `>d <name>` longer than 400 characters is never
 typed: a dialog says why and shows the line to type yourself, with a **Copy**
 button.
 
-`v` re-checks the item and the agent you chose against fresh reads, also just
-before it types and again before every Enter. When the item changed, or the
-agent was dropped, restored or frozen again meanwhile, nothing is typed
-(`refused:stale_target`); when that happened after the request was typed, no
-Enter is pressed (`typed_not_submitted:stale_target` when the input box still
-holds exactly the request).
-Either way the details show the new state and the **Frozen** line is checked
-again. The key appears
-only on an item the frozen agent is linked to. To review an agent that has no
-such item (for example one frozen in the middle of its work), type `>a` in the
-sitrep agent yourself.
+`v`, and `t` on a frozen agent, check their target against fresh reads just
+before they type and again before every Enter. What stops the request depends on
+where you press the key:
+
+| Key | What stops the request |
+|-----|------------------------|
+| `v` on an item's details | The item changed, the agent was dropped, restored or frozen again, or the two are no longer linked |
+| `v` on a frozen agent | The agent was dropped, restored or frozen again, or its output can no longer be reviewed. A change to one of its items does not stop the request, also when that item is highlighted |
+| `t` on a frozen agent | The agent was dropped, restored or frozen again, or the item to triage changed or can no longer be triaged |
+
+A request that is stopped before it was typed is `refused:stale_target`. When it
+was typed already, no further Enter is pressed. The result is then
+`typed_not_submitted:stale_target` when the input box still holds exactly the
+request. When it does not, and an earlier Enter had been sent, the result is
+`unknown`: that Enter may have submitted the request, so read the agent's
+conversation before you press the key again ([Request results](#request-results)).
+
+After a stop, the view shows the new state and the agent is checked again. On an
+item's details `v` appears only when the item is linked to a frozen agent. An
+agent with no such item, for example one frozen in the middle of its work, is on
+the **Frozen** tab like every other.
 
 Supported agents are Claude Code, Codex CLI and OpenCode, whose input boxes the
 TUI knows how to read. Any other agent is refused before anything is typed.
@@ -465,7 +670,7 @@ only for `unknown`.
 | `typed_not_submitted` | "Typed into the sitrep agent but NOT submitted — check its composer" | Typed, not submitted. Detail `composer_changed`: the input box no longer equals the request. `submit_unconfirmed`: the Enter's effect could not be confirmed while the request was still there | Read the whole input box; submit only when it holds exactly the request |
 | `typed_not_submitted:in_mode` | "Typed into the sitrep agent but NOT submitted: its pane is in a tmux mode (e.g. scrolled back). The request is waiting in its composer — leave the mode and press Enter there" | Typed, not submitted | Leave copy mode, read the input box, then press Enter |
 | `typed_not_submitted:mode_unreadable` | "Typed into the sitrep agent but NOT submitted: its pane mode could not be read. The request is waiting in its composer" | Typed, not submitted | Read the input box, then press Enter if it holds exactly the request |
-| `typed_not_submitted:stale_target` | "Typed into the sitrep agent but NOT submitted: the request's target changed after it was typed. The request is waiting in its composer — clear it there, or check the target and press Enter yourself" | Typed, not submitted (`v` only), and the input box still holds exactly the request. The detail says what changed, as for `stale_target`. When the input box no longer holds exactly the request, the result is `typed_not_submitted` (no Enter was pressed yet, detail `composer_changed:stale_target:<what changed>`) or `unknown` (an earlier Enter may have sent it, detail `stale_target_after_enter:<what changed>`) | Clear the input box, look at the item and its **Frozen** line, then press `v` again |
+| `typed_not_submitted:stale_target` | "Typed into the sitrep agent but NOT submitted: the request's target changed after it was typed. The request is waiting in its composer — clear it there, or check the target and press Enter yourself" | Typed, not submitted (`v`, and `t` on a frozen agent), and the input box still holds exactly the request. The detail says what changed, as for `stale_target`. When the input box no longer holds exactly the request, the result is `typed_not_submitted` (no Enter was pressed yet, detail `composer_changed:stale_target:<what changed>`) or `unknown` (an earlier Enter may have sent it, detail `stale_target_after_enter:<what changed>`) | Clear the input box, look at the item or the frozen agent, then press the key again |
 | `skipped` | "Not sent: the sitrep agent pane changed just before typing (nothing typed)" | Nothing | Press the key again |
 | `refused:<reason>` | "Not sent: …" with the reason below | Nothing submitted; nothing typed except for `identity_changed` | Remove the reason, then press the key again |
 | `unknown` | "Could not verify what happened — look at the sitrep agent pane" | **May have been submitted**, including after the Enter was sent | Read the agent's conversation before you retry |
@@ -485,7 +690,7 @@ Refusal reasons:
 | `frozen` | the sitrep agent is frozen |
 | `dispatch_failed` | the request could not be handed to tmux (nothing typed) |
 | `invalid_request` | the request is not a single plain line |
-| `stale_target` | the request's target changed since the key was pressed — nothing typed. Look at the new state of the direction (`D`) or of the item and its **Frozen** line (`v`), then press the key again |
+| `stale_target` | the request's target changed since the key was pressed — nothing typed. Look at the new state of the direction (`D`) or of the item and the frozen agent (`v`, and `t` on a frozen agent), then press the key again |
 
 ### Recovering from a result
 
@@ -544,6 +749,9 @@ re-check was partial.
 - The list is re-read every 2 seconds; it is parsed again only when `todo.md` or
   `qa.md` changed. The age labels update on every read.
 - The agent's state is checked every 3 seconds.
+- Frozen agents are counted every 3 seconds. While the **Frozen** tab or an
+  agent's details are shown, every agent is checked again about every 5 seconds,
+  and each time you return to them.
 - Trail membership is scanned in the background after the list changes, when a
   task item's details open, and every 60 seconds.
 - Collect-and-re-check runs once at startup (reported in a short message, no
@@ -651,7 +859,8 @@ and conversation text from it before you commit it.
 - **Missing packages** — when `textual` or `pyyaml` is missing, the launcher
   stops and tells you to run `ait setup`.
 - **Outside tmux** — the status row starts with `agent: unknown`, and the request keys
-  and `A` are hidden (the agent's state cannot be read there). Run `ait sitrep`
+  and `A` are hidden (the agent's state cannot be read there), except that `v` and `t`
+  on a frozen agent read `(offline)`. `r` and `k` work there as usual. Run `ait sitrep`
   from inside tmux to start or reach the sitrep agent. `b` and `z` still work
   and name the command to run (`./ait board --focus <id>`,
   `./ait trails --trail <handle> --task <id>`).

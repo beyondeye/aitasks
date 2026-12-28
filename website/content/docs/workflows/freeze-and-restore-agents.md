@@ -76,18 +76,21 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
    own keys keep their usual meaning on a frozen agent.
 6. Drop the agent when you are done with it. **k** deletes the record and its
    capture and closes the viewer's pane. It confirms first, because it is the one
-   action that leaves you with neither the agent nor its output.
+   action that leaves you with neither the agent nor its output. The dialog says
+   whether the drop is allowed, and separately whether the work on the agent is
+   finished and what is still open
+   ([Drop confirmation]({{< relref "/docs/tuis/frozenagent/reference" >}}#drop-confirmation)).
 
-   To tell whether an agent is ready to drop, look at its row in `ait monitor`
+   To tell whether an agent may be dropped, look at its row in `ait monitor`
    or `ait minimonitor`. In place of the word `frozen`, the row shows what
    [sitrep]({{< relref "/docs/workflows/sitrep" >}}) has kept of the agent's
    output. The cyan `F` beside the mark still says the agent is frozen:
    - `unharvested`: its output is not in the sitrep list yet. A drop first
      saves the output into the list, and keeps the agent if that fails.
-   - `drop ok`: sitrep has processed the agent's current output, or the agent
-     left no output to save. A drop deletes the capture itself; the items
-     already saved from it, and what you need to act on them, stay in the
-     sitrep list. A word after it says where
+   - `drop ok`: the harvest covers the agent's current output, or there is no
+     saved text to lose, because the output is empty or its file is gone. A drop
+     deletes the capture itself; the items already saved from it, and what you
+     need to act on them, stay in the sitrep list. A word after it says where
      the follow-ups linked to this agent stand: `triage` (a wrap-up from this
      agent is still to triage; see step 4 of
      [Keeping the list]({{< relref "/docs/workflows/sitrep" >}}#keeping-the-list)),
@@ -99,15 +102,17 @@ the [monitor reference]({{< relref "/docs/tuis/monitor/reference" >}}).
      or `?` (not known yet; the monitors fill it in within about 10 minutes).
      The word never holds back a drop: an open triage or review item stays in
      the sitrep list after the agent is dropped, and you act on it there.
-   - `sitrep ?`: the state could not be read. This never means it is safe.
+   - `sitrep ?`: the state could not be read, so it says nothing about a drop.
 
    Until the state has been read, the row shows `frozen`. The badge is only a
    hint: a drop always checks again for itself.
 
-   `drop ok` says only that the harvest has run over the output. An agent frozen
-   in the middle of its work may have had little of it saved. To check the whole
-   output first, type `>a <agent>` to the sitrep agent; see
-   [Review a frozen agent before dropping it]({{< relref "/docs/workflows/sitrep" >}}#review-a-frozen-agent-before-dropping-it).
+   `drop ok` does not say that anyone has read the output, or that its text is
+   kept somewhere else. An agent frozen in the middle of its work may have had
+   little of it saved. The **Frozen** tab of the sitrep TUI shows what each agent
+   still needs and takes you through it one step at a time, from the review to
+   the drop; see
+   [How to Process a Frozen Agent End to End]({{< relref "/docs/tuis/sitrep/how-to" >}}#how-to-process-a-frozen-agent-end-to-end).
 
 The restored or re-picked agent runs in the viewer's pane.
 

@@ -26,7 +26,7 @@ Every key below can be rebound — press **?** for the in-place editor, or open
 | `R` | Restore the agent | No confirmation |
 | `P` | Re-pick the task | No confirmation; needs a task id on the record |
 | `C` | Re-pick the task with a summary of the frozen session | No confirmation; needs a task id; checked first and refused when unsupported (see [Re-pick with context](#re-pick-with-context)) |
-| `k` | Drop the record | Confirms — this deletes the capture |
+| `k` | Drop the record | Confirms — this deletes the capture (see [Drop confirmation](#drop-confirmation)) |
 | `Enter` | Open the highlighted record | List mode only |
 | `j` | TUI switcher | |
 | `?` | Shortcut editor | |
@@ -84,6 +84,50 @@ Outcomes are sentences rather than states:
 The new viewer that takes the pane after a failed restore shows the store's
 memory of it:
 `last restore failed: <reason> — capture kept`.
+
+### Drop confirmation
+
+Before you confirm a drop, the dialog shows what
+[sitrep]({{< relref "/docs/workflows/sitrep" >}}) knows about the frozen agent.
+The same lines appear for `k` here, and for `k` and `h` in
+[monitor]({{< relref "/docs/tuis/monitor/reference" >}}) and
+[minimonitor]({{< relref "/docs/tuis/minimonitor/reference" >}}). The `h` dialog
+shows them once its harvest has succeeded. The **drop frozen agent** box in the
+monitors' pick dialogs does not come with these lines.
+
+| Line | Meaning |
+|------|---------|
+| `Processing: checking…` | The state is being read. You do not have to wait: the buttons already work |
+| `Drop: eligible — the harvest covers this capture` | The harvest ran over exactly this capture |
+| `Drop: eligible — there is no saved text to lose` | The capture is empty or its file is gone |
+| `Drop: harvest first` | The drop harvests this capture before it removes it |
+| `Drop: unknown — <reason>` | It could not be determined |
+| `Processing: finished` | Nothing is left to do for this agent, and nothing is unknown. The sitrep reference has the [full rule]({{< relref "/docs/tuis/sitrep/reference" >}}#when-an-agent-is-finished) |
+| `Processing: not finished — needs …` | Names what is missing, such as `review`, `triage c12` or `decision c14` |
+| `Processing: unknown — <reason>` | It could not be determined; what is known to be missing follows after `also needs` |
+| `Next: …` | The step that comes next, when there is one |
+
+Both `eligible` lines end with `(this does not mean the agent is processed)`.
+They say nothing about whether anyone read the capture.
+
+The lines are advice. They never disable a button, and you can drop an agent that
+is not finished. In the `k` dialogs the focus starts on **Cancel**.
+
+The state is read once, when the dialog opens. When the agent is restored,
+dropped or frozen again before that check ends, the lines say so. They do not
+follow later changes: if the agent may have changed since, close the dialog and
+open it again.
+
+To finish an agent first, use the
+[Frozen tab]({{< relref "/docs/tuis/sitrep/how-to" >}}#how-to-process-a-frozen-agent-end-to-end)
+of the sitrep TUI. The [sitrep reference]({{< relref "/docs/tuis/sitrep/reference" >}}#what-an-unknown-means)
+lists the reasons for an unknown state and what to do about each. Two more
+reasons appear only in the lines described here:
+
+| Reason | What to do |
+|--------|------------|
+| `the check took too long` | It was given up after 5 seconds. Close the dialog and open it again, or look at the agent on the **Frozen** tab |
+| `the pane carries no record id` | The dialog cannot tell which frozen agent the pane shows. Find the agent on the **Frozen** tab or with `ait frozenagent` |
 
 ### Closing a viewer
 
