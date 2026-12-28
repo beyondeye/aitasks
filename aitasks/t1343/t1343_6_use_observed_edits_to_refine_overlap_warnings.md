@@ -3,11 +3,12 @@ priority: medium-high
 effort: high
 depends: [t1343_3]
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [aitask_monitormini, concurrency]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 created_at: 2026-12-27 11:29
-updated_at: 2026-12-27 11:29
+updated_at: 2026-12-28 22:14
 ---
 
 ## Goal
