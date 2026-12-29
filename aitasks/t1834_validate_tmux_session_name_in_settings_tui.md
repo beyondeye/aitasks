@@ -56,3 +56,15 @@ Worth deciding while implementing: whether the schema grows a general
 `validator` hook for string fields (there is currently no such seam), or whether
 this one field gets a special case. Check whether other `TMUX_CONFIG_SCHEMA` /
 `PROJECT_CONFIG_SCHEMA` string fields have the same latent gap before choosing.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2672** id=2026-12-29T10:56:45Z.7253a66abec60dc296cd33aa from=t2672 from_verified=yes at=2026-12-29T10:56:45Z base=75d702f30d29e72585e47e79db17cd00a66192fa base_branch=main dirty=yes host=omg16
+>
+> | t2672 (commit 75d702f30) changed the code this task will edit. Offered as context; check it against the tree.
+> | 
+> | - `TMUX_CONFIG_SCHEMA["default_session"]` is now at about `settings_app.py:345`, not 276-285, and its `summary` and `detail` have new text.
+> | - The Tmux tab shows only `summary`, and those lines do not wrap. The new text is 66 characters so that it fits 80 columns, and `TmuxSessionHelpTests` in `tests/test_settings_project_config_value_types.py` checks the exact text. If a validation hint is added to that line, it will probably be cut off at 80 columns.
+> | - `ait setup` still refuses a typed name with `.` or `:`, now with this message: "Session name '<x>' cannot be used ('.' and ':' are not allowed, '_ait_control' is reserved); using '<default>'". The rule is the same as before (`_tmux_bootstrap_session_name_ok`), and it covers the reserved name too. This task's text names only the two characters.
+> | - `<default>` is no longer always `aitasks`: setup suggests the project's repository name.
