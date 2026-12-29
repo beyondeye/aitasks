@@ -367,4 +367,4 @@ length limit); those files pass with the normal one, here and on a clean copy of
   - The bash reader handles single-line values only (its header says so).
   - `MEMBER:` now has 9 fields and `TASK:` 11, with the state just before the path.
   - For t2525_7: `ait stats` shows nothing about the state yet.
-  - Follow-up tasks from the review: t2675, t2676, t2677.
+  - Follow-up tasks from the review: t2675, t2676, t2677. For the two defects above: t2678, t2679.
