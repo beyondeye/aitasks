@@ -8,10 +8,24 @@ labels: [shadow, aitask_monitormini]
 anchor: 1159
 followup_kind: review_finding
 created_at: 2026-08-13 09:33
-updated_at: 2026-08-13 09:34
+updated_at: 2026-12-29 09:16
 ---
 
 Review the code quality of the t1159_2 auto-recheck loop implementation and refactor where warranted. Spawned at the user's request after t1159_2's archival: the implementation went through **seven adversarial review rounds** (2 at plan time, 5 post-implementation — see `aiplans/archived/p1159/p1159_2_auto_recheck_loop.md`, "Plan-review hardening" rounds 1-4 and Change Requests 1-6), each of which patched a real edge case *in place*. The result is significantly more robust than the approved design but also significantly different from it, and the accretion shows: many small interacting guards were bolted on where the defect surfaced rather than where the concept belongs.
+
+## State on 2026-12-29
+
+Still needed, and more so than when this was written: `_service_review_loop` is 285 lines
+long, the baseline is still a positional 5-tuple, and t2651 (automatic `>ct`) and t2602
+(publishing the loop's state) were added to the same method since. The test counts below
+are older; t2651's note in the Inbox has newer ones. Count again before starting.
+
+**Documentation, in this task:** after the refactor, check the review-loop section of
+`aidocs/framework/shadow_agent.md`, including its claim about the digest in
+`review_loop.py`'s module docstring, and the loop tables in
+`website/content/docs/tuis/minimonitor/reference.md`. Also remove the paragraph
+"Relationship to t1503" from `shadow_agent.md`: t1503 was closed as obsolete on
+2026-12-29.
 
 ## What accreted (read the archived plan's CR1-CR6 for each mechanism's rationale)
 
@@ -59,15 +73,9 @@ Review the code quality of the t1159_2 auto-recheck loop implementation and refa
 ## Coordination
 
 - **t1159_3** (spin-off triage arm) and **t1159_6** (concern status line) both edit `minimonitor_app.py`; whichever lands second rebases trivially if this refactor keeps `_service_review_loop`'s entry signature stable — otherwise coordinate.
+- **t1524** (show why an armed loop never fires; t1542 merged in) waits for this task, so
+  that its signal is built on the refactored loop.
 - **t1159_5** (aggregate manual verification) should ideally run AFTER this refactor so the human-verified build is the final shape.
-- **t1503** (surface review-loop non-convergence, `depends: [t1159_6, t1159_7]`)
-  will feed per-round outcome telemetry (new vs repeat findings) through
-  whatever evidence seam this refactor settles on — the `EvidenceChannel` /
-  `ObservationLog` direction above is the intended attachment point. It is
-  sequenced after this task so it does not add fresh accretion to
-  `_service_review_loop`. This task is also the reference case for t1503's
-  outcome (c) "accept the expanded scope and price it": it was spawned by hand
-  after seven review rounds, which is the behaviour t1503 automates.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
