@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798528590529-011858a6
+priority_reasons: [user_facing]
+priority_explanation: "Minimonitor's half is done. In ait monitor the badge still stays lit until the picker is opened, and the data to fix that is already there."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: [1420]
 issue_type: enhancement
