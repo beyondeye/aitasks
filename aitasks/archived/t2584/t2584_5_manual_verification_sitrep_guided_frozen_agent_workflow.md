@@ -53,3 +53,10 @@ archived; Defer is allowed but creates a carry-over task.
 > | Also worth a look: the drop dialog on a small terminal (the deletion warning should be visible first), and `k` on an unfinished agent, which should refuse and say why.
 
 > **👁 note:read** id=2026-12-29T07:15:23Z.b964703f11ddcb63cc231e3d by=t2584_5 at=2026-12-29T07:15:23Z mode=explicit ids=2026-12-23T17:13:43Z.0bd7cb0978c15ded77631203
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:workflow_done** run=2026-12-29T14:32:57Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_c48665a935aed938
