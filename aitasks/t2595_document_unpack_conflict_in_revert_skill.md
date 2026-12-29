@@ -3,13 +3,14 @@ priority: medium-low
 effort: low
 depends: []
 issue_type: documentation
-status: Ready
+status: Folded
 labels: [claudeskills, skills]
 gates: [risk_evaluated]
+folded_into: 2403_4
 anchor: 2503
 followup_kind: upstream_defect
 created_at: 2026-12-21 17:04
-updated_at: 2026-12-21 17:04
+updated_at: 2026-12-29 15:45
 ---
 
 ## Origin
