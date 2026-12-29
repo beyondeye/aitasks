@@ -130,3 +130,39 @@ Independent runs, started together. Mutants run only in a scratch copy of
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-29 11:05)
+- **Requested by user:** the check "the removed entry is gone from the registry"
+  used `grep -q … && echo yes || echo no`, which reads a grep error (exit 2) as
+  "no match". Assert grep's exit status instead.
+- **Changes made:** the status is captured in `grep_rc` and must be exactly 1.
+  Control in a scratch copy (entry left in the registry, `grep` forced to exit
+  2): the previous form passed 69/69, the new form fails with "expected '1', got
+  '2'". Control A (no `--force`) still fails on this check only.
+- **Files affected:** `tests/test_atomic_task_file_writes.sh`
+
+## Final Implementation Notes
+- **Actual work done:** in the registry-rewrite case of
+  `tests/test_atomic_task_file_writes.sh`, `remove alpha` became
+  `remove alpha --force`, which ends the hang on an open stdin. Two new checks
+  prove that the registry really was rewritten (exit code 0, `alpha` gone), and
+  the mode check now starts from 740 instead of 640. The test has 69 checks, was 67.
+- **Deviations from plan:** the "entry is gone" check asserts grep's exit status
+  (exactly 1) instead of a yes/no string; see Change Request 1.
+- **Files added during implementation:** None
+- **Issues encountered:** another session (t2672) was editing
+  `.aitask-scripts/aitask_projects.sh` in the shared checkout during the runs. The
+  fixed test was therefore also run against a clean export of `HEAD`: 69/69 with
+  an open pipe and with `/dev/null` under umask 027. All controls in the
+  Verification section gave the planned result.
+- **Key decisions:** `--force`, not `< /dev/null`: an empty answer cancels the
+  removal. `aitask_projects.sh` is unchanged, because `add` never reads stdin.
+  Mode 740, because the fallback `0666 & ~umask` never has an execute bit.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:**
+  - `tests/test_atomic_task_file_writes.sh:165 — "update: mode preserved" starts from mode 644, which is also the fallback of a writer that loses the mode under the usual umask 022, so the check passes with a broken writer`
+  - `tests/test_atomic_task_file_writes.sh:487 — "externalize: mode preserved on overwrite" starts from mode 644 and has the same gap`
+  - `tests/test_atomic_write_sh.sh:92 — "an existing file's mode survives the rewrite" starts from mode 640, which is the fallback under umask 027`
+  - `tests/test_atomic_write_sh.sh:336 — "an existing regular file's mode survives" starts from mode 640 and has the same gap under umask 027`
