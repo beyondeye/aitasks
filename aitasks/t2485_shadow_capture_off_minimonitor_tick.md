@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-09 20:29
-updated_at: 2026-12-29 09:39
+updated_at: 2026-12-29 16:26
 ---
 
 ## Context
@@ -93,3 +94,8 @@ Stop paying a capture and an option write on every tick for a shadow pane whose 
 > | - A pattern that may help with the per-tick option write: `monitor/shadow_loop_publisher.py` writes a pane option only when the wanted state changes, confirms it by reading the pane back, and then sends nothing while the producer's listing agrees.
 
 > **👁 note:read** id=2026-12-29T07:39:19Z.998105a90bb3aeb4aa85c7bb by=t2485 at=2026-12-29T07:39:19Z mode=explicit ids=2026-12-24T10:38:45Z.fb7a5fa64e7005c41a89e50d
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-29T14:26:54Z status=pass attempt=1 type=human
