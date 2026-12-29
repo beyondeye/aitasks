@@ -121,3 +121,7 @@ user, adds the bash version with a test that both agree, malformed dates include
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2525_6/risk_evaluated_2026-12-29T09:23:06Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-29T09:23:39Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_c51ee096111c6f21
