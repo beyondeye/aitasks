@@ -103,3 +103,5 @@ Stop paying a capture and an option write on every tick for a shadow pane whose 
 > **✅ gate:plan_approved** run=2026-12-29T14:26:54Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-29T15:34:30Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-29T16:37:27Z status=pass attempt=1 type=human
