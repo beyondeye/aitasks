@@ -5,6 +5,10 @@ depends: [t2584_4]
 issue_type: manual_verification
 status: Implementing
 labels: [verification, manual]
+active_gates: []
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.08c6f06389cd
 verifies: [t2584_1, t2584_2, t2584_3, t2584_4]
 premise_baseline: 5b2d1d4268afe3a2c96e2d7fa47c42e89f5998c8 @ 2026-12-21 22:54
 assigned_to: dario-e@beyond-eye.com
