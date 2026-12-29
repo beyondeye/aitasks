@@ -84,3 +84,18 @@ Harvest stopped before closing the agent.
 - **Origin, corrected:** the commit list above names t2584_3 because the failed
   item verifies it. The failing call is older: `52b8b65dc` (t2175_5) added it, and
   `3594c2798` (t2037_2) added the client that refuses it.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2584_5** id=2026-12-29T16:59:59Z.a7fed02945047d810c6cd278 from=t2584_5 at=2026-12-29T16:59:59Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2584_5, whose verification run created this task. Four things its text lacks. Checked against the code at dc01626af; I have not tried any fix.
+> | 
+> | 1. How long it has been broken. The two `_tmux_async` calls, the refusal in `MonitorClient.__getattr__` and the server mode being on by default are all in the v0.41.0 tag (2026-11-10). So `h` has probably failed in the default setup in every release since. This is read from the code, not from running the old versions.
+> | 
+> | 2. A probable earlier sighting. t2415 (done 2026-12-03) quotes `HARVEST FAILED: internal:AttributeError`, the same exception type this refusal raises. That task only made the dialog show the message, and its plan records no upstream defect. That it was the same failure is an inference.
+> | 
+> | 3. Why the guard test stayed green. `tests/test_monitor_client_surface.py` exists to catch exactly this: a monitor name that is neither defined on `MonitorClient` nor in `GATEWAY_NAMES`. It reads only the files in its `SCANNED` tuple, and `monitor/sitrep_close.py`, a mixin of both apps, is not in it. I ran its own extractor over the other tracked Python files under `.aitask-scripts/`: `sitrep_close.py` is the only unlisted file with matches, and `_tmux_async` the only name not served. The extractor sees `self._monitor`, `self._app._monitor` and local aliases of `self._monitor`, nothing else. Adding the file to `SCANNED` should make the test fail before the fix. A tuple kept by hand can miss the next mixin in the same way.
+> | 
+> | 4. Test doubles. `_Mon` in `tests/test_monitor_sitrep_harvest_close.py` defines `_tmux_async` and not `tmux_run_async`, so switching the calls to the public name needs that double updated. `tests/test_monitor_harvest_close_live.sh` replaces `_tmux_async` on the monitor instance; `TmuxMonitor.tmux_run_async` calls it internally, so that spy should still see the calls. Not run.
