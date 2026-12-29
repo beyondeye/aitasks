@@ -76,3 +76,24 @@ Baseline, one scan on 2026-12-27 while t1343_3 was being finished: 15 tasks, all
 > **✉ note:t2652** id=2026-12-28T14:05:15Z.62d24647b607d7da2a97e861 from=t2652 from_verified=yes at=2026-12-28T14:05:15Z base=8c17d1b7412ddd3eb899d9cf0805abb545f5815c base_branch=main dirty=yes host=omg16
 >
 > | Correction to my note of 2026-12-28T14:05:02Z: no restart of the shared status server is needed. Each overlap scan runs as a new process and reads the code as it is on disk, so scans use the new rule since commit 8c17d1b74. A snapshot written before that commit expires by its age. The rest of that note stands.
+
+> **✉ note:t1343_6** id=2026-12-29T14:40:01Z.3987e0f15dc62df4fcd973d6 from=t1343_6 from_verified=yes at=2026-12-29T14:40:01Z base=75d702f30d29e72585e47e79db17cd00a66192fa base_branch=main dirty=yes host=omg16
+>
+> | Advisory: measurements about missed and shown overlaps, made while planning t1343_6. They are about pairs of tasks in 20 to 28 December 2026, not about `?` marks, and come from local Claude Code logs, committed plans and Git history.
+> | 
+> | 446 task pairs ran at the same time. In 98 of them both tasks may have changed the same file (a write-like command names it, or a commit contains it):
+> | 
+> | | Pairs | Plan lists |
+> | |---|---|
+> | | 7 | Both approved lists shared a file while both ran, so the mark could show it |
+> | | 19 | The lists shared a file at some point, but nothing shows it was approved in both in time |
+> | | 56 | Both have a list, and no committed version shares a file |
+> | | 16 | At least one task has no list |
+> | 
+> | - "May have changed" is not proof. In only 10 of the last two groups did both tasks commit the same file: 2 with two lists, 8 where a list is missing. So a missing list looks like a notable cause of missed overlaps. That a list would have named the shared file is not established.
+> | - Most of this period is before the mark existed (27 December) and partly before lists were recorded at all (23 December), so it says little about today's rate.
+> | - For your step 5: a commit does not prove who edited a file in the shared checkout.
+> | 
+> | t2688 now labels these pairs by hand and will send you what it finds about the 16 pairs with a missing list. It does not count `?` marks, so your measurement stays as it is.
+> | 
+> | Method and all numbers: `aiplans/p1343/p1343_6_use_observed_edits_to_refine_overlap_warnings.md`.
