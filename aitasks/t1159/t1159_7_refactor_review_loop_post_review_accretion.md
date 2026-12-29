@@ -1,5 +1,9 @@
 ---
 priority: medium
+priority_changed_at: 1798528590131-30fc26d9
+priority_reasons: [cleanup, enables_planned]
+priority_explanation: "The loop's main method is 285 lines and still growing. The refactor comes before the loop diagnostics and the manual checks."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: [t1159_2]
 issue_type: refactor
