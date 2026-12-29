@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: [1606]
 issue_type: manual_verification
-status: Ready
+status: Folded
 labels: [verification, manual]
 verifies: [1606]
+folded_into: 1159_5
 anchor: 1159
 followup_kind: manual_verification
 created_at: 2026-08-25 22:35
-updated_at: 2026-08-25 22:35
+updated_at: 2026-12-29 09:15
 boardcol: now
 boardidx: 10310
 ---

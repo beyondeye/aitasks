@@ -5,11 +5,12 @@ depends: [t1159_4, t1159_7, t1518]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [t1159_1, t1159_2, t1159_3, t1159_4, t1518]
+verifies: [t1159_1, t1159_2, t1159_3, t1159_4, 1518, 1520, 1540, 1499, 1606]
+folded_tasks: [1529, 1541, 1556, 1564, 1618]
 anchor: 1159
 followup_kind: manual_verification
 created_at: 2026-08-11 15:56
-updated_at: 2026-08-17 10:19
+updated_at: 2026-12-29 09:15
 ---
 
 ## Manual Verification Task
@@ -20,54 +21,72 @@ interactive checklist runner. Each item below must reach a
 terminal state (Pass / Fail / Skip) before the task can be
 archived; Defer is allowed but creates a carry-over task.
 
-## Arming-gate baseline (re-read before running the loop items)
+## What this list covers (rewritten 2026-12-29)
 
-This checklist was written against t1159_2's original Claude-only loop and
-re-baselined on 2026-08-17. Arming checks **two independent gates** in
-`action_toggle_review_loop` (`.aitask-scripts/monitor/minimonitor_app.py`), and
-they refuse for different reasons with different wording:
+One current checklist for the whole shadow review loop. It replaces 61 overlapping
+items spread over this task and five others, merged here: t1529, t1541, t1556, t1564
+and t1618. It keeps what only a run with real agents can show. "Merged from" below says
+where the other items went.
 
-| gate | source of truth | refusal |
-|---|---|---|
-| followed pane | `review_loop.REVIEW_LOOP_AGENTS` | names the agent; wording is t1518's to change |
-| shadow pane | `review_loop.SHADOW_READY_DETECTORS` | "…has no readiness detection yet" |
+Run it after t1159_7 (the refactor), so that the final code is what gets checked.
 
-Two shifts invalidated the original single "Codex/OpenCode shadow refuses" item:
-
-- **t1509 (Done)** populated `SHADOW_READY_DETECTORS` with `codex` and
-  `opencode`, so a Codex/OpenCode *shadow* no longer refuses on the shadow-side
-  gate. Any refusal you now see with one comes from the *followed* gate — a
-  different cause, so the old item would have passed for the wrong reason.
-- **t1518** widens `REVIEW_LOOP_AGENTS` past `("claude",)` per agent, behind
-  live evidence, and explicitly may leave an agent out. **Read the tuple in the
-  source before running the two refusal items** — do not assume which agents
-  refuse. Whatever t1518 shipped is the expected outcome.
-
-`REVIEW_LOOP_AGENTS` was `("claude",)` at the time of this edit, with t1518
-still `Implementing`; treat that as stale and re-read.
+- **Main setup:** Claude followed + Codex shadow, the pair in daily use. Items 1-14 can
+  be done in one or two real `/aitask-pick` sessions.
+- **Expected wording and behaviour:** `website/content/docs/tuis/minimonitor/reference.md`
+  → "Auto-recheck loop", and the review-loop section of
+  `aidocs/framework/shadow_agent.md`. Where an item here and those pages differ, the
+  pages win.
+- `ait minimonitor --loop-log` lists every hold and every automatic disarm. Successful
+  sends are not in it.
 
 ## Verification Checklist
 
-- [ ] [t1159_1] With a live shadow running a review, confirm the emitted concern block's first in-fence line is `Round: <N> @ <ISO-8601 seconds>Z` and that the timestamp was shell-sourced (matches wall clock to the minute)
-- [ ] [t1159_1] Trigger a repeat review with identical concerns (round 2): minimonitor's auto-offer toast fires again and names the round (dedup lifted)
-- [ ] [t1159_1] Ask the shadow for a review that finds zero concerns: it emits a metadata-only block (fences + round header only) and NO auto-offer toast appears
-- [ ] [t1159_1] Open the picker on a round-carrying block: the context line shows the round and time
-- [ ] [t1159_2] Arm the loop with `L` during a live `/aitask-pick` plan review (Claude followed + Claude shadow): banner shows ARMED; when the followed agent settles at the plan checkpoint after addressing concerns, exactly ONE recheck lands in the shadow pane, naming the expected round
-- [ ] [t1159_2] While the shadow is mid-analysis (streaming), confirm the loop holds (banner "waiting for shadow to settle") and fires only after the shadow returns to an empty composer
-- [ ] [t1159_2] Answer the recheck round; confirm no second fire occurs until the followed pane changes again and settles (edge contract + cooldown)
-- [ ] [t1159_2] Kill the shadow pane while armed: loop auto-disarms with a visible notification
-- [ ] [t1159_2] Followed-side arm refusal: with a followed agent that is NOT in `REVIEW_LOOP_AGENTS` at the time you run this, press `L` and confirm a visible refusal that **names that agent**, and the loop stays disarmed. Read the tuple first (`.aitask-scripts/monitor/review_loop.py`, `REVIEW_LOOP_AGENTS`) and pick your pane accordingly — see "Arming-gate baseline" below; if the tuple covers every agent you can run, mark this **Skip** with the tuple contents as the reason rather than Pass
-- [ ] [t1159_2] Shadow-side arm refusal is **not** live-reachable and must not be verified live: since t1509 every installed agent (claude, codex, opencode) has a `SHADOW_READY_DETECTORS` entry, so no real shadow trips it. Confirm by reading the dict, then confirm the guard is covered by `tests/test_minimonitor_concern_action.py` (`_UNDETECTED_KEY = "futureagent"`, asserts `no readiness detection`) — Pass on those two reads
-- [ ] [t1159_2] Distinguish the two shadow-side messages: an unresolved shadow agent must say "could not resolve the shadow's agent yet — try again", never "has no readiness detection yet". Arm immediately after pressing `e` (before the shadow settles) to try to hit the retry path; **Skip** if it resolves too fast to observe
-- [ ] [t1518] Cross-agent pairing, per t1518's coordination note (it defers the pairings here rather than duplicating live runs): for each agent t1518 actually added to `REVIEW_LOOP_AGENTS`, arm with that agent as the **followed** pane and confirm exactly one automatic recheck round lands in the shadow pane
-- [ ] [t1518] Same pairings, negative direction: pure option-cursor movement inside that agent's question widget and inside its native dialog fires **nothing** (`SELECTION_ONLY`)
-- [ ] [t1159_2] Confirm at no point does ANY injected text land in the followed agent's pane
-- [ ] [t1159_3] In the picker, mark a concern with `t` (») and confirm: a draft file appears in `aitasks/new/` with `followup_kind: review_finding` and the anchor of the reviewed task, and the notify reports the draft path
-- [ ] [t1159_3] Spin off two concerns with the same region in one confirmation: two distinct draft files, no overwrite
-- [ ] [t1159_3] After spin-off, run the next review round: the spun-off concern is suppressed (store entry with producer `spinoff` visible via `aitask_shadow_rejected.sh list`)
-- [ ] [t1159_3] Finalize one spun-off draft with `ait create` and confirm it claims a real id
-- [ ] [t1159_4] Website minimonitor page documents `L`, `t`, banner states, and refusal messages; `hugo build` passes
-- [ ] [t1159_4] `aidocs/framework/shadow_agent.md` review-loop section matches landed behavior (spot-check the 8-point safety contract against the code)
+- [ ] [t1159_1] Open the picker with `c` on a finished review: it shows the round and its time, and the time matches the wall clock to the minute
+- [ ] [t1159_1] A second round that raises the same concerns is announced again and names its round; a review with no concerns is not announced
+- [ ] [t1159_2, t1606] Arm with `L` during a plan review: when the followed agent settles, exactly one recheck is typed AND submitted in the shadow, naming the expected round, and the line reads `⟳ recheck #N sent — waiting for shadow`
+- [ ] [t1159_2] After that recheck, nothing more is sent until the followed agent has changed and settled again
+- [ ] [t1159_2] While the shadow is still writing, the loop only waits (`⟳ waiting for shadow to settle`) and sends once the shadow is idle
+- [ ] [t1606] With a Codex approval dialog open in the shadow when a request is due: the loop does not answer the dialog, stays armed, and sends by itself after the dialog is answered
+- [ ] [t2651] Loop armed before the review starts, Codex shadow, a review with a costly concern: exactly one `>ct` is typed and submitted, the line reads `⟳ triage sent — waiting for shadow`, and the triaged block opens in the picker
+- [ ] [t2651] The same with a Claude shadow
+- [ ] [t2651] Confirm the picker for a costly review before `>ct` goes out: no `>ct` is sent for that review
+- [ ] [t2651] The followed agent moves on before `>ct` goes out: nothing is sent for the outdated review
+- [ ] [t2651] Set `tmux.shadow_loop_auto_triage: false` and press `L` twice: a costly review gets no `>ct`, rechecks still arrive
+- [ ] [t1499] Let the shadow's feedback go stale: the red stale banner appears in the minimonitor, is easy to tell from the loop's line, and clears when the shadow reads again
+- [ ] [t1159_3] Mark a concern with `t` in the picker: a draft with `followup_kind: review_finding` appears in `aitasks/new/`, the next review round does not raise that concern again, and `ait create` can turn the draft into a task
+- [ ] [t1159_2, t2651] In all of the above, no text ever landed in the followed agent's pane
+- [ ] [t1518] Codex as the followed agent: `L` arms; moving the cursor in its approval dialog sends nothing; after real work exactly one recheck is sent
+- [ ] [t1518, t1520] OpenCode, once as the followed agent and once as the shadow: `L` arms, one recheck arrives, and nothing is sent while its permission dialog or its `ctrl+p` palette is open. Skip if you do not use OpenCode for this
+
+## Merged from t1529, t1541, t1556, t1564 and t1618
+
+The live checks still worth doing are in the list above. The rest was left out because:
+
+- **Automated tests cover it.** Cursor moves in Claude, Codex and OpenCode dialogs, output
+  above a dialog, very short panes, and arm-and-fire through the real path, all in real
+  tmux panes (`tests/test_minimonitor_concern_smoke.py`). Re-arming during a delivery, a
+  re-arm onto another shadow, swapping the shadow while armed, and which pane is reported
+  gone (`tests/test_minimonitor_concern_action.py`). Compacting the key hints
+  (`tests/test_minimonitor_top_chrome_render.py`).
+- **Seen in daily use.** The loop log prints readable events, its files are private
+  (0600 in a 0700 directory), and it recorded "the shadow pane is gone" (checked
+  2026-12-28).
+- **No longer true.** Ten-line key hints, the session bar on row 0, and the refusal
+  naming an unsupported agent: Claude, Codex and OpenCode are all supported now.
+- **Done elsewhere.** The documentation items: the reference page was compared with the
+  code on 2026-12-28, and t1159_6 and t1159_7 keep it current.
+
+The original checklists are in the merged tasks' files until this task is archived.
+
+## Folded Tasks
+
+The following existing tasks have been folded into this task. Their requirements are incorporated in the description above. These references exist only for post-implementation cleanup.
+
+- **t1529** (`t1529_manual_verification_shadow_readiness_detector_for_opencode_f.md`)
+- **t1541** (`t1541_manual_verification_arm_review_loop_for_codex_opencode_follo.md`)
+- **t1556** (`t1556_manual_verification_measure_claude_native_dialog_boundaries_.md`)
+- **t1564** (`t1564_manual_verification_fix_failed_verification_t1498_item5_foll.md`)
+- **t1618** (`t1618_manual_verification_stop_spurious_review_loop_auto_disarm_fo.md`)
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
