@@ -1,0 +1,1694 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-shadow-review-loop",
+ "title": "Shadow review-loop automation: landing order",
+ "owner": "aitasks#1159",
+ "scope": {
+  "kind": "ad_hoc",
+  "initiating_task": "aitasks#1159",
+  "topics": [
+   "aitasks#1159"
+  ],
+  "selection_note": "Started from t1159 and widened by hand. Members are pinned in generation.inputs, and only open tasks are listed there; landed ones stay in the waves as history. This version (v7, 2026-12-29) follows a check of every open task in the topic: four closed as obsolete (t1502, t1503, t1535, and t1650 from a neighbouring topic), five manual checklists merged into t1159_5 and t1542 into t1524. t2526 and t2651 were added as landed."
+ },
+ "generation": {
+  "generated_at": "2026-12-29T07:19:10Z",
+  "generator": {
+   "agent_string": "claudecode/opus5_6",
+   "skill": "aitask-trail"
+  },
+  "input_digest": "2c8f34a048b35c30",
+  "inputs": [
+   {
+    "kind": "plan_file",
+    "ref": "aitasks:aiplans/p1159_shadow_review_loop_automation.md"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1116"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1159"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1159_5"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1159_6"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1159_7"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1448"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1506"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1524"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1531"
+   },
+   {
+    "kind": "task_file",
+    "ref": "aitasks#1554"
+   }
+  ]
+ },
+ "freshness": {
+  "state": "current",
+  "checked_at": "2026-12-29T07:19:10Z",
+  "refresh_recommended_because": "Refresh when t1159_7 lands, and after t1159_5 has run, because its findings may add tasks. The drift check sees open tasks only, so also look for topic tasks that were created and archived in between. Judge new tasks by subject: some carry this topic's anchor without touching the loop."
+ },
+ "narrative": {
+  "problem_statement": "The review loop works and is in daily use. What is the shortest way to finish it: show its state where you look, clean up its code, and check it live once?",
+  "recommendation_summary": "Take t1554 and t1159_6 first, then t1159_7, then the live checklist t1159_5, which closes t1159. The rest can wait.",
+  "overview": "**Next: t1554**, a small fix for a live bug: a Claude agent stopped at the trust question looks idle. **Then t1159_6**, which shows concerns, round and loop state for your own agent. Neither waits for anything.\n\n**After that t1159_7**, the refactor of the loop's main method. t1159_5 and t1524 depend on it. **t1159_5** is now the only manual check: 16 items instead of 61. When it passes, t1159 can close.\n\n**Later:** t1448, t1506 and t1524 close smaller gaps in what is shown. t1531 and t1116 only if a need appears.\n\n**Changed since August:** the loop holds instead of turning itself off, rows show concern counts (t2526, t2602), and costly reviews get a cheaper triage by themselves (t2527, t2651). Because of that, the two tasks about endless review rounds (t1503, t1650) were closed as obsolete.\n\n**Watch out:** t1697, t2431 and t2398 are in progress and name the same minimonitor files.",
+  "method_note": "Members, status, priorities and dependencies come from the gatherer. All priorities except those of t1159 and t1116 were confirmed by the user on 2026-12-29. Every open task was compared with the code on 2026-12-28; the trust dialog bug was reproduced live. Not done: no test suite was run, the loop was not run live, and no pair with OpenCode, or with Codex as the followed agent, was tried. Landed waves 1-3 are unchanged; the entries in waves 4-8 keep their old text except t1522.",
+  "caveats": [
+   "Every order without a recorded dependency is advice. The trail changes no task.",
+   "Waves 1-8 are history. Their texts describe the state when they were written and may name tasks that have since been merged or closed."
+  ]
+ },
+ "waves": [
+  {
+   "wave_id": "w1-contract-and-seam",
+   "ordinal": 1,
+   "title": "Lock the concern contract and the minimonitor seam (LANDED)",
+   "purpose": "Land the two low-effort structural cleanups while the surfaces they guard still had a single consumer. Both were invariant-only work with no user-visible change, and both would have become materially harder once t1159 added a second forward surface and a large block of new minimonitor code. COMPLETE: t1294 archived Done 2026-08-02, t1289 archived Done 2026-08-03, in the order this wave recommended. Later waves now modify surfaces whose rules are enforced structurally rather than remembered — t1294 shipped an AST guard over the whole `monitor/` package (t1426's task text describes it scanning for unclassified `Concern.body` reads), so any new display surface must register itself there rather than rely on reviewer attention.",
+   "why_now": "t1289's own scope note said 'Do not start until t1216_2 and t1216_3 have landed'; both were archived, so it was unblocked for the first time. t1294 said to prefer a guard that 'keeps working when t1216_3 lands the full monitor's copy of the picker — that second consumer is exactly the scenario this guard exists for'; writing the guard before t1159's further consumers was the intended sequence rather than a retrofit.",
+   "consequence_of_delay": "Avoided. Had t1159 landed first, its concern-forwarding path would have been written against a rule enforced only by prose, and its new minimonitor call sites would have bound to the transitional delegators — realizing exactly the risk t1289 was created to prevent, and enlarging t1289's migration to cover t1159's call sites as well.",
+   "entries": [
+    {
+     "entry_id": "e-1294",
+     "task": "aitasks#1294",
+     "topic": "aitasks#1037",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "t1159 introduces both a new forward surface (minimonitor pasting picked concerns directly into the followed pane) and a new display surface (concern rows carrying round and timestamp metadata). t1294's guard exists precisely so that a newly added surface cannot silently reach for the wrong accessor. The coupling is tighter for t1159 than it was for the original t1274 split: t1159's steerability requirement routes each concern to 'address in plan now' / 'spin off as a separate task' / 'dismiss', and that disposition travels in the same trailer that `Concern.body` preserves verbatim and `display_body()` strips.",
+     "expected_outcome": "A structural guard — source-level enumeration or behavioural drive of every surface — that fails when a display surface reads `.body` or a forward surface reads `display_body()`, so t1159's injection path is covered by construction rather than by reviewer attention.",
+     "why_order_matters": "Both failure modes are silent by design of the split. If t1159's forwarding path picks the wrong accessor before the guard exists, the `Disposition:` metadata is dropped from what the followed agent receives and no test fails — which is the exact loss t1274 avoided and t1294 was created to make impossible.",
+     "confidence": "high",
+     "caveats": [
+      "LANDED (archived Done, completed_at 2026-08-02, implemented_with claudecode/opus5, risk_code_health low). It shipped `tests/test_concern_body_display_contract.py`, an AST guard over the `monitor/` package that surfaces any unclassified `Concern.body` read — so the obligation it created now falls on every later surface, including t1159's and t1426's.",
+      "This rationale is preserved as written on 2026-08-02. The forward surface it leans on most (direct injection into the followed pane) was demoted by the 2026-08-05 scope clarification recorded in obs-loop-direction-reweighted; the display-surface half of the argument is unaffected."
+     ]
+    },
+    {
+     "entry_id": "e-1289",
+     "task": "aitasks#1289",
+     "topic": "aitasks#1111",
+     "position": 2,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "t1159 will add substantial new code to minimonitor around the shadow helpers — pane capture, staleness reads, concern picking and forwarding. Removing the four transitional delegators now means that new code is written against the shared `monitor_core` / `monitor_shared` functions directly. Doing it afterwards means migrating t1159's fresh call sites too, on top of the five test classes across four test files that t1289 already has to move onto the shared seam.",
+     "expected_outcome": "No MiniMonitorApp method whose body is solely a call to a shared function, and the shadow test suite bound to the shared names — so t1159 has exactly one name per implementation to build against.",
+     "why_order_matters": "Order here is a cost preference rather than a correctness constraint: t1289 is a pure de-duplication that must not change behaviour, so nothing breaks if it runs later. What changes is scope — every t1159 call site written against a delegator is another site t1289 must migrate, and the more sites exist the likelier the seams simply stay.",
+     "confidence": "high",
+     "caveats": [
+      "LANDED (archived Done, completed_at 2026-08-03, implemented_with claudecode/opus5, risk_code_health low). Its cost-avoidance argument is now realized rather than predicted: t1159 and t1420 both add minimonitor call sites and neither had delegators to bind to — t1420 in particular added a shared `refresh_shadow_phase_stamp` called from three per-tick sites across both TUIs, exactly the shape t1289 made possible.",
+      "It named `tests/test_minimonitor_concern_smoke.py` as needing the most care because it deliberately drives the real capture path unstubbed; that test remains the closest existing harness to what t1159 will need."
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w2-harden-driven-surfaces",
+   "ordinal": 2,
+   "title": "Harden what the loop will drive (LANDED)",
+   "purpose": "Make the shadow-to-followed pane binding authoritative and give the concern picker a way to show what a malformed block lost, before an automated loop starts producing concern blocks unattended and moving keystrokes between panes. This wave converted two surfaces from 'works when a human is watching' to 'diagnosable when nobody is'. COMPLETE: t1319 archived Done 2026-08-04, t1293 archived Done 2026-08-05, in the order this wave recommended. Both spawned Step 8d risk-mitigation follow-ups that are still live (t1411, t1426) and t1293 also spawned a manual-verification task (t1425); all three remain Ready and were deliberately excluded, so this wave's guarantees are landed-and-unverified.",
+   "why_now": "Both members touched surfaces t1159 rewrites — the capture helper's pane resolution and `ConcernPickerModal` — so landing them first meant t1159 builds on the hardened version instead of racing them in the same files. Both were also low effort and unblocked.",
+   "consequence_of_delay": "Avoided for the loop's two worst failure modes: a mis-bound pane and an unreadable parse failure. Each would have been far harder to diagnose once it occurred inside an automated round, where the user sees a result rather than the sequence of actions that produced it.",
+   "entries": [
+    {
+     "entry_id": "e-1319",
+     "task": "aitasks#1319",
+     "topic": "aitasks#1307",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "t1319 records a concrete constraint that an automated loop meets far more often than a human-paced workflow does: `minimonitor_app.py::_spawn_shadow` stamps `@aitask_shadow_target` after `launch_in_tmux()` returns, so a very early capture races the stamp. A loop that issues its first challenge immediately after spawning the shadow sits directly on that race. Its second mitigation — warn or refuse when an explicit pane id conflicts with the pane's own binding — is also the only check that catches a truncated id which happens to name a live pane, because that path produces a successful capture and no error.",
+     "expected_outcome": "An argument-free capture path that resolves the followed pane from `@aitask_shadow_target` (so the id never crosses the model's token stream), a loud conflict warning on the explicit-argument path, and a clean degradation when the option is unset — with each guard proven able to fail, not merely proven not to regress.",
+     "why_order_matters": "In the manual workflow a wrong-pane capture surfaces immediately because the user is reading the shadow's output against the agent they are watching. Inside a loop the same mis-binding produces a plausible-looking review of another agent's work, and the recheck round then forwards that review's concerns into a pane, compounding the error before anyone reads it.",
+     "confidence": "medium",
+     "caveats": [
+      "LANDED (archived Done, completed_at 2026-08-04, implemented_with claudecode/opus5, risk_code_health medium — the highest of the four). Per t1411's origin section it closed the hazard on the capture path only: the shadow's Step 1 and every `--deep` sub-procedure now run argument-free and refuse a contradicting explicit id with exit 2, and `aidocs/framework/shadow_agent.md` now carries the rule 'the validated pane binding, not the argument, is the source of truth'.",
+      "The spawn-stamp race it identified recurred in a new form during t1420: `spawn_shadow` initially did not stamp `@aitask_shadow_phase` at spawn at all, leaving a window where a shadow read `--phase` before the first tick and missed the checkpoint it was launched for. Caught in t1420's Step 8b review and fixed by stamping before `schedule_refresh`, with the ordering asserted. The same class of defect, on a sibling pane option, one wave later.",
+      "Two open items were carried out of it: t1411 (the learner-spawn path still has no argument-free form) and t1410, a manual verification that is itself archived Done. t1411 is excluded from this trail — the learner path is not the loop's path.",
+      "t1319 instructed verifying the `_spawn_shadow` stamp ordering before designing; whether that verification happened is not established here (no source was read in any generation of this trail)."
+     ]
+    },
+    {
+     "entry_id": "e-1293",
+     "task": "aitasks#1293",
+     "topic": "aitasks#1037",
+     "position": 2,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "t1159 extends the concern block with round number and review timestamp — a parser-aware change to a format whose fence literals are exact. t1293 adds the affordance behind the 'N line(s) in this block could not be parsed' banner that shows the offending lines, which is the tool needed to tell an over-bound split from a producer typo when the producer has just started emitting a new field, once per round, without supervision. t1293 also settles the picker's contract below 40 columns, and the loop turns the picker into a recurring surface rather than an occasional one.",
+     "expected_outcome": "A raw-block inspection path reachable both beside the banner and in the all-malformed no-rows case, plus a decided and tested layout contract at 30 and 24 columns — so a round-metadata parse regression is visible and attributable rather than a silent row loss.",
+     "why_order_matters": "Today an unparsed line costs one manual re-read. Once rounds are automatic, the same defect repeats every round and the user sees only a count; without the inspection affordance there is no way to attribute it to the new metadata field rather than to the shadow's prose.",
+     "confidence": "medium",
+     "caveats": [
+      "LANDED (archived Done, completed_at 2026-08-05, implemented_with claudecode/opus5, risk_code_health low; commit e2db6e3f6 'Show what a concern block's parse lost, down to 24 columns'). Per t1426's origin section it shipped `ConcernBlockInspectModal`, a scrollable `markup=False` read-only viewer reachable with `u` via `action_inspect_unrecovered`, pushed over the picker so the selection survives underneath.",
+      "It closed the lost-lines half only. t1426 records the measured residue: `_ConcernRow` renders a fixed-height row, so a long PARSED body is silently truncated at every width (a 43-character body shows as 'The picker drops the body' at 40 columns and 'The picker' at 24). A user deciding whether to forward a finding still chooses from a preview they cannot expand. t1426 and the manual verification t1425 are both excluded from this trail by the user, and both are still Ready as of 2026-08-10."
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w2b-loop-inputs",
+   "ordinal": 3,
+   "title": "Build the two things the loop is written to consume (LANDED)",
+   "purpose": "Land the substrate and the signal that t1159's own text delegates to other tasks: a durable per-task concern-rejection store with a producer-side suppression rule (t1427), and an advisory workflow-phase seam that also sharpens the live completion detection (t1420). This wave was qualitatively different from waves 1 and 2, which hardened surfaces the loop merely touches. These two owned scope the loop is explicitly told not to re-implement, so the wave boundary was about avoiding duplicate implementations, not about de-risking a shared file. COMPLETE as of 2026-08-10: t1427's five children and the parent all archived Done by 2026-08-09 12:23 — including t1427_5, the aggregate manual verification, making t1427 the only member of this trail whose acceptance was actually confirmed — and t1420 archived Done 2026-08-10 16:22. Both duplication costs this wave existed to avoid are now permanently avoided rather than merely deferred.",
+   "why_now": "t1427 and t1420 both arrived after this trail was created and both landed in the trail's own topic. Each was placed before t1159 on a preference t1159 itself records: for t1427, 'this loop consumes it rather than re-implementing rejection … t1427's store layout must not be duplicated here'; for t1420, 'if t1420 lands first, consume its phase seam instead of adding a second phase derivation here'. The 2026-08-05 re-weighting added a second argument for t1420 specifically — the loop's critical direction is auto-recheck, whose trigger is 'the followed agent has finished addressing the concerns', and t1420's blind spot 3 put sharpening that detection (`prompt_patterns.py`) inside its scope. That argument proved stronger than written: t1420's live measurement found `AskUserQuestion` was matched by NOTHING, so `awaiting_input` was False for every agent parked at a workflow checkpoint. The sharpening was not an optional nicety attached to a phase feature — it was the precondition for the loop's trigger existing at all.",
+   "consequence_of_delay": "Avoided, and the avoidance is now demonstrable rather than predicted. Taken after t1159, the dismiss arm of the loop's triage would have shipped with nowhere durable to persist to or grown a private store that t1427 then had to reconcile with, and the loop would have derived a second phase inside loop code rather than behind a `lib/` seam the board, monitor and shell can all reach. Both duplicates would have sat in the same files the real implementations targeted. The sharper counterfactual is the trigger: a loop built before t1420 would have keyed 'the agent has finished' off an `awaiting_input` that was False at every workflow checkpoint, and would have appeared simply not to work.",
+   "entries": [
+    {
+     "entry_id": "e-1427",
+     "task": "aitasks#1427",
+     "topic": "aitasks#1159",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "high",
+      "effort": "high",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "This was the strongest ordering claim in the trail among live work, the only one asserted by both task files rather than inferred, and it is now fully discharged. All five children landed: t1427_1 (rejection store helper), t1427_2 (picker tri-state reject action, RejectedStoreModal, ConcernPickResult), t1427_3 (producer-side suppression rule inlined in all four concern producers), t1427_4 (documentation) and t1427_5 (aggregate manual verification), with the parent archived 2026-08-09 12:23. t1159's coordination note says the loop 'consumes it rather than re-implementing rejection', drawing the line as 't1427 owns where per-round concern state lives, this task owns when a round starts and how it is driven' — that store layout, its locking discipline (`registry_lock.sh` + atomic-write RMW) and the picker's dismiss-contract shape (`ConcernPickResult`) are now shipped, documented and verified code that t1159 reads and builds against. t1159's dismiss triage is not optional — it is a first-class acceptance criterion folded in from t1017 — so t1159's plan has a concrete, confirmed contract to consume.",
+     "expected_outcome": "DELIVERED IN FULL: a per-row tri-state in the picker (`☐`/`[bold yellow]☑[/]`/`[red]✗[/]`) replacing `_selected`, with the `a`/`A` bulk shortcuts removed entirely; a rejection store at `.aitask-shadow/<task_id>/rejected.md` mirroring `.aitask-gates/`, git-ignored, written through `lib/registry_lock.sh` plus `ait_atomic_render`; a suppression rule the shadow applies semantically before emitting a block, reporting `Suppressed N previously-rejected concern(s).` and keeping anything it is unsure about (fail-open); a reversible un-reject path via the `R` rejected-store view; `ConcernPickResult(forwarded, rejected, unrejected)` replacing the bare list on modal dismiss; documentation across four surfaces; and a thirteen-item manual verification covering all of it.",
+     "why_order_matters": "The loop's triage arm and the rejection store are the same feature seen from two ends. This risk is retired, not merely mitigated: t1427 shipped first, so t1159's plan reads a real store layout and a real dismiss contract instead of inventing a provisional one that would need migrating. That is a stronger position than any ordering argument in waves 1 and 2, all of which were behaviour-preserving or additive rather than substrate t1159 directly consumes.",
+     "confidence": "high",
+     "caveats": [
+      "FULLY LANDED. Children: t1427_1 (Done 2026-08-05 23:48, risk_code_health medium), t1427_2 (Done 2026-08-06 09:28, risk_code_health medium), t1427_3 (Done 2026-08-07 16:11, risk_code_health low, risk_mitigation_tasks [1460] — excluded, still Ready), t1427_4 (Done 2026-08-09 10:45, risk_code_health low) and t1427_5 (Done 2026-08-09 12:23). None of the newly-landed children declares a risk_mitigation_tasks entry.",
+      "UNIQUE IN THIS TRAIL: t1427_5's manual verification actually ran to terminal states, so t1427 is the only member whose acceptance is confirmed rather than inferred from an archived Done status. Every other landed member in this trail — the four in waves 1 and 2, and t1420 — carries the weaker claim recorded in obs-waves-1-2-landed.",
+      "One further follow-up landed silently: t1464 (Done 2026-08-09 11:48, anchor 1159), spawned from t1427_4's Step 8b review, fixing `aitask_shadow_rejected.sh:61` whose header comment documented the machine format as `REJECTED:<id>|…` while `cmd_list` emits an `r`-prefixed id (`REJECTED:r<id>|…`). Caught by t1427_4's own `keys_match_source` post-phase check, which re-derived the format from the emitter rather than the comment. Relevant to t1159 only if its loop ever consumes the machine-format list; recorded because it is one of the two archived follow-ups no automated check in this trail surfaced (obs-archived-followups-invisible).",
+      "It shares `ConcernPickerModal` and `_ConcernRow` with the excluded t1426 (picker full-body view) — t1427_2's landing means t1426, if ever taken up, must build against the shipped `ConcernPickResult`/`RejectedStoreModal` contract rather than the pre-t1427 modal.",
+      "Independence was stated explicitly on both sides — 'a loop can run without rejection' — so this was a preferred predecessor, not a hard prerequisite, throughout."
+     ]
+    },
+    {
+     "entry_id": "e-1427_4",
+     "task": "aitasks#1427_4",
+     "topic": "aitasks#1159",
+     "position": 2,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Done",
+      "priority": "high",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1427_3"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Documentation for the concern-rejection feature: the website's shadow-agent and TUI how-to/reference pages, plus `aidocs/framework/shadow_agent.md`'s new 'Concern rejection store' section, framed explicitly as producer-side filtering rather than a gate (the doc's own no-gating principle). Recorded as a member only because it is a pinned child of t1427, which this trail's `--scope task` resolution always included while it was active; it never gated t1159's build in either direction.",
+     "expected_outcome": "DELIVERED (Done 2026-08-09 10:45, risk_code_health low, risk_goal_achievement low): four pages updated and re-read for coherence with the landed behaviour, plus a repo-wide sweep for the removed `a`/`A` picker shortcuts. Its 'document current source, not the plan' constraint proved load-bearing — the post-phase `keys_match_source` check re-derived the store's machine format from the emitter and caught a mismatch against the helper's own header comment, which became t1464.",
+     "why_order_matters": "None, in the end. Documentation drifting behind landed code is a user-facing gap, not a build-order risk for t1159 — nothing in t1159's plan reads these pages as a source of truth.",
+     "confidence": "medium",
+     "caveats": [
+      "LANDED 2026-08-10 refresh; had been added as an entry one refresh earlier via the parent-pulls-children mechanic. Now dropped from generation.inputs for the standard reason (obs-landed-members-not-in-inputs).",
+      "Its own warning to document CURRENT SOURCE rather than the plan was heeded and produced a real finding (t1464). This trail did not read the resulting docs or the diff — the claim rests on t1464's origin section."
+     ]
+    },
+    {
+     "entry_id": "e-1427_5",
+     "task": "aitasks#1427_5",
+     "topic": "aitasks#1159",
+     "position": 3,
+     "classification": "optional",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1427_4"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Aggregate manual-verification checklist covering all four implemented t1427 children end to end: store round-trips and archive-time pruning, the picker's reject/un-reject flow in both minimonitor and monitor, the no-task-id refusal notice, live two-round suppression with the 'Suppressed N' report, and the docs build. It verifies t1427's own children, not t1159 — but it is the single most consequential landing in this refresh for the trail's own epistemics, because it is the only place anywhere in this trail where a member's behaviour was confirmed rather than assumed from an archived Done status.",
+     "expected_outcome": "DELIVERED (Done 2026-08-09 12:23): all thirteen checklist items reached terminal states, closing out t1427 with actual confirmation. No carry-over task was created (the parent archived the same minute), and it declares no risk_mitigation_tasks.",
+     "why_order_matters": "None for t1159's build order. Its value is epistemic: it converts t1427's entry from 'archived Done' to 'verified', and it is the standing counterexample to the caveat this trail repeats about every other member.",
+     "confidence": "medium",
+     "caveats": [
+      "LANDED 2026-08-10 refresh; added as an entry one refresh earlier via the parent-pulls-children mechanic. Now dropped from generation.inputs.",
+      "What it verified is t1427_1 through t1427_4, per its `verifies:` list. It says nothing about t1420, t1159, or the four wave-1/wave-2 members."
+     ]
+    },
+    {
+     "entry_id": "e-1420",
+     "task": "aitasks#1420",
+     "topic": "aitasks#1159",
+     "position": 4,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "t1420 built the input the loop needs and nothing else: a phase-derivation seam under `lib/` returning phase (`PLAN`/`IMPLEMENT`/`POSTIMPL`/`UNKNOWN`) plus provenance plus whether the agent appears to be waiting, wired into the shadow's tier-resolution ladder as its middle rung (explicit user wording > detected phase > ask). Two things made it a predecessor rather than a peer, and the second turned out to be understated. First, t1159's coordination note explicitly prefers consuming its seam over adding a second phase derivation. Second, t1420 owned the signals the loop's critical auto-recheck direction rides on — and its pre-phase live measurement discovered that `AskUserQuestion` was matched by no pattern at all, so `awaiting_input` was False for every agent parked at a workflow checkpoint. `claude_askuserquestion` was therefore load-bearing, not the optional sharpening this trail described. A loop built before it would have keyed its 'the agent has finished' trigger off a signal that was never true at the moment it mattered.",
+     "expected_outcome": "DELIVERED IN FULL (all five deliverables): `lib/workflow_phase.py`, stdlib-only beside `gate_ledger.py`, returning a frozen `PhaseSignal` (phase / waiting / source / consulted / recording / detail) over one canonical vocabulary validated by both formatter and parser, with a `|`-delimited wire format sanitized at the write site; two promoted public `gate_ledger` functions plus an AST contract test instead of reaching into private helpers; `aitask_gate.sh workflow-phase` registered at all four sites; `GateSummaryCache` extended rather than re-parsed; phase rendered on full-monitor agent cards, minimonitor list rows and the docked followed-agent panel (whose static contract was deliberately amended); `@aitask_shadow_phase` stamped inside `spawn_shadow` and re-stamped per tick from BOTH TUIs via a shared `refresh_shadow_phase_stamp`; `aitask_shadow_capture.sh --phase` ladder; the shadow skill's phase-driven default on the `explicit > phase > ask` ladder with 3 goldens regenerated; and `shadow_agent.md`'s 'Phase detection (deferred)' section rewritten as a live advisory-only constraint.",
+     "why_order_matters": "Order here was a preference, not a constraint — t1159 states plainly that it must not wait on t1420 — but the preference fired, and what t1159 avoids is now concrete rather than hypothetical: a second phase derivation in loop code, a loop built on detection that could not see a workflow checkpoint at all, and a re-litigation of the argv-versus-pane-option channel question that t1420 settled with a reason (argv freezes at spawn while the shadow skill re-evaluates on every refetch).",
+     "confidence": "medium",
+     "caveats": [
+      "LANDED (archived Done, completed_at 2026-08-10 16:22, implemented_with claudecode/opus5, risk_code_health medium, risk_goal_achievement low). Confidence stays medium as recorded — it describes the strength of the ordering claim at the time, not the outcome.",
+      "THREE DEVIATIONS from its plan, all forced by measurement or review, all of which t1159's planner should read rather than trust the plan body: (1) `prompt_patterns.py` gained TWO patterns, not one — `claude_askuserquestion` was mandatory, not sharpening; (2) `claude_plan_approval` is bottom-anchored on the dialog's footer/option wording, not question-anchored, because `classify_content` matches only the last 6 lines and the ExitPlanMode question renders ~7 lines up; (3) the stale-anchor currency rule is structural, not a distance bound — both a fixed line bound and a 'no intervening prompt marker' rule were shown defeatable in review, and the shipped rule locates the widget's header chip (`☐ <Header>`) and requires the anchor to sit below it.",
+      "TWO defects were caught late and are worth knowing before building on this seam: a helper script aborted before its file write so `SHADOW_PHASE_OPTION` was never defined, and a broad `except Exception` in `refresh_shadow_phase_stamp` turned the resulting `NameError` into a silent `False` — every test stayed green while the feature was dead (the guard is now narrowed to the tmux transport only); and `spawn_shadow` did not stamp at spawn, leaving a window where a shadow read `--phase` before the first tick and missed the checkpoint it was launched for. The second is the same spawn-stamp race class as t1319's, on a sibling pane option.",
+      "NOT VERIFIED: t1475, its manual verification, has not been run. Its checklist covers precisely the claims this entry now rests on — that the docked panel repaints rather than freezing, that the pane option updates after a checkpoint advance, that `--phase` returns `VIA:pane-option` immediately after spawn from BOTH TUIs, and that an agent parked at an AskUserQuestion now reads as awaiting input. Recorded as an observation only (obs-t1475-unverified), by user decision.",
+      "SCOPE LIMIT: live phase detection is Claude-only. Tier A's anchor table is agent-neutral but its currency detection is not — both `awaiting_input` and the current-prompt-block index come from `prompt_patterns.PROMPT_PATTERNS_BY_AGENT`, whose `opencode` list is empty — so an OpenCode pane is permanently ledger-only until t1467 lands. See obs-cross-agent-phase-gap.",
+      "Its follow-on t1474 (archived Done 2026-08-10 18:43) fixed three defects t1420's measurement exposed but deliberately left alone: `claude_proceed` matched no current Claude dialog and was dead, the workspace-trust dialog matched nothing so a blocked agent read as idle, and `strip_ansi` left OSC 8 hyperlinks polluting `compare_value` and idle detection. See obs-prompt-detection-hardened."
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w3-the-loop",
+   "ordinal": 4,
+   "title": "The loop itself (LANDED)",
+   "purpose": "The loop was built and documented in four steps: round metadata, the controller, the spin-off choice in the picker, and the docs.",
+   "entries": [
+    {
+     "entry_id": "e-1159_1",
+     "task": "aitasks#1159_1",
+     "topic": "aitasks#1159",
+     "position": 1,
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-11. Added round metadata to the shadow concern block -- grammar, parser accessor, producer wording, the auto-offer dedup lift and picker display. This is the piece the previous refresh named as the concrete cost of delay: without round metadata the auto-offer dedup suppressed a round-2 review whose concerns matched round 1, which would have made the loop's second round invisible.",
+     "expected_outcome": "ACHIEVED. The per-round suppression key-space t1427 was designed around (t1159's round number) is now actually populated, closing the gap between t1427's shipped rejection store and its intended consumer.",
+     "why_order_matters": "First child, and correctly so: the loop in t1159_2 sends 'recheck round N', which is meaningless if the block cannot record N.",
+     "confidence": "high",
+     "caveats": []
+    },
+    {
+     "entry_id": "e-1159_2",
+     "task": "aitasks#1159_2",
+     "topic": "aitasks#1159",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "high",
+      "effort": "high",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1159_1"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-12, and the critical seam of the whole trail: a pure state-machine module plus minimonitor wiring that, when armed, sends 'refetch and recheck round N' into the SHADOW pane once the followed agent settles at a prompt after new output. This is the followed-agent-to-shadow direction the 2026-08-05 user clarification named as the critical path, built exactly as the re-weighting asked and leaving concern forwarding as today's confirmed pick-and-paste.",
+     "expected_outcome": "ACHIEVED, and then some -- but at a cost the trail should record. The implementation went through seven adversarial review rounds (2 at plan time, 5 post-implementation), which is what spawned both t1159_7 (the refactor) and t1503 (make non-convergence visible). The loop works; the process of getting there is itself now a documented finding.",
+     "why_order_matters": "The wave's centre. Everything in waves 5, 6 and 7 exists because this landed and is running.",
+     "confidence": "high",
+     "caveats": [
+      "Its own review history is the origin of two open members (t1159_7, t1503) and one excluded upstream defect (t1502) -- an unusually high follow-up yield for a single child, and the reason wave 5 exists."
+     ]
+    },
+    {
+     "entry_id": "e-1159_3",
+     "task": "aitasks#1159_3",
+     "topic": "aitasks#1159",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-13. Added the 'spin off as separate task' triage arm to the concern picker: a fourth per-row state that, on confirm, creates a draft aitask per spun-off concern via `aitask_create.sh --batch`. Closes the folded-t1017 steerability requirement that came into t1159 at fold time.",
+     "expected_outcome": "ACHIEVED. It also created the surface t1506 now wants to make useful -- the decision of whether to park a concern as a follow-up exists, but the signal that would inform it (the terminal free-text disposition) is not yet surfaced at the decision point.",
+     "why_order_matters": "After t1159_2 because the triage arm acts on concerns the loop produces; before t1159_4 so the docs sweep documents a complete picker.",
+     "confidence": "high",
+     "caveats": []
+    },
+    {
+     "entry_id": "e-1159_4",
+     "task": "aitasks#1159_4",
+     "topic": "aitasks#1159",
+     "position": 4,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1159_2",
+       "aitasks#1159_3"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-16. The documentation and integration sweep for everything the first three children shipped: the review-loop section of aidocs/framework/shadow_agent.md carrying the controller states and the full safety contract, the concern round-header cross-links, and the minimonitor website pages for the L and t keys. It was IN FLIGHT at v5. It declares risk_mitigation_tasks: [1535] -- the re-sweep of that same prose once t1159_6 and t1159_7 move the surfaces it pinned -- which is now a member in wave 10.",
+     "expected_outcome": "The loop, the triage arm and the round metadata documented in `aidocs/framework/shadow_agent.md` and `aidocs/framework/monitor_idle_and_prompt_detection.md`, with the integration points named rather than left to be re-derived from review_loop.py.",
+     "why_order_matters": "Now, and in parallel with t1159_7: it is Implementing, it blocks t1159_5, and every cross-agent member in wave 6 edits the files it documents -- the longer it waits, the more it has to describe retroactively.",
+     "confidence": "high",
+     "caveats": [
+      "It is one of the two edges into t1159_5, so a stall here stalls the aggregate verification and, through it, t1159_6 and the whole of wave 7."
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w5-loop-verification-debt",
+   "ordinal": 5,
+   "title": "First live check and its fix (LANDED)",
+   "purpose": "The first live check found that the staleness banner never appeared, and the fix landed. The follow-up check t1564 is merged into t1159_5.",
+   "entries": [
+    {
+     "entry_id": "e-1498",
+     "task": "aitasks#1498",
+     "topic": "aitasks#1159",
+     "position": 1,
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-12. The live positive control for the round mechanism: confirm in a real multi-pane session that a recheck round re-emits a concern block, and that before it does the picker reports the previous round as stale rather than current. A risk-mitigation follow-up, and the first thing in this topic to test the loop rather than its parts.",
+     "expected_outcome": "ACHIEVED for the picker half; the `#mini-shadow-stale` half FAILED and became t1499. That split is the wave's whole justification -- a positive control that passes everywhere is not evidence, and this one did its job by failing in exactly one place.",
+     "why_order_matters": "Landed before the fix it produced, by construction.",
+     "confidence": "high",
+     "caveats": []
+    },
+    {
+     "entry_id": "e-1499",
+     "task": "aitasks#1499",
+     "topic": "aitasks#1159",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "high",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1498"
+      ],
+      "gates_pending": [],
+      "followup_kind": "verification_failure"
+     },
+     "rationale": "LANDED 2026-08-18. Repaired the minimonitor surface that was dead in production: #mini-shadow-stale and #mini-session-bar never rendered in any state, because MiniMonitorApp.compose yielded three widgets all docked to the same edge and only the last in DOM order (#mini-own-agent) was composited. This was v5's headline pick. It declares no risk_mitigation_tasks, but the incoming sweep found t1564 verifying it.",
+     "expected_outcome": "Both hidden widgets rendering, with the compositor dump as the regression anchor rather than a state-machine assertion -- the state machine was already correct and would have kept passing.",
+     "why_order_matters": "First open item in the trail. High priority, low effort, and a precondition for two later members (t1159_6, t1503) that both add surfaces to the same edge. Nothing else in the trail has that combination.",
+     "confidence": "high",
+     "caveats": [
+      "Explicitly NOT a t1493 regression: t1493 added a new signal to an already-dead surface. The overlap dates from whenever `#mini-own-agent` became the third `dock: top` sibling (the t1382/t1383 followed-agent panel), so the fix must not be scoped as 'revert t1493'.",
+      "The correct assertion is on the LOSER of the dock contest, not on the survivor -- a test that checks `#mini-own-agent` renders would have passed throughout the defect's entire lifetime."
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w6-cross-agent-arming",
+   "ordinal": 6,
+   "title": "Codex and OpenCode support, on both sides (LANDED)",
+   "purpose": "The loop works with Claude, Codex and OpenCode as followed agent and as shadow. The open follow-ups moved: t1529 and t1541 are merged into t1159_5, t1542 into t1524, and t1524 and t1531 are in later waves.",
+   "entries": [
+    {
+     "entry_id": "e-1467",
+     "task": "aitasks#1467",
+     "topic": "aitasks#1159",
+     "position": 1,
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-13. Extended the advisory workflow-phase signal after t1420 so native Codex and OpenCode prompts have phase-aware detection comparable to Claude, by inventorying real current prompt surfaces and adding narrowly scoped ordered patterns only where wording is distinctive. This DISCHARGES obs-cross-agent-phase-gap, which the previous two refreshes carried as a live constraint on t1159's design.",
+     "expected_outcome": "ACHIEVED. Phase detection is no longer Claude-only, which is what makes the rest of this wave coherent rather than speculative.",
+     "why_order_matters": "Before everything else here: arming a loop for an agent whose prompts cannot be phase-classified would have had nothing to trigger on.",
+     "confidence": "high",
+     "caveats": []
+    },
+    {
+     "entry_id": "e-1509",
+     "task": "aitasks#1509",
+     "topic": "aitasks#1159",
+     "position": 2,
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-14. Extended the auto-recheck loop's shadow-readiness detection beyond Claude so the loop can arm when the SHADOW pane runs Codex -- generalizing `SHADOW_READY_DETECTORS` (previously `{'claude': _claude_ready}`) and lifting minimonitor's refusal to arm on a non-Claude shadow.",
+     "expected_outcome": "ACHIEVED for arming, NOT for delivery. Its manual verification (t1523) passed the arming items and failed the delivery one, producing t1525. It also spawned t1524 as a Step-8d risk mitigation.",
+     "why_order_matters": "The generic seam had to exist before any second agent could be added; t1520 is its sibling for OpenCode.",
+     "confidence": "high",
+     "caveats": [
+      "Its patterns are pinned to codex-cli 0.146.0, with 0.147.0 already advertised at capture time -- the durability problem t1524 addresses."
+     ]
+    },
+    {
+     "entry_id": "e-1523",
+     "task": "aitasks#1523",
+     "topic": "aitasks#1159",
+     "position": 3,
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-16. The manual verification of the Codex shadow recheck loop, and the reason this wave is ordered the way it is: it is the only thing that looked at the loop end to end on a non-Claude shadow, and it found the delivery defect that every unit test passed.",
+     "expected_outcome": "ACHIEVED as a verification: item 4 failed and produced t1525 with a measured, reproducible characterization rather than a symptom report.",
+     "why_order_matters": "Before the fix it produced and before the two lane extensions that would have inherited the defect.",
+     "confidence": "high",
+     "caveats": []
+    },
+    {
+     "entry_id": "e-1525",
+     "task": "aitasks#1525",
+     "topic": "aitasks#1159",
+     "position": 4,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1509"
+      ],
+      "gates_pending": [],
+      "followup_kind": "verification_failure"
+     },
+     "rationale": "LANDED 2026-08-16. Fixed the delivery defect t1523 measured: _deliver_recheck issued its two send_keys calls with no delay and Codex swallowed the Enter that arrived in the same input burst as the literal text, so the loop believed it had fired a round that never reached the shadow. Characterized as a flip table against live codex-cli panes on an isolated tmux socket through the real TmuxMonitor.send_keys gateway. It declares risk_mitigation_tasks: [1531] for the residual it shipped with.",
+     "expected_outcome": "The recheck prompt actually submitted on a Codex shadow, with the delay (or whatever mechanism is chosen) justified by the measured table rather than picked by feel -- and a regression anchor that would fail at 0s.",
+     "why_order_matters": "First open item in this wave. Both t1520 and t1518 extend the same delivery primitive to further lanes; fixing it once here is strictly cheaper than fixing it three times, and shipping either extension first would propagate a known-broken primitive.",
+     "confidence": "high",
+     "caveats": [
+      "A timing-derived fix needs the right instrument: the flip table bounds the behaviour of one CLI version on one machine, so the fix should not encode 0.25s as a magic constant without saying what it is a proxy for.",
+      "It is Implementing as of this refresh, and its working tree touches `review_loop.py` and `prompt_patterns.py` -- the same files t1520 (also Implementing) and t1518 edit. Two in-flight members on one surface is the only shared-surface collision live in this trail."
+     ]
+    },
+    {
+     "entry_id": "e-1530",
+     "task": "aitasks#1530",
+     "topic": "aitasks#1159",
+     "position": 5,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "depends": [
+       "aitasks#1525"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-16. The manual verification of t1525 (verifies: [1525]). It is the reason the belt-and-braces sweep exists and the single clearest justification for running it at deep depth: it was already ARCHIVED, so the drift scan -- which enumerates active tasks only -- could never have surfaced it, and t1525 does not record who verifies it, so re-reading the landed member could not have found it either. Only the incoming verifies: sweep did.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-sweep-incoming",
+      "ev-t1530",
+      "ev-anchor-sweep"
+     ]
+    },
+    {
+     "entry_id": "e-1520",
+     "task": "aitasks#1520",
+     "topic": "aitasks#1159",
+     "position": 6,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "high",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-16 13:03 -- while this very refresh was being authored, which is why the pre-write validation caught it as drift rather than the opening analysis. Added an `opencode` entry to `SHADOW_READY_DETECTORS` / `SHADOW_STATE_DETECTORS`, the second consumer of the generic seam t1509 shipped, so the loop can arm when the SHADOW pane runs OpenCode.",
+     "expected_outcome": "ACHIEVED for arming. Its manual verification (t1529) has NOT run, so this is precisely the state t1509 was in before t1523 ran and found the delivery defect -- arming confirmed, delivery unproven.",
+     "why_order_matters": "Landed ahead of t1525 rather than after it, inverting this trail's advice. That advice is not retroactively wrong and it is not moot: t1529's checklist is where it now applies, because an arming verification that passes over a delivery primitive known not to submit is the false pass t1523 already caught once on the Codex lane.",
+     "confidence": "high",
+     "caveats": [
+      "It landed concurrently with this refresh, so nothing here was verified against its shipped code -- only against its task file and the fact of its archival."
+     ]
+    },
+    {
+     "entry_id": "e-1518",
+     "task": "aitasks#1518",
+     "topic": "aitasks#1159",
+     "position": 7,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "unknown",
+      "depends": [
+       "aitasks#1509"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-17. Closed the FOLLOWED half of cross-agent loop support: widened REVIEW_LOOP_AGENTS per agent behind live evidence and added NATIVE_DIALOG_BOUNDARIES rows so work classification does not degrade to UNKNOWN when Codex or OpenCode sits at a native dialog. With t1509, t1520 and t1525 landed, this completed the arming chain on both sides -- the goal this wave was formed to reach. It also deliberately did NOT close the same gap for Claude, listing three Claude kinds in DELIBERATELY_UNANCHORED_KINDS, which is what spawned the whole of wave 7. It declares risk_mitigation_tasks: [1542].",
+     "expected_outcome": "A Codex- or OpenCode-followed pane able to arm the loop, with the widening justified per agent by captured evidence rather than by symmetry with Claude.",
+     "why_order_matters": "After both shadow-side entries. The followed side is where the settle-detection lives, so it inherits every prompt-detection weakness the shadow side has already surfaced -- including t1522's.",
+     "confidence": "high",
+     "caveats": [
+      "Its `NATIVE_DIALOG_BOUNDARIES` work overlaps t1522's surface (`PROMPT_PATTERNS_BY_AGENT` for codex); whichever lands second should re-check the other's rows rather than assume they compose."
+     ]
+    },
+    {
+     "entry_id": "e-1522",
+     "task": "aitasks#1522",
+     "topic": "aitasks#1159",
+     "position": 8,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "low",
+      "boardcol": "unknown",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "LANDED since the last version. A Codex pane stopped at the update prompt is now flagged as waiting for the user. Its sibling, the Codex hooks dialog, is t2653, outside this trail.",
+     "expected_outcome": "A narrowly scoped codex pattern for the update prompt, plus the generic lesson recorded: a startup-time prompt is a distinct class from an in-conversation one and neither implies the other.",
+     "why_order_matters": "Alongside t1518 rather than strictly before it -- both edit the codex detection rows, and doing them in one pass avoids the whichever-lands-second re-check that this wave already owes twice.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-anchor-sweep"
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w-claude-dialog-detection",
+   "ordinal": 7,
+   "title": "Recognising Claude's own dialogs (LANDED, one bug open)",
+   "purpose": "Claude's permission dialogs are recognised, so the loop also fires for Claude. t1556 is merged into t1159_5. The trust dialog (t1554) is still missed and opens the next wave.",
+   "entries": [
+    {
+     "entry_id": "e-1474",
+     "task": "aitasks#1474",
+     "topic": "aitasks#1159",
+     "position": 1,
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Done",
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-10. Repaired stale Claude prompt patterns in the same detection layer the loop's settle trigger reads. The earliest member of this cluster and the first sign of the rot cadence the rest of the wave documents.",
+     "confidence": "medium",
+     "evidence_refs": [
+      "ev-t1474",
+      "ev-anchor-sweep"
+     ]
+    },
+    {
+     "entry_id": "e-1540",
+     "task": "aitasks#1540",
+     "topic": "aitasks#1159",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-17, spawned from t1518's Step 8b review, and the task that gives this wave its name. claude_help_bar, claude_proceed and claude_trust_folder had no measured boundary, so review_loop.py listed them in DELIBERATELY_UNANCHORED_KINDS and a Claude pane at a tool-permission dialog classified UNKNOWN -- the loop silently never fired. It was found because t1518's completeness guard forced every armed agent kind to either resolve to a boundary or be listed with a written reason.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-t1540",
+      "ev-t1518",
+      "ev-anchor-sweep"
+     ]
+    },
+    {
+     "entry_id": "e-1557",
+     "task": "aitasks#1557",
+     "topic": "aitasks#1159",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-18, identified during t1540's post-implementation review. claude_proceed matched 'Do you want to proceed?' anywhere on a line; because Claude renders option 1 as editable, a user typing that phrase into the amend box put a second copy inside the detection window, the reported kind flipped mid-dialog, and classify_followed_change returned WORK on the prev_kind != curr_kind short-circuit -- firing a spurious recheck round while the user was mid-edit. The kind flip was the sole cause.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-t1557",
+      "ev-t1540"
+     ]
+    },
+    {
+     "entry_id": "e-1562",
+     "task": "aitasks#1562",
+     "topic": "aitasks#1159",
+     "position": 4,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-18. The manual verification of t1557, and the one link in this cluster that did get its live evidence promptly.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-t1562"
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w-loop-self-stability",
+   "ordinal": 8,
+   "title": "Stop the loop turning itself off, and show more (LANDED)",
+   "purpose": "The loop holds instead of turning itself off, and says why. Since then rows show concern counts, and the loop asks for a cheaper triage by itself. t1618 is merged into t1159_5.",
+   "entries": [
+    {
+     "entry_id": "e-1606",
+     "task": "aitasks#1606",
+     "topic": "aitasks#1159",
+     "position": 1,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "gates_pending": []
+     },
+     "rationale": "LANDED 2026-08-26, and the single most consequential change to the loop since v5 was authored -- yet it was never a trail member, so four consecutive refreshes described a controller that no longer matched the code. Reported live on 2026-08-25: the loop auto-disarmed almost immediately after arming, non-deterministically, and re-arming usually worked. Its first deliverable was deliberately diagnostic rather than behavioural, on the stated grounds that every hypothesis was unfalsifiable in production because the cause was recorded nowhere and the toast faded.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-t1606",
+      "ev-anchor-sweep",
+      "ev-t1618"
+     ]
+    },
+    {
+     "entry_id": "e-2526",
+     "task": "aitasks#2526",
+     "topic": "aitasks#1159",
+     "position": 2,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "LANDED 2026-12-14. Minimonitor rows show how many concerns are open for every other agent, with a colour for freshness. t1159_6 reuses it for your own agent.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-t2526"
+     ]
+    },
+    {
+     "entry_id": "e-2651",
+     "task": "aitasks#2651",
+     "topic": "aitasks#1159",
+     "position": 3,
+     "classification": "core",
+     "snapshot": {
+      "status": "Done",
+      "priority": "medium",
+      "effort": "medium"
+     },
+     "rationale": "LANDED 2026-12-28. The armed loop sends `>ct` by itself after a costly review. It also made the method that t1159_7 refactors longer.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-t2651"
+     ]
+    }
+   ]
+  },
+  {
+   "wave_id": "w-visible-now",
+   "title": "What you notice every day",
+   "purpose": "Fix the one live bug, then show the loop and the concerns for your own agent.",
+   "why_now": "Both are user-visible, confirmed by the user on 2026-12-29, and wait for nothing.",
+   "entries": [
+    {
+     "entry_id": "e-1554",
+     "task": "aitasks#1554",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium-high",
+      "effort": "low",
+      "followup_kind": "upstream_defect",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Claude's trust dialog still reads as idle in both monitors on Claude 2.1.354. One cause is left: the dialog is drawn at the top of the pane. An existing pattern option made a real capture detect correctly in a scratch run.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1554"
+     ],
+     "topic": "aitasks#1159",
+     "position": 1
+    },
+    {
+     "entry_id": "e-1159_6",
+     "task": "aitasks#1159_6",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Other agents' rows show concern count, freshness and loop state; the card of the followed agent shows none of it, and round and time are missing. The parts to reuse landed with t2526 and t2602. The dependency on t1159_5 was only the automatic sibling order and is gone.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1159_6"
+     ],
+     "topic": "aitasks#1159",
+     "why_order_matters": "It comes before the refactor because it is what the user sees. Its display code sits mostly outside the method that t1159_7 splits.",
+     "position": 2
+    }
+   ],
+   "consequence_of_delay": "A Claude agent stopped at the trust question keeps looking idle, and you cannot see on the card of your own agent whether the loop is on.",
+   "ordinal": 9
+  },
+  {
+   "wave_id": "w-refactor-and-verify",
+   "title": "Clean up the loop, then check it live",
+   "purpose": "Split the loop's main method, run the one merged live checklist on the result, and close t1159.",
+   "why_now": "t1159_7 is the only task here that others wait for: t1159_5 and t1524 depend on it.",
+   "entries": [
+    {
+     "entry_id": "e-1159_7",
+     "task": "aitasks#1159_7",
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "followup_kind": "review_finding",
+      "depends": [
+       "aitasks#1159_2"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "`_service_review_loop` is 285 lines long and still keeps its baseline in a positional tuple. The behaviour is held by several hundred tests, which must stay green unchanged.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1159_7"
+     ],
+     "topic": "aitasks#1159",
+     "why_order_matters": "t1159_5 would otherwise check code that is about to be restructured, and t1524 would add its signal to the old method.",
+     "position": 1
+    },
+    {
+     "entry_id": "e-1159_5",
+     "task": "aitasks#1159_5",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium-low",
+      "effort": "medium",
+      "followup_kind": "manual_verification",
+      "depends": [
+       "aitasks#1159_4",
+       "aitasks#1159_7",
+       "aitasks#1518"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "One list of 16 live checks. It replaces 61 items from six tasks: t1529, t1541, t1556, t1564 and t1618 are merged into it. It also covers the automatic triage (t2651), which nobody has tried with live agents.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1159_5"
+     ],
+     "topic": "aitasks#1159",
+     "why_order_matters": "It depends on t1159_7. It stands before equal-priority work because it checks what already shipped.",
+     "position": 2
+    },
+    {
+     "entry_id": "e-1159",
+     "task": "aitasks#1159",
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "high",
+      "effort": "high",
+      "boardcol": "now",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "The parent has no work of its own left. It closes when t1159_5, t1159_6 and t1159_7 are done.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-children"
+     ],
+     "topic": "aitasks#1159",
+     "position": 3
+    }
+   ],
+   "consequence_of_delay": "t2651 and t2602 already added to the same method. Each further change makes the refactor larger.",
+   "ordinal": 10
+  },
+  {
+   "wave_id": "w7-visibility-and-course-correction",
+   "title": "Smaller gaps in what is shown",
+   "purpose": "Make the badge in `ait monitor` honest, separate follow-up concerns in the picker, and say why an armed loop never fires.",
+   "why_now": "Useful, but each has a workaround today. All three were confirmed at medium-low.",
+   "entries": [
+    {
+     "entry_id": "e-1448",
+     "task": "aitasks#1448",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium-low",
+      "effort": "medium",
+      "depends": [
+       "aitasks#1420"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Minimonitor is done. `ait monitor` still shows the badge until the picker is opened, although the fresh or stale verdict is already published for every agent. It no longer waits for t1159.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1448"
+     ],
+     "topic": "aitasks#1159",
+     "position": 1
+    },
+    {
+     "entry_id": "e-1506",
+     "task": "aitasks#1506",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium-low",
+      "effort": "medium",
+      "followup_kind": "review_finding",
+      "depends": [
+       "aitasks#1159_3"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Every review labels its concerns now. The picker still shows `blocking` and `follow-up` ones alike, so it is hard to see what can be spun off.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1506"
+     ],
+     "topic": "aitasks#1159",
+     "position": 2
+    },
+    {
+     "entry_id": "e-1524",
+     "task": "aitasks#1524",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium-low",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation",
+      "depends": [
+       "aitasks#1159_7"
+      ],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "An armed loop can still wait forever without saying why: the shadow never reads as ready, or a dialog of the followed agent is no longer recognised (t1542, merged in).",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-t1524"
+     ],
+     "topic": "aitasks#1159",
+     "why_order_matters": "It depends on t1159_7, so that the signal is built on the refactored loop.",
+     "position": 3
+    }
+   ],
+   "ordinal": 11
+  },
+  {
+   "wave_id": "w4-stale-instance-drift",
+   "title": "Only if needed",
+   "purpose": "Two tasks that nothing here waits for.",
+   "why_now": "Not now. They are listed so that nobody has to rediscover them.",
+   "entries": [
+    {
+     "entry_id": "e-1531",
+     "task": "aitasks#1531",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "medium",
+      "followup_kind": "risk_mitigation",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "A safer way to type into the shadow. The loop already checks the text before Enter and retries; the log shows one failed submit, from October.",
+     "confidence": "high",
+     "evidence_refs": [
+      "ev-snapshot",
+      "ev-looplog"
+     ],
+     "topic": "aitasks#1159",
+     "position": 1
+    },
+    {
+     "entry_id": "e-1116",
+     "task": "aitasks#1116",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Postponed",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "A minimonitor that still runs old code can misread a pane. Postponed, and kept only for its link to the loop.",
+     "confidence": "medium",
+     "evidence_refs": [
+      "ev-snapshot"
+     ],
+     "topic": "aitasks#1159",
+     "position": 2
+    }
+   ],
+   "ordinal": 12
+  }
+ ],
+ "relations": [
+  {
+   "from": "aitasks#1159_1",
+   "to": "aitasks#1159_2",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1159_2"
+  },
+  {
+   "from": "aitasks#1159_2",
+   "to": "aitasks#1159_7",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1159_7 -- its only edge, and it is satisfied"
+  },
+  {
+   "from": "aitasks#1159_4",
+   "to": "aitasks#1159_5",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1159_5; satisfied 2026-08-16"
+  },
+  {
+   "from": "aitasks#1159_7",
+   "to": "aitasks#1159_5",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1159_5 -- the ONLY unsatisfied edge left"
+  },
+  {
+   "from": "aitasks#1518",
+   "to": "aitasks#1159_5",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1159_5; satisfied 2026-08-17"
+  },
+  {
+   "from": "aitasks#1159_3",
+   "to": "aitasks#1506",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1506; satisfied"
+  },
+  {
+   "from": "aitasks#1420",
+   "to": "aitasks#1448",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1448; satisfied"
+  },
+  {
+   "from": "aitasks#1509",
+   "to": "aitasks#1525",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1525; satisfied"
+  },
+  {
+   "from": "aitasks#1525",
+   "to": "aitasks#1530",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1530; satisfied"
+  },
+  {
+   "from": "aitasks#1498",
+   "to": "aitasks#1499",
+   "type": "hard_depends",
+   "provenance": "fact",
+   "note": "recorded depends of t1499; satisfied"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1159_4",
+   "type": "verifies",
+   "provenance": "fact",
+   "note": "recorded verifies of t1159_5"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1518",
+   "type": "verifies",
+   "provenance": "fact",
+   "note": "recorded verifies of t1159_5"
+  },
+  {
+   "from": "aitasks#1530",
+   "to": "aitasks#1525",
+   "type": "verifies",
+   "provenance": "fact",
+   "note": "recorded verifies; ARCHIVED, so only the incoming sweep could find it"
+  },
+  {
+   "from": "aitasks#1523",
+   "to": "aitasks#1509",
+   "type": "verifies",
+   "provenance": "fact",
+   "note": "recorded verifies"
+  },
+  {
+   "from": "aitasks#1562",
+   "to": "aitasks#1557",
+   "type": "verifies",
+   "provenance": "fact",
+   "note": "recorded verifies"
+  },
+  {
+   "from": "aitasks#1159_7",
+   "to": "aitasks#1524",
+   "type": "hard_depends",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1159_1",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1159_2",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1159_3",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1520",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1540",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1499",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#1606",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_5",
+   "to": "aitasks#2651",
+   "type": "verifies",
+   "provenance": "fact"
+  },
+  {
+   "from": "aitasks#1159_6",
+   "to": "aitasks#1159_7",
+   "type": "advisory_precedes",
+   "provenance": "advisory"
+  }
+ ],
+ "observations": [
+  {
+   "observation_id": "obs-landed-cluster-invisible",
+   "kind": "stale_premise",
+   "statement": "ELEVEN archived tasks carrying anchor 1159 were recorded nowhere in the trail at the August refresh -- not as entries, not as exclusions: t1474, t1530, t1532, t1540, t1557, t1562, t1606, t1616, t1624, t1627 and t1631. The cause is structural, not an authoring slip: the drift helper's new_related_task scan enumerates ACTIVE tasks only, so any task that is created and archived between two refreshes is invisible to every automated check this trail runs. Four consecutive refreshes therefore described a review loop that had materially changed underneath them. Only the archived-tree anchor sweep -- which v5 itself prescribed in refresh_recommended_because and which lite depth skips -- surfaces them.",
+   "evidence_refs": [
+    "ev-anchor-sweep",
+    "ev-drift",
+    "ev-t1606",
+    "ev-t1530"
+   ],
+   "affects": [
+    "aitasks#1159",
+    "aitasks#1159_7"
+   ]
+  },
+  {
+   "observation_id": "obs-anchor-is-provenance-not-topic",
+   "kind": "other",
+   "statement": "The anchor 1159 group has stopped being a topic and become a provenance chain. t1616 was spawned from t1606's Step 8b review and states in its own text that both its defects were hit while working in a task worktree and neither is in the review-loop code t1606 changed; it carries labels [worktree, git, testing]. Its own follow-ups t1624, t1627, t1631 and t1625 inherited the anchor in turn. Four landed and one active task in this group therefore have no shadow or review-loop surface at all. Consequence for this trail: scope.topics drives a topic-wide new-task scan, so drift over-reports, and any future refresh must judge membership by subject rather than by anchor.",
+   "evidence_refs": [
+    "ev-anchor-sweep",
+    "ev-t1616",
+    "ev-t1625"
+   ],
+   "affects": [
+    "aitasks#1159"
+   ]
+  },
+  {
+   "observation_id": "obs-live-checks-always-fail",
+   "kind": "baseline_risk",
+   "statement": "Up to August every live check in this topic found something the test suite had missed. Two of them became fix tasks: t1499 and t1525. Expect t1159_5 to find something too, above all in the automatic triage, which has never run with live agents.",
+   "evidence_refs": [
+    "ev-t1530",
+    "ev-t2651",
+    "ev-t1159_5"
+   ],
+   "affects": [
+    "aitasks#1159_5"
+   ]
+  },
+  {
+   "observation_id": "obs-detection-literals-rot-on-vendor-cadence",
+   "kind": "external_dependency",
+   "statement": "The texts that recognise an agent's dialogs break when the agent's CLI changes: t1474, t1540 and t1557 in August, t2564 for Claude 2.1.348, and t1554, which is still open on 2.1.354. The loop then stops firing and does not say why. t1524 would show it.",
+   "evidence_refs": [
+    "ev-t1474",
+    "ev-t1540",
+    "ev-t1557",
+    "ev-t1554",
+    "ev-t2564"
+   ],
+   "affects": [
+    "aitasks#1554",
+    "aitasks#1524"
+   ]
+  },
+  {
+   "observation_id": "obs-archived-followup-backstop-paid-off",
+   "kind": "other",
+   "statement": "At the August refresh, the sweep for incoming `verifies:` links found t1530, which was already archived and which no other check could see. The sweep was repeated for this version and found nothing new.",
+   "evidence_refs": [
+    "ev-sweep-incoming",
+    "ev-t1530",
+    "ev-sweep-outgoing"
+   ],
+   "affects": [
+    "aitasks#1525",
+    "aitasks#1518",
+    "aitasks#1499"
+   ]
+  },
+  {
+   "observation_id": "obs-single-member-topic",
+   "kind": "other",
+   "statement": "Carried forward and still true. scope.topics lists only aitasks#1159, so the topic-wide new-task scan runs against that root alone. The landed members' canonical roots -- aitasks#1037 (t1293, t1294), aitasks#1111 (t1289) and aitasks#1307 (t1319) -- stay out of scope.topics deliberately: listing three large unrelated topics would drown the signal. The accepted cost is that a new task anchored to one of those roots is invisible to drift. obs-landed-cluster-invisible now records a second, structurally different blind spot in the same scan, and obs-anchor-is-provenance-not-topic a third.",
+   "evidence_refs": [
+    "ev-drift",
+    "ev-anchor-sweep"
+   ],
+   "affects": [
+    "aitasks#1159"
+   ]
+  },
+  {
+   "observation_id": "obs-loop-use-is-narrow",
+   "kind": "other",
+   "statement": "The loop log (30 holds and stops) only shows Claude followed by a Codex shadow. Successful sends are not logged, so other pairs cannot be ruled out. This is why the OpenCode check in t1159_5 may be skipped.",
+   "evidence_refs": [
+    "ev-looplog"
+   ],
+   "affects": [
+    "aitasks#1159_5",
+    "aitasks#1531"
+   ]
+  },
+  {
+   "observation_id": "obs-inflight-minimonitor",
+   "kind": "shared_surface_collision",
+   "statement": "t1697, t2431 and t2398 are marked Implementing, and their plans or descriptions name `minimonitor_app.py` or `monitor_shared.py`, which t1159_6, t1159_7 and t1524 also edit. Check them before starting one of these.",
+   "evidence_refs": [
+    "ev-snapshot-inflight"
+   ],
+   "affects": [
+    "aitasks#1159_6",
+    "aitasks#1159_7",
+    "aitasks#1524"
+   ]
+  }
+ ],
+ "exclusions": [
+  {
+   "task": "aitasks#1425",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. Manual verification of t1293 (issue_type manual_verification, depends [1293], verifies [1293], still Ready as of 2026-08-10). Its nine-item checklist is precisely wave 2's claim made testable: the '[u] inspect' banner rendering with brackets intact, the all-malformed direct-raw-view path in both minimonitor and the full monitor, the picker's 30- and 24-column contract including live re-application on resize, and that a normal block still forwards its Disposition trailers. Offered as a member and declined. Not blocking — t1159 can be planned against what t1293 shipped — but until it runs, wave 2's 'diagnosable when nobody is watching' guarantee is asserted rather than confirmed."
+  },
+  {
+   "task": "aitasks#1426",
+   "reason_code": "already_landed",
+   "reason": "Archived since the last version. It let the picker show long concern texts in full."
+  },
+  {
+   "task": "aitasks#1411",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. Step 8d risk-mitigation follow-up of t1319 (still Ready, low effort, anchor 1307): closes the same transcribed-pane-id hazard on the learner-spawn path (`aitask_shadow_spawn_learner.py`) that t1319 closed on the capture path, and notes the asymmetry that the spawner creates an agent rather than reading a pane. Offered as a member and declined — the learner path is not the loop's path. Whoever takes it should reuse `shadow_self_target()`'s four-state classification rather than reinventing it."
+  },
+  {
+   "task": "aitasks#1477",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. verify_trust_dialog_live (Ready, manual_verification, depends [1474], verifies [1474], followup_kind risk_mitigation, created 2026-08-10 18:42): the risk-mitigation follow-up of t1474, confirming that `claude_trust_folder` fires against a real first-run workspace-trust dialog — which cannot be reproduced in an implementing session, so the pattern shipped unverified against the real widget, and its regex was additionally tightened (line anchor, `❯`-only marker, paired adjacent cancel label) in a way that trades away tolerance. Offered and excluded: the workspace-trust dialog appears only on first run in an untrusted folder and never during a review loop, so it is off t1159's critical path. Note it is the ONLY part of t1474 left unconfirmed — the two changes that do matter to the loop, the dead-`claude_proceed` retirement and the OSC strip, are not what t1477 verifies."
+  },
+  {
+   "task": "aitasks#1118",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. Mobile shadow-agent driving over applink, with children t1118_1 through t1118_5 (all still active). t1118_4 adds the `shadow_concerns` RPC and a `send_keys` paste mode — a second consumer of concern forwarding over a different transport. Offered as a scope expansion at creation and declined; re-confirmed since. The 2026-08-05 re-weighting lowers the urgency of the overlap, since forwarding is now the explicitly non-critical direction, but whichever lands second should still re-check the other's assumptions about how a concern payload reaches a pane. Note t1420 touched the applink wire indirectly: `awaiting_input_kind` reaches `applink/pusher.py:420-421`, and both t1420 and t1474 changed the values that field can take."
+  },
+  {
+   "task": "aitasks#1347",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. Concern-signature reflow soak (still Ready; its dependency t1216_3 is archived, so it is unblocked). It verifies existing concern-signature behaviour under reflow rather than gating t1159, though t1159's round metadata changes what a signature covers — worth reconsidering at t1159's planning time."
+  },
+  {
+   "task": "aitasks#1288",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. Shadow refresh concurrency soak (still Ready; its dependency t1216_2 is archived, so it is unblocked). It exercises concurrent refresh behaviour, which an automated loop will exercise harder, but it verifies rather than blocks."
+  },
+  {
+   "task": "aitasks#1350",
+   "reason_code": "deferred_by_user",
+   "reason": "Still Ready as of 2026-12-29. Monitor modal binding guard audit (still Ready) — adjacent to the picker modal bindings t1159 extends with round display and triage routing, and to whatever key t1426 would add, but an audit of existing bindings rather than a prerequisite for new ones."
+  },
+  {
+   "task": "aitasks#1203",
+   "reason_code": "non_blocking",
+   "reason": "Still Ready as of 2026-12-29. Shadow default-tier recall reassessment (still Ready): it concerns the content and volume of a review's findings, not the mechanics of the review loop. t1159 explicitly draws the same line against t1158 ('t1158 reworks review content; this task reworks loop mechanics')."
+  },
+  {
+   "task": "aitasks#1158",
+   "reason_code": "already_landed",
+   "reason": "Named in t1159's first coordination note; archived, so the constraint is discharged. Retained here so a refresh does not re-open it as a candidate."
+  },
+  {
+   "task": "aitasks#1311",
+   "reason_code": "already_landed",
+   "reason": "Named in t1159's second coordination note (impl-review gate premise plus profile tier default); archived, so the constraint is discharged, but its landed behaviour is what t1159's plan must read — and t1420 cited its removed gate as the scar defining its own advisory-only shape constraint, shipping a negative control that forces a wrong phase and asserts nothing is refused."
+  },
+  {
+   "task": "aitasks#1434",
+   "reason_code": "non_blocking",
+   "reason": "Pruning of .aitask-gates/. Not loop work. Confirmed at low by the user on 2026-12-29."
+  },
+  {
+   "task": "aitasks#1460",
+   "reason_code": "non_blocking",
+   "reason": "A gap in a test guard. t2468_1 will rework the same files. Confirmed at low by the user on 2026-12-29."
+  },
+  {
+   "task": "aitasks#1502",
+   "reason_code": "already_landed",
+   "reason": "Closed as obsolete on 2026-12-29: t1510 had already fixed both flaky tests."
+  },
+  {
+   "task": "aitasks#1475",
+   "reason_code": "non_blocking",
+   "reason": "Still Ready as of 2026-12-29. Manual verification of t1420 (the advisory workflow-phase signal), which landed before v5. It surfaces in drift because it depends on a landed member, not because it constrains anything here: t1420's consumers in this trail (t1448, and the phase work t1467 extended) are all either landed or sequenced independently of it. Recorded so it stops re-surfacing."
+  },
+  {
+   "task": "aitasks#1616",
+   "reason_code": "unrelated",
+   "reason": "Excluded by explicit user decision at the v6 refresh, with the rest of the worktree/setup cluster. It carries anchor 1159 only through provenance inheritance -- t1616 was spawned from t1606's Step 8b review and says so in its own text -- and touches no shadow, minimonitor or review-loop surface; its labels are [worktree, git]. See obs-anchor-is-provenance-not-topic. Landed 2026-08-26: task-worktree gitignore and data symlinks."
+  },
+  {
+   "task": "aitasks#1624",
+   "reason_code": "unrelated",
+   "reason": "Excluded by explicit user decision at the v6 refresh, with the rest of the worktree/setup cluster. It carries anchor 1159 only through provenance inheritance -- t1616 was spawned from t1606's Step 8b review and says so in its own text -- and touches no shadow, minimonitor or review-loop surface; its labels are [worktree, git]. See obs-anchor-is-provenance-not-topic. Landed 2026-08-26: init_data bare invocation inside a task worktree."
+  },
+  {
+   "task": "aitasks#1627",
+   "reason_code": "unrelated",
+   "reason": "Excluded by explicit user decision at the v6 refresh, with the rest of the worktree/setup cluster. It carries anchor 1159 only through provenance inheritance -- t1616 was spawned from t1606's Step 8b review and says so in its own text -- and touches no shadow, minimonitor or review-loop surface; its labels are [worktree, git]. See obs-anchor-is-provenance-not-topic. Landed 2026-08-26: setup remedy for an impossible worktree add."
+  },
+  {
+   "task": "aitasks#1631",
+   "reason_code": "unrelated",
+   "reason": "Excluded by explicit user decision at the v6 refresh, with the rest of the worktree/setup cluster. It carries anchor 1159 only through provenance inheritance -- t1616 was spawned from t1606's Step 8b review and says so in its own text -- and touches no shadow, minimonitor or review-loop surface; its labels are [worktree, git]. See obs-anchor-is-provenance-not-topic. Landed 2026-08-27: setup data-branch silent failure swallowing."
+  },
+  {
+   "task": "aitasks#1625",
+   "reason_code": "unrelated",
+   "reason": "Live checks for task worktrees. No loop code. Confirmed at low by the user on 2026-12-29."
+  },
+  {
+   "task": "aitasks#1503",
+   "reason_code": "superseded_scope",
+   "reason": "Closed as obsolete on 2026-12-29 after a check the user asked for: endless rounds are much less of a problem since the \"Where this is heading\" verdict (t1734), `>ct` (t2527) and its automatic sending (t2651)."
+  },
+  {
+   "task": "aitasks#1535",
+   "reason_code": "superseded_scope",
+   "reason": "Closed as obsolete on 2026-12-29: the docs match the code, and t1159_6 and t1159_7 now update them themselves."
+  },
+  {
+   "task": "aitasks#1529",
+   "reason_code": "other",
+   "reason": "Merged into t1159_5."
+  },
+  {
+   "task": "aitasks#1541",
+   "reason_code": "other",
+   "reason": "Merged into t1159_5."
+  },
+  {
+   "task": "aitasks#1556",
+   "reason_code": "other",
+   "reason": "Merged into t1159_5."
+  },
+  {
+   "task": "aitasks#1564",
+   "reason_code": "other",
+   "reason": "Merged into t1159_5."
+  },
+  {
+   "task": "aitasks#1618",
+   "reason_code": "other",
+   "reason": "Merged into t1159_5."
+  },
+  {
+   "task": "aitasks#1542",
+   "reason_code": "other",
+   "reason": "Merged into t1524."
+  },
+  {
+   "task": "aitasks#1798",
+   "reason_code": "other",
+   "reason": "Merged into t2653."
+  },
+  {
+   "task": "aitasks#2664",
+   "reason_code": "unrelated",
+   "reason": "An empty `tmux:` section in the config. Not loop work. Confirmed at low by the user on 2026-12-28."
+  },
+  {
+   "task": "aitasks#2665",
+   "reason_code": "unrelated",
+   "reason": "A quoted \"false\" in the tmux settings. Not loop work. Confirmed at low by the user on 2026-12-28."
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner aitasks#1159 --allow-archived-owner 1116 1159 1448 1506 1524 1531 1554",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "10 live members with status, priority, effort and dependencies. DIGEST 2c8f34a048b35c30."
+  },
+  {
+   "evidence_id": "ev-drift",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh drift --trail art:trail-shadow-review-loop",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "STALE: tasks completed, merged or added, and priorities the user confirmed on 2026-12-29."
+  },
+  {
+   "evidence_id": "ev-snapshot-inflight",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner aitasks#1159 --allow-archived-owner 1116 1159 1448 1506 1524 1531 1554 --with-inflight",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "29 tasks hold a lock or a gate record; many of them are parked. t1697, t2431 and t2398 are Implementing and name minimonitor files."
+  },
+  {
+   "evidence_id": "ev-sweep-outgoing",
+   "source_type": "command_output",
+   "ref": "grep '^risk_mitigation_tasks:' over the archived task files of 1159_4, 1499, 1518, 1525",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Outgoing half of the belt-and-braces sweep: t1159_4 -> [1535], t1518 -> [1542], t1525 -> [1531]; t1499 declares none."
+  },
+  {
+   "evidence_id": "ev-sweep-incoming",
+   "source_type": "command_output",
+   "ref": "grep -rlE '^verifies:' for 1522, 1503, 1535, 2526, 2602, 2651",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Only t1159_5 verifies one of them (t2651)."
+  },
+  {
+   "evidence_id": "ev-anchor-sweep",
+   "source_type": "command_output",
+   "ref": "grep -lE '^anchor: 1159$' over aitasks/ and the unbundled part of aitasks/archived/",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Landed since 2026-08-31: t2526 and t2651. Closed as obsolete: t1502, t1503, t1535. Older archived tasks sit in bundles and were not searched; t1522 was confirmed from git history."
+  },
+  {
+   "evidence_id": "ev-children",
+   "source_type": "command_output",
+   "ref": "ls aitasks/t1159/",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Three open children: t1159_5, t1159_6, t1159_7."
+  },
+  {
+   "evidence_id": "ev-t1518",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1518_arm_review_loop_for_codex_opencode_followed_panes.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, risk_mitigation_tasks: [1542]. Widened REVIEW_LOOP_AGENTS and added NATIVE_DIALOG_BOUNDARIES rows for Codex and OpenCode; explicitly left the three Claude kinds in DELIBERATELY_UNANCHORED_KINDS."
+  },
+  {
+   "evidence_id": "ev-t1530",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1530_manual_verification_fix_failed_verification_t1523_item4_foll.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, verifies: [1525], depends: [1525]. Archived, and therefore invisible to the drift scan's active-task enumeration."
+  },
+  {
+   "evidence_id": "ev-t1540",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1540_measure_claude_native_dialog_boundaries.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, anchor 1159, spawned from t1518's Step 8b review. Claude's claude_help_bar, claude_proceed and claude_trust_folder had no measured boundary, so a Claude pane at a tool-permission dialog classified UNKNOWN and the loop silently never fired."
+  },
+  {
+   "evidence_id": "ev-t1557",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1557_tighten_claude_proceed_pattern_to_whole_line.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, identified during t1540's post-implementation review. claude_proceed matched the phrase anywhere on a line; typing it into Claude's editable option 1 flipped the reported kind mid-dialog and classify_followed_change returned WORK on the kind-flip short-circuit, firing a spurious recheck."
+  },
+  {
+   "evidence_id": "ev-t1562",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1562_manual_verification_tighten_claude_proceed_pattern_to_.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done. The manual verification of t1557."
+  },
+  {
+   "evidence_id": "ev-t1606",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1606_stop_spurious_review_loop_auto_disarm.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, labels [shadow, aitask_monitormini, review_loop]. The loop auto-disarmed almost immediately after arming, non-deterministically. Deliverable 1 was making the reason knowable: 4 auto-disarm call sites collapsed into 3 messages, two ambiguous across at least five causes."
+  },
+  {
+   "evidence_id": "ev-t1474",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1474_fix_stale_claude_prompt_patterns.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, labels [aitask_monitormini, monitor]. Earliest member of the Claude-side prompt-detection cluster."
+  },
+  {
+   "evidence_id": "ev-t1616",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t1616_task_worktree_gitignore_and_data_symlinks.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Status Done, labels [worktree, git, testing], anchor 1159. Spawned from t1606's Step 8b review; its own text states both defects were hit while working in a task worktree and neither is in the review-loop code t1606 changed."
+  },
+  {
+   "evidence_id": "ev-t1159_5",
+   "source_type": "task_file",
+   "ref": "aitasks/t1159/t1159_5_manual_verification_shadow_review_loop_automation.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "16 merged live checks."
+  },
+  {
+   "evidence_id": "ev-t1554",
+   "source_type": "task_file",
+   "ref": "aitasks/t1554_fix_stale_claude_trust_folder_detection.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Trust dialog still missed on Claude 2.1.354; one cause left."
+  },
+  {
+   "evidence_id": "ev-t1618",
+   "source_type": "task_file",
+   "ref": "aitasks/t1618_manual_verification_stop_spurious_review_loop_auto_disarm_fo.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Ready, boardcol now, verifies: [1606], depends: [1606] -- satisfied. Its checklist covers --loop-log decoded output, the 0600/0700 session files, the dialog HOLD banner and its self-recovery, re-arm during a delivery drain, and per-cause pane-gone messages."
+  },
+  {
+   "evidence_id": "ev-t1625",
+   "source_type": "task_file",
+   "ref": "aitasks/t1625_manual_verification_task_worktree_gitignore_and_data_symlink.md",
+   "observed_at": "2026-08-31T06:52:10Z",
+   "summary": "Ready, verifies/depends 1616, anchor 1159. Its checklist is entirely about worktree linking, ait git branch mode and aitask_init_data.sh -- no shadow or review-loop surface."
+  },
+  {
+   "evidence_id": "ev-looplog",
+   "source_type": "command_output",
+   "ref": "~/.config/aitasks/review_loop_events",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "30 records in 19 files, read on 2026-12-28: 25 holds because the shadow was scrolled back, 4 stops because its pane was gone, 1 because the text stayed in its input (2026-10-21)."
+  },
+  {
+   "evidence_id": "ev-t1159_6",
+   "source_type": "task_file",
+   "ref": "aitasks/t1159/t1159_6_minimonitor_concern_status_line.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "What is left: count, freshness, round, time and loop state for the followed agent."
+  },
+  {
+   "evidence_id": "ev-t1159_7",
+   "source_type": "task_file",
+   "ref": "aitasks/t1159/t1159_7_refactor_review_loop_post_review_accretion.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "State of the refactor target on 2026-12-29."
+  },
+  {
+   "evidence_id": "ev-t1448",
+   "source_type": "task_file",
+   "ref": "aitasks/t1448_shadow_concern_badge_currency.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Only the `ait monitor` part is left."
+  },
+  {
+   "evidence_id": "ev-t1506",
+   "source_type": "task_file",
+   "ref": "aitasks/t1506_surface_shadow_followup_disposition.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Only the picker hint is left."
+  },
+  {
+   "evidence_id": "ev-t1524",
+   "source_type": "task_file",
+   "ref": "aitasks/t1524_surface_never_settled_shadow.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Two causes of a loop that never fires; t1542 merged in."
+  },
+  {
+   "evidence_id": "ev-t2526",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t2526_minimonitor_shadow_concern_row_glyph.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Concern count and freshness on list rows."
+  },
+  {
+   "evidence_id": "ev-t2651",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t2651_auto_send_concern_triage_in_review_loop.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Automatic `>ct`; live checks handed to t1159_5."
+  },
+  {
+   "evidence_id": "ev-t2564",
+   "source_type": "task_file",
+   "ref": "aitasks/archived/t2564_fix_claude_help_bar_for_2_1_348_permission_footer.md",
+   "observed_at": "2026-12-29T07:19:10Z",
+   "summary": "Dialog text changed in Claude 2.1.348."
+  }
+ ],
+ "rendering_hints": {
+  "depth": "deep",
+  "collapse_landed_waves": true
+ }
+}
