@@ -1,5 +1,7 @@
 ---
 priority: low
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: test
@@ -77,3 +79,5 @@ The following existing tasks have been folded into this task. Their requirements
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-29T08:55:47Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-29T08:57:02Z status=pass attempt=1 type=human
