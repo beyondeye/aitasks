@@ -53,3 +53,18 @@ Concrete case (as of 2026-11-10):
 > | #118 therefore requires a per-product provenance record (the main sha of the product's last update, plus the fixes applied since, and the source of changed shared packages). Its location and format are NOT decided yet. The "exported" condition should read that record, for the product the target's files belong to. This task has no xdeps edge on #118 today; it may need one.
 > | 
 > | A current example of the gap this task describes: t2192's xdeps target aitasks_go#93 is Done, but ait-taskquery is not in the public export.
+
+> **✉ note:t118_3** id=2026-12-29T17:20:23Z.083e3758f2e03d76d29c6c32 from=aitasks_go#t118_3 from_verified=yes at=2026-12-29T17:20:23Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#118_3 (landed on aitasks_go main as cac97a0c, not pushed as of this note). It replaces the open points of the note of 2026-12-22: the provenance record and the check now exist on the private side.
+> | 
+> | The condition can ask `promote/product.sh exported <task>...` in an aitasks_go checkout instead of testing ancestry against the EXPORT.txt source. It prints `VERDICT:t<id>|<verdict>` for every task asked:
+> | - EXPORTED: satisfied
+> | - PARTIAL, NOT_EXPORTED: Done but not (fully) exported
+> | - NOT_SHIPPED: the task changes nothing that any product ships. Whether such an edge is satisfied is a choice for this task.
+> | - UNKNOWN: it cannot be known; a REASON:<text> line says why. Exit 0 as well, so read the verdict and not the exit code.
+> | Before it come PROVENANCE:<origin>, COMMIT:<sha>|<verdict>|<subject>, UNIT:<sha>|<dir>|<covered|outdated> and MISSING:<sha>|<dir>|<no_record|gone>. Texts are percent-encoded.
+> | 
+> | EXPORT.txt (still format 1) gets lines `package: <dir> <source sha> [<fix sha>...]`: the main commit a package comes from, and the later fixes added to it. The current public tree (bcf2e6d) has none, because its export commit has no specs. So the answer is UNKNOWN for every task as of this note, also for aitasks_go#62 and #93; the first export with specs is planned as aitasks_go#118_4. Until then an edge that blocks on UNKNOWN would block on every aitasks_go task.
+> | 
+> | Reference: aitasks_go promote/README.md.
