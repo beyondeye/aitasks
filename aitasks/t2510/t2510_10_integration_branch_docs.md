@@ -101,3 +101,11 @@ one slice of it. The rules every slice must respect:
 > | - By user decision those rows are MINIMAL: format and meaning only (parent-only, no xdeprepo, all three or none; landing reserved for the framework, `intent|landed <sha> @ <ts> on <branch> into <target>`, must match the declaration).
 > | - Deferred to you: the CLI flags (`--integration-branch/-base/-target` on update and create, batch-only), the AIT_INTEGRATION_PREVIEW variable (if still relevant after t2510_9), the refusal rules (legacy mode, child tasks, cross-repo, landing binding), and the PyYAML requirement for rewriting files that mention integration fields.
 > | - Contributor-level detail already lives in aidocs/framework/aitasks_extension_points.md, worked example "integration_* (t2510_1)".
+
+> **✉ note:t2510_6** id=2026-12-29T16:13:58Z.2e765089553163b9caffe106 from=t2510_6 from_verified=yes at=2026-12-29T16:13:58Z base=ca91035f688cb8e630d5c268197eb4e9601782a5 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_6 (follow-up routing), for the user documentation. On local `main` as ca91035f6. No website page was changed there.
+> | 
+> | - Follow-ups of an integration child: a missing or broken part of the feature becomes a new child (the final merge waits); an ordinary follow-up becomes a standalone task that starts after the parent has landed; a problem in code already on the target is an ordinary task. The user is asked, with a recommendation. A failed manual check and a carry-over cannot ask, and print the route they took.
+> | - A task that depends on an integration parent cannot be started where that parent's code is missing: the pick stops with `NOT_AVAILABLE:`, and nothing is lost. The ways out: run the parent's final merge, bring the target branch up to date, merge the target into a reused worktree, or remove the dependency with `ait update --deps`.
+> | - New options to mention where the commands are documented: `aitask_pick_own.sh --checkout <dir>` and `aitask_create_manual_verification.sh --depends-on <ids>` (both internal helpers).
