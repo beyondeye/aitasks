@@ -11,8 +11,9 @@ active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 09:01
-updated_at: 2026-12-29 10:02
+updated_at: 2026-12-29 10:51
 ---
 
 `ait setup` should explain its tmux session name question, and suggest the project's remote repo name instead of the fixed word `aitasks`.
@@ -66,3 +67,8 @@ updated_at: 2026-12-29 10:02
 - The `aitasks` name the tools use when nothing is configured (`DEFAULT_TMUX_SESSION` in `agent_launch_utils.py`, `_tmux_bootstrap_resolve_session`, `applink/server.py`). Changing it would move the running sessions of unconfigured projects.
 - Validating the name in `ait settings`: t1834.
 - A fully unattended setup: t2326. It will need to classify this step.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-29T08:51:02Z status=pass attempt=1 type=human
