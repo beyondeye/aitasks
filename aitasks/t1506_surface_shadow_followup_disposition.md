@@ -1,7 +1,7 @@
 ---
 priority: medium
 effort: medium
-depends: [1159_3]
+depends: [t1159_3]
 issue_type: enhancement
 status: Ready
 labels: [shadow, aitask_monitormini]
@@ -9,8 +9,16 @@ gates: [risk_evaluated]
 anchor: 1159
 followup_kind: review_finding
 created_at: 2026-08-13 11:33
-updated_at: 2026-08-13 11:33
+updated_at: 2026-12-29 09:16
 ---
+
+## What is left (rewritten 2026-12-29)
+
+All shadow reviews emit the `Disposition:` label now (t1636_3), so the producer half of
+the scope below is done. **Left:** the concern picker does not show the difference between
+`blocking` and `follow-up`. Both sit under "Needs addressing", and the label is cut from
+the displayed text. Show which concerns are `follow-up`, so it is easy to see what can be
+spun off with `t`. A hint only: never select or spin off anything by itself.
 
 Build on t1159_3 (spin-off triage arm) by making the shadow review disposition signal useful when deciding whether to park a concern as a separate follow-up task.
 
