@@ -12,8 +12,23 @@ labels: [shadow, aitask_monitormini]
 anchor: 1159
 followup_kind: upstream_defect
 created_at: 2026-08-17 18:57
-updated_at: 2026-12-29 09:16
+updated_at: 2026-12-29 09:18
 ---
+
+## State on 2026-12-28 (governs the text below)
+
+Checked live on Claude 2.1.354 in a fresh, untrusted directory: the trust dialog still
+reads as idle, but only **one** of the two causes below is left.
+
+- The options are no longer numbered, and the text pattern matches again.
+- The dialog is drawn at the top of the pane, so blank rows below it push it out of the
+  lines the matcher reads. The pattern `claude_trust_folder` is now in
+  `.aitask-scripts/lib/agent_prompt_patterns.py` with `skip_trailing_blank_rows=False`.
+  Setting that to `True` in a scratch run made the captured screen detect as
+  `claude_trust_folder`.
+
+Still to do: make that change, add a test with a real capture in this layout, and check
+that an ordinary idle pane does not start to match.
 
 ## Origin
 
