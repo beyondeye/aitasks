@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: test
-status: Implementing
+status: Done
 labels: [test_infrastructure, tests]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -18,7 +18,9 @@ anchor: 2503
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-21 17:04
-updated_at: 2026-12-29 10:55
+updated_at: 2026-12-29 11:33
+completed_at: 2026-12-29 11:33
+archival_id: arc_690e58c4dd2cd3a6
 ---
 
 ## Origin
@@ -83,3 +85,14 @@ The following existing tasks have been folded into this task. Their requirements
 > **✅ gate:review_requested** run=2026-12-29T08:57:02Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-29T09:25:43Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-29T09:33:39Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:b8cd1ce74cebc9cc
+
+> **✅ gate:risk_evaluated** run=2026-12-29T09:33:39Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2596/risk_evaluated_2026-12-29T09:33:39Z-risk_evaluated-a1.log`
