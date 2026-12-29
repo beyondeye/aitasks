@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798540130182-5f1361dd
+priority_reasons: [edge_case]
+priority_explanation: "The save code works; only four checks are weak. With the usual umask 022, other checks caught both ways of losing a file's mode that were tried (2026-12-29). The gap is fully open only under umask 027."
+priority_verified_at: 2026-12-29 12:28
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2503
 followup_kind: upstream_defect
 created_at: 2026-12-29 11:33
-updated_at: 2026-12-29 11:33
+updated_at: 2026-12-29 12:28
 ---
 
 ## Origin
