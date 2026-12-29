@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: [t1159_7]
 issue_type: enhancement
-status: Ready
+status: Folded
 labels: [shadow, aitask_monitormini]
 gates: [risk_evaluated]
+folded_into: 1524
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-17 12:50
-updated_at: 2026-08-17 16:21
+updated_at: 2026-12-29 09:15
 ---
 
 ## Origin

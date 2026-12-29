@@ -1,15 +1,34 @@
 ---
 priority: medium
 effort: medium
-depends: []
+depends: [t1159_7]
 issue_type: enhancement
 status: Ready
 labels: [shadow, aitask_monitormini]
+gates: [risk_evaluated]
+folded_tasks: [1542]
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-14 16:22
-updated_at: 2026-08-14 16:22
+updated_at: 2026-12-29 09:15
 ---
+
+## Scope since the merge (2026-12-29)
+
+One problem with two causes: **an armed loop that silently never fires.** Show the user
+which of the two it is, in the loop's existing line:
+
+1. **The shadow never reads as ready** (this task's original scope).
+2. **The followed agent's dialog is no longer recognised**, so its work is never seen
+   (merged from t1542). This has happened: t2564 had to adapt to a changed Claude dialog.
+
+Most other holds got their own line in the meantime (see the hold table in
+`website/content/docs/tuis/minimonitor/reference.md`). What stays silent is an endless
+`⟳ waiting for shadow to settle`, and an endless `⟳ auto-recheck ARMED` while a dialog
+goes unrecognised.
+
+Sequenced after t1159_7, so the signal is built on the refactored loop. Update the
+reference page's table in the same task.
 
 ## Origin
 
@@ -66,6 +85,76 @@ Design notes:
 - **t1509** — shipped `shadow_state()`, the settle latch, and the Codex
   detector this builds on. Its archived plan records the live measurement,
   including the tail-window over-holding case above.
+
+## Merged from t1542: boundary anchor failure is observable
+
+
+## Origin
+
+Risk-mitigation ("after") follow-up for t1518, created at Step 8d after implementation landed.
+
+## Risk addressed
+
+`addresses:` code-health — silent rot of a native-dialog boundary literal, whose surface triples when the agent set widens.
+
+Verbatim from t1518's plan `## Risk` → Code-health risk:
+
+> Adds **version-sensitive TUI literals** to a safety-relevant classification
+> path. Codex/OpenCode UI churn rots them, and the failure is *silent in
+> production*: a boundary that stops anchoring returns `UNKNOWN`, so the loop
+> simply never fires, while the tests keep passing against the old stored fixture.
+> Widening from one agent to three triples that surface · severity: medium ·
+> → mitigation: boundary_anchor_failure_is_observable
+
+## Goal
+
+Surface a native-dialog boundary that has stopped anchoring, so literal rot is an
+observable signal instead of a loop that silently never fires.
+
+Today `review_loop.classify_followed_change` returns `UNKNOWN` when
+`_native_block_start` cannot locate the block for a kind that HAS a boundary
+entry. That is indistinguishable — from every surface a user or an operator can
+see — from "the agent did no work". The loop stays armed, the banner keeps
+reading `⟳ auto-recheck ARMED`, and nothing ever fires.
+
+The distinction worth making is between:
+
+- a kind with **no** boundary entry, where `UNKNOWN` is correct and expected
+  (the conservative default, deliberately preserved by t1518); and
+- a kind **with** an entry whose pattern/strategy no longer matches the live
+  frame — which means the shipped literal has rotted against a new CLI version
+  and needs re-measuring.
+
+Only the second is a defect. Suggested direction: count or flag the second case
+and surface it (a banner qualifier, a counter, or a one-shot notify), keeping it
+advisory — the loop must never refuse to run because a boundary failed to
+anchor. Do not weaken the `UNKNOWN` default itself; the point is to make its
+*cause* visible, not to change what it returns.
+
+Reference: t1518's archived plan records the measurement recipe and the shipped
+tables (`NATIVE_DIALOG_BOUNDARIES`, `NATIVE_DIALOG_STRATEGIES`,
+`DELIBERATELY_UNANCHORED_KINDS`).
+
+## Coordination
+
+`depends: [t1159_7]`, added after creation. Step 8d spawns "after" mitigations
+with no dependency by default, and that was wrong here.
+
+- **t1159_7** (refactor review-loop post-review accretion) restructures
+  `review_loop.py` and splits `_service_review_loop` into named stages. This
+  task adds observability *into* that function, i.e. exactly the accretion
+  t1159_7 exists to clean up. Its own task file already applies this reasoning
+  to the neighbouring work: "**t1503** … is sequenced after this task so it does
+  not add fresh accretion to `_service_review_loop`." The same applies here.
+
+The sequencing exists so this signal is designed against the post-refactor seam instead
+of being rewritten by it.
+
+## Folded Tasks
+
+The following existing tasks have been folded into this task. Their requirements are incorporated in the description above. These references exist only for post-implementation cleanup.
+
+- **t1542** (`t1542_boundary_anchor_failure_is_observable.md`)
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
