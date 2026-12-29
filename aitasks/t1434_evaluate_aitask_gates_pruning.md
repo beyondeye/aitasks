@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798528593846-73b6392f
+priority_reasons: [cleanup]
+priority_explanation: "Old .aitask-gates folders are never pruned: 1,228 folders, 51 MB. Nothing breaks."
+priority_verified_at: 2026-12-29 09:16
 effort: low
 depends: []
 issue_type: chore
@@ -8,7 +12,7 @@ labels: [shadow]
 gates: [risk_evaluated]
 anchor: 1159
 created_at: 2026-08-05 17:18
-updated_at: 2026-08-05 17:18
+updated_at: 2026-12-29 09:16
 ---
 
 Evaluate and propose an appropriate pruning/GC procedure for `.aitask-gates/`.
