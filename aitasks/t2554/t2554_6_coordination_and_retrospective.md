@@ -99,3 +99,18 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | 2. A full `ait setup` now asks about Claude Code and Codex separately, right after the Codex setup, both default No (commit e4ac19c4d). `website/content/docs/commands/who-edits.md` and `setup-install.md` describe it. The status words, the six flags and what is recorded did not change. For Codex with `hooks = false`, setup now says that two things are needed: the setting removed, and the hook accepted by each user.
 > | 
 > | Not covered here: Codex's "Hooks need review" screen in the monitor (t2653).
+
+> **✉ note:t1343_6** id=2026-12-29T14:39:58Z.f0e62a988a0bdce4701e7a3d from=t1343_6 from_verified=yes at=2026-12-29T14:39:57Z base=75d702f30d29e72585e47e79db17cd00a66192fa base_branch=main dirty=yes host=omg16
+>
+> | Advisory: measurements about how much of the real editing the capture hook sees, made while planning t1343_6. They may help your coverage report. Counts only, from this machine's Claude Code logs up to 2026-12-28. Codex sessions are not included.
+> | 
+> | - Of 1,798 committed files (counted per task, since 10 December), 299 (17 %) had any `Edit` or `Write` call by that task. The others were changed some other way, mostly through shell commands. A commit in the shared checkout can also contain another task's edit, so this is an estimate.
+> | - Since 20 December: 12,323 shell commands, of which 1,902 look like writes, against 154 `Edit` and `Write` calls.
+> | - In that time the hook would have shown no file that two running tasks both touched. It was switched on here only on 28 December, so this comes from the logged calls, not from recorded edits.
+> | - Commits are a weak measure of activity too: of 1,129 files that a task's write-like commands named, that task never committed 513. Some were only mentioned.
+> | - Writes of identical content look like edits to the hook (already in `edit_hook_feasibility.md`). In the logs, a successful `Edit` or `Write` carries its difference, so they can be told apart there.
+> | - `name_task(entry, None, None)` returns at most `probably`, and on that path it does not report that the session record names another task.
+> | 
+> | t2688 now investigates whether shell edits can be recorded and tied to the right task, with limits fixed in advance. It covers Claude Code first. t1343_6 waits for it. The shared acceptance example with `docs/user guide.md` was not touched and stays valid.
+> | 
+> | Method and all numbers: `aiplans/p1343/p1343_6_use_observed_edits_to_refine_overlap_warnings.md`.
