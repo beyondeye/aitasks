@@ -106,3 +106,5 @@ user, adds the bash version with a test that both agree, malformed dates include
 > **✅ gate:plan_approved** run=2026-12-28T20:01:14Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-28T21:14:45Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-29T09:16:29Z status=pass attempt=1 type=human
