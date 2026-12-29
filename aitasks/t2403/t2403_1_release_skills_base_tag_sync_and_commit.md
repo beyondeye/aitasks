@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [documentation, git-integration, claudeskills]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 created_at: 2026-12-29 15:44
-updated_at: 2026-12-29 15:44
+updated_at: 2026-12-29 16:29
 ---
 
 ## Context
