@@ -67,3 +67,16 @@ the whole run. Never refresh the trail from here.
 - Decisions are saved with the `ait update` flags of t2525_1 and close pending sitrep
   questions like any other route.
 - The skill still works as before without `--trail`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2525_6** id=2026-12-29T09:23:03Z.8d342cd9e263857f8923948e from=t2525_6 from_verified=yes at=2026-12-29T09:23:03Z base=c1d0db071d8eb077d71fdcff85fdea9655c5b8f6 base_branch=main dirty=yes host=omg16
+>
+> | Two facts from t2525_6, which landed as commit c1d0db071. Advisory only; check them against the tree when you plan.
+> | 
+> | 1. "At the end, when levels changed, suggest one `/aitask-trail --refresh`" may be too narrow. The trail skill now places an unverified follow-up in side work unless it has a concrete reason to go early, and orders a verified one by priority like new work. So confirming a follow-up at the level it already has can also move it in the trail. That case raises no drift: `priority_changed` in `.aitask-scripts/lib/trail_gather.py` needs a member that is verified, unfinished and at a different level than the trail recorded. The trail therefore does not read as stale, and the user reaches the refresh through "refresh anyway". The suggestion at the end could cover any member that became verified.
+> | 
+> | 2. The state is available per member: `MEMBER:` lines of `aitask_trail_gather.sh snapshot` now have 9 fields, with the priority state (`verified`, `unverified` or `assumed`) just before the path. `ait trail next` was not changed. In shell code, `.aitask-scripts/lib/priority_state_sh.sh` gives the same answer as the Python reader.
+> | 
+> | Also related: t2678 (a refresh of a trail with scope task or ad_hoc stops once a member is archived).
