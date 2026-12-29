@@ -14,8 +14,9 @@ folded_tasks: [2668]
 assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-21 17:04
-updated_at: 2026-12-29 09:22
+updated_at: 2026-12-29 10:55
 ---
 
 ## Origin
@@ -71,3 +72,8 @@ The following existing tasks have been folded into this task. Their requirements
 > | Why it matters for the fix: with `< /dev/null` the removal is cancelled, so the registry is never rewritten, and the check that follows ("an existing registry's mode survives a rewrite") passes without testing anything. `remove alpha --force` ends the hang and makes that check real. On 2026-12-25, in a scratch registry, the file mode 640 was kept that way.
 
 > **👁 note:read** id=2026-12-29T07:22:18Z.bbf83011ba18d8c95ede5e7b by=t2596 at=2026-12-29T07:22:18Z mode=explicit ids=2026-12-27T07:03:56Z.4d6e2b6d8a929d11ac14c3ed
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-29T08:55:47Z status=pass attempt=1 type=human
