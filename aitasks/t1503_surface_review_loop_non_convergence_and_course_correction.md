@@ -8,7 +8,7 @@ labels: [shadow, aitask_monitormini, task_workflow, review_loop]
 gates: [risk_evaluated]
 anchor: 1159
 created_at: 2026-08-13 10:00
-updated_at: 2026-08-13 10:05
+updated_at: 2026-12-29 09:15
 boardcol: now
 boardidx: 1094
 ---
@@ -156,6 +156,23 @@ automates, and it is the reference case for the outcome's wording.
   shadows answer rechecks in prose with no concern block, so their pickers
   re-offer the first round's concerns indefinitely — the same felt symptom from
   a different cause.
+
+## Closed as obsolete (2026-12-29)
+
+The user reported that endless review rounds are much less of a problem now, and
+confirmed closing this task after a check of what covers it:
+
+- From round 2, every review ends with `on track` / `drifting` / `getting over-built`
+  and what to undo (t1734).
+- `>ct` proposes cheaper fixes, judges the set as a whole and says when more review is
+  no longer worth it (t2527). The armed loop sends it by itself (t2651).
+- `t` in the concern picker spins a concern off into its own task (t1159_3).
+
+Given up: a mechanical count of rounds that still bring new findings, with a warning in
+minimonitor, and raising a task's `risk_code_health` automatically.
+
+Rounds seen in the saved snapshots of tasks not yet archived: at most 9 (2026-12-13);
+after `>ct` landed (2026-12-15) at most 6, with 5 still common.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
