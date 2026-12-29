@@ -1,5 +1,9 @@
 ---
 priority: medium
+priority_changed_at: 1798551543826-537735cc
+priority_reasons: [correctness_risk, user_facing]
+priority_explanation: "Common: 11 of 19 hand-picked trails contain a finished task (2026-12-29). Updates succeed only by a workaround that treats finished tasks differently each time."
+priority_verified_at: 2026-12-29 15:39
 effort: low
 depends: []
 issue_type: bug
@@ -8,7 +12,7 @@ labels: [trails, skills]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-29 11:22
-updated_at: 2026-12-29 11:22
+updated_at: 2026-12-29 15:39
 ---
 
 ## Origin
