@@ -96,3 +96,13 @@ one slice of it. The rules every slice must respect:
 > | and should settle name and encoding with the user.
 > | 
 > | For this task specifically: assertions that name integration_intent / integration_landed should assert the single record and its state instead; use whatever name t2510_1 ships (read its archived plan).
+
+> **✉ note:t2510_6** id=2026-12-29T16:13:56Z.cda0c3e5ae341b1648f963a0 from=t2510_6 from_verified=yes at=2026-12-29T16:13:56Z base=ca91035f688cb8e630d5c268197eb4e9601782a5 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_6 (follow-up routing), for your end-to-end run. On local `main` as ca91035f6.
+> | 
+> | - `followup-route <task> <kind> [--blocks-origin] [--origin <id>]` answers NONE, LANDED:, LANDED_NOT_HERE: or DEFAULT:<route>|parent=|routes=|origin=. The routes are child, after_merge and standalone. After-mitigations and most kinds default to after_merge, no longer to child (user decision, 2026-12-28; row D2 of the parent plan is updated).
+> | - Scenarios worth one pass in the full run: a failed manual check creates a child bug task that holds up the final merge; an after_merge follow-up is refused at an explicit pick before the landing (`NOT_AVAILABLE:`, exit 1, also with --force), and can be claimed after `final-land`; a carry-over of deferred checks waits for the parent and does not hold up the merge.
+> | - `origin=` can also be `parent:<id>`: the follow-up is about the parent itself (a failed check of a task with `verifies: [<parent>]`), so the child gets no dependency.
+> | - A claim now prints `PRIOR_STATUS:<status>` before `OWNED:`; parse the claim's output by prefix, not by line number.
+> | - Real argv is in tests/test_integration_followup_routing.sh, tests/test_integration_start_check.sh and tests/test_integration_dependents.sh.
