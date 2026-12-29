@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798551900704-4d5e7ba4
+priority_reasons: [edge_case, correctness_risk]
+priority_explanation: "Setup skips this step once a git program is set, as in all 9 registered projects (2026-12-29). A new project loses its settings only if the write fails at that moment; seen only in a simulated failure. A committed file can be restored from git."
+priority_verified_at: 2026-12-29 15:45
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2672
 followup_kind: upstream_defect
 created_at: 2026-12-29 12:56
-updated_at: 2026-12-29 12:56
+updated_at: 2026-12-29 15:45
 ---
 
 ## Origin
