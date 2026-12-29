@@ -59,6 +59,7 @@ Checked against the code at `dc01626af`.
 - The tests of these parts. `tests/test_monitor_sitrep_harvest_close.py` also
   covers `S`, the item count and the maintenance order: keep those.
   `tests/test_monitor_frozen_drop_line.py` uses the dialog for some of its checks.
+  `tests/test_sitrep_window.py` has one, `test_h_refuses_the_tui_pane`.
   `tests/test_monitor_harvest_close_live.sh` and
   `tests/test_kill_agent_run_guarded.sh` test only the removed parts.
 
@@ -83,7 +84,10 @@ Checked against the code at `dc01626af`.
   "`h` — harvest-and-close" and "Drop routes".
 - Comments in `lib/frozen_sitrep.py`, `lib/sitrep_harvest.py`, `lib/helper_panes.py`,
   `monitor/monitor_shared.py` and `monitor/monitor_core.py`.
-- Check whether a published screenshot shows the key.
+- Published pictures that show `h:harvest` in the minimonitor's key hints:
+  `aitasks_minimonitor_main_view.svg`, `aitasks_sitrep_tui_main_view.svg` and
+  `aitasks_tui_switcher_from_minimonitor.svg` in `website/static/imgs/`. Regenerate
+  them with the `aitask-docs-screenshots` skill. t2669 already plans the sitrep one.
 
 ## To decide while planning
 
