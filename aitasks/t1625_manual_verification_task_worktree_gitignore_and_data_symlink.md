@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798528594234-02360272
+priority_reasons: [out_of_focus]
+priority_explanation: "Remaining live checks for worktrees. Not part of the review loop, and the linking has been used and tested since."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: [1616]
 issue_type: manual_verification
@@ -9,7 +13,7 @@ verifies: [1616]
 anchor: 1159
 followup_kind: manual_verification
 created_at: 2026-08-26 14:39
-updated_at: 2026-08-26 14:39
+updated_at: 2026-12-29 09:16
 boardcol: now
 boardidx: 12358
 ---
