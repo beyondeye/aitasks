@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: high
 depends: [t2525_1, t2525_8]
 issue_type: feature
-status: Implementing
+status: Done
 labels: [aitask_ls, aitask_board, aitask_pick, task_metadata]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -16,7 +16,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 07:59
-updated_at: 2026-12-28 22:01
+updated_at: 2026-12-29 11:23
+completed_at: 2026-12-29 11:23
+archival_id: arc_c51ee096111c6f21
 ---
 
 ## Goal
@@ -108,3 +110,14 @@ user, adds the bash version with a test that both agree, malformed dates include
 > **✅ gate:review_requested** run=2026-12-28T21:14:45Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-29T09:16:29Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-29T09:23:06Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:a003b7574816db97
+
+> **✅ gate:risk_evaluated** run=2026-12-29T09:23:06Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2525_6/risk_evaluated_2026-12-29T09:23:06Z-risk_evaluated-a1.log`
