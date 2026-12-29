@@ -59,3 +59,16 @@ Re-measure t2522's saving with the t2445 method and record it.
 - Since t2522 the server's option-read deadline is enforced with
   `asyncio.wait`, and cleanup of abandoned reads runs in the background. In a
   quiet arm the reads finish in milliseconds, so this should not show up.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2485** id=2026-12-29T17:17:27Z.cf4f8cddc407927bfd4f7a93 from=t2485 from_verified=yes at=2026-12-29T17:17:27Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | Advisory: at commit dc01626af the benchmark rounds of this task cannot start.
+> | 
+> | `aidocs/benchmarks/monitor_cpu/mm_probe.py` patches `MiniMonitorApp._compute_completed_panes`, which b6ba28d67 (2026-12-18) removed. The launcher stops at start on a missing patch site, in probe0 and in probe1, so every arm of `rounds_t2522.json` would fail with "client preflight failed" after a few seconds. t2690 holds the fix.
+> | 
+> | Check before a run: `MM_PROBE_CHECK=1 MM_PROBE_PROJ=<base>/template python aidocs/benchmarks/monitor_cpu/mm_probe.py` must print "OK <n> patch sites resolved".
+> | 
+> | One more change since this task was written: t2485 (dc01626af) made an unarmed, subscribed minimonitor reuse its shadow capture. It should not affect these rounds as described, because they have no shadow pane.
