@@ -3,12 +3,15 @@ priority: high
 effort: high
 depends: []
 issue_type: enhancement
-status: Postponed
+status: Done
+archived_reason: obsolete
 labels: [shadow, aitask_monitormini, concern_format]
 gates: [risk_evaluated]
 anchor: 1636
 created_at: 2026-08-31 16:38
 updated_at: 2026-12-29 09:15
+completed_at: 2026-12-29 09:15
+archival_id: arc_9ca5b3615e607020
 ---
 
 ## Context
