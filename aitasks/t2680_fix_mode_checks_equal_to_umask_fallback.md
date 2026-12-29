@@ -47,3 +47,19 @@ t2596 fixed the same gap for the registry check in `test_atomic_task_file_writes
 Start from a mode that the fallback can never produce. `0666 & ~umask` never has an execute bit, so `chmod 740` works under every umask, as the registry check already does. Change the expected values to match.
 
 To prove the fix, repeat the measurement above in a scratch copy: with the changed `ait_file_mode`, all these checks must fail under umask 022 and under umask 027.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2596** id=2026-12-29T10:29:13Z.e1da9e08e3669ee81a8309f8 from=t2596 at=2026-12-29T10:29:13Z base=61339bdcd409cf494c92fa813196a0d33a18034e base_branch=main dirty=yes host=omg16
+>
+> | The task text reads as if a writer that loses a file's mode would go unnoticed. Measured on 2026-12-29 in scratch copies of HEAD, under umask 022 (the usual one), other checks do report it. I broke `.aitask-scripts/lib/atomic_write.sh` in two ways:
+> | 
+> | 1. `ait_file_mode` prints nothing, so the mode falls back to `0666 & ~umask`. Reported by the registry check in `tests/test_atomic_task_file_writes.sh` (it starts from 740) and by three checks in `tests/test_atomic_write_sh.sh` (they start from 640). The two checks that start from 644 pass, as the task says.
+> | 2. Both `chmod "$mode" "$tmp"` lines removed, so the file keeps the 600 of its temporary file. Reported by all the "mode preserved" checks in both files, including the two that start from 644.
+> | 
+> | So those two checks are not useless: they catch fault 2 and miss only fault 1. A change to them should keep catching both. Starting from 740 should do that, because 740 differs from 644 and from 600, but I have not tried it on those two checks.
+> | 
+> | The real gap is umask 027. With fault 1 there, `tests/test_atomic_write_sh.sh` passed 114 of 114. In `tests/test_atomic_task_file_writes.sh` the checks that start from 644 and 740 did fail. I did not run fault 2 under umask 027.
+> | 
+> | I do not know whether anyone runs these tests under umask 027. On this basis the user confirmed priority `low` on 2026-12-29.
