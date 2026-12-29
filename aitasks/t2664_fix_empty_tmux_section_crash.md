@@ -1,9 +1,9 @@
 ---
-priority: medium-low
-priority_changed_at: 1798528592137-7ee8252a
+priority: low
+priority_changed_at: 1798528604711-798f6a3d
 priority_reasons: [edge_case, user_facing]
-priority_explanation: "An empty tmux: section in the config gives a bad value and a crash, but the default config is not empty."
-priority_verified_at: 2026-12-29 09:16
+priority_explanation: "Only an edit by hand that leaves the tmux: section empty triggers it. Nothing in the framework writes one, and none of 9 registered projects has one (2026-12-28). Then monitor, minimonitor and the shadow launch fail with an unclear error until it is filled or removed. No data is lost."
+priority_verified_at: 2026-12-28 21:53
 effort: low
 depends: []
 issue_type: bug
