@@ -1,14 +1,18 @@
 ---
 priority: medium
+priority_changed_at: 1798563517426-20323fef
+priority_reasons: [user_facing]
+priority_explanation: "The documented harvest key fails in the normal setup, probably since v0.41.0 (2026-11-10). The user does not rely on it: agents that still hold useful information are frozen, then dropped with k or from sitrep when done. Nothing is lost when it fails, and the fix looks small."
+priority_verified_at: 2026-12-29 18:58
 effort: medium
-depends: [2584_3]
+depends: [t2584_3]
 issue_type: bug
 status: Ready
 labels: [verification, bug]
 anchor: 2584
 followup_kind: verification_failure
 created_at: 2026-12-29 09:33
-updated_at: 2026-12-29 09:33
+updated_at: 2026-12-29 18:58
 ---
 
 ## Failed verification item from t2584_3
