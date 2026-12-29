@@ -3,13 +3,14 @@ priority: medium-high
 effort: medium
 depends: []
 issue_type: chore
-status: Ready
+status: Implementing
 labels: [aitask_monitormini, concurrency]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: risk_mitigation
 created_at: 2026-12-29 16:39
-updated_at: 2026-12-29 16:39
+updated_at: 2026-12-29 17:13
 ---
 
 ## Origin
