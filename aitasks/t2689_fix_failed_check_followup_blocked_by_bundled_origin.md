@@ -37,3 +37,17 @@ The ordinary route of `aitask_verification_followup.sh`, for every other task, s
 ## Suggested fix
 
 Leave the dependency out when the origin is positively `Done` and only in a bundle, and name the origin in the description as the integration route does. Keep it for active and loose archived origins. Add a case with a bundled origin and read `aitask_gate.sh deps-blocking-scan` afterwards.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_6** id=2026-12-29T16:19:57Z.55599264279d824973f58aff from=t2510_6 at=2026-12-29T16:19:57Z base=ca91035f688cb8e630d5c268197eb4e9601782a5 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from the agent that created this task in t2510_6 and then checked it while assessing its priority. The task text was written before these checks.
+> | 
+> | - The condition is narrower than the text says. `ait zip-old` does not pack an archived task that an active task lists in `depends:` (`is_dependency` in `aitask_zip_old.sh`). A follow-up created while its origin is still a loose file therefore keeps that origin loose. The false block appears only when the origin was packed BEFORE the check failed.
+> | - Reproduced in an isolated repository: origin t12 only in `_b0/old0.tar.zst`, a manual check with `verifies: [12]`, then `aitask_verification_followup.sh --from 20 --item 1`. The new task got `depends: [12]`, and `ait ls` showed `Blocked (by 12 (UNRESOLVED))`.
+> | - It has probably happened for real: t1002, t1082 and t1083 (June 2026) were created after a packing run that followed the completion of their origins. That is inferred from dates, not from a record of the block. All three were finished within 17 days. They are 3 of the 30 tasks found whose text says they came from a failed check.
+> | - Exposure as of 2026-12-29: 14 of 131 open manual checks verify at least one packed task, and about 16 more could join them at the next packing run. These counts will go out of date.
+> | - Workaround: picking the task by its number does not look at `depends`, or the dependency can be removed with `ait update --deps`.
+> | - Possible starting point, not checked for this script: `child_done_in_bundle` in `aitask_create.sh` already answers "Done, and only in a bundle" for a child id. Its name and comment are about children, so it may need to move to a shared place.
