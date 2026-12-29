@@ -1,14 +1,18 @@
 ---
 priority: low
+priority_changed_at: 1798541677076-5636063c
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "Only the label is cut off in narrow windows; the key works and is documented."
+priority_verified_at: 2026-12-29 12:54
 effort: low
-depends: [2525_6]
+depends: [t2525_6]
 issue_type: enhancement
 status: Ready
 labels: [aitask_board, ui]
 anchor: 2525
 followup_kind: review_finding
 created_at: 2026-12-29 11:06
-updated_at: 2026-12-29 11:06
+updated_at: 2026-12-29 12:54
 ---
 
 The board's `u Unverified` filter stands at the right end of the filter row. In a terminal
