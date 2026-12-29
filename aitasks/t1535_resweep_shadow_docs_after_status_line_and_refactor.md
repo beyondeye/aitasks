@@ -9,7 +9,7 @@ gates: [risk_evaluated]
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-16 23:26
-updated_at: 2026-08-16 23:27
+updated_at: 2026-12-29 09:15
 ---
 
 ## Origin
@@ -44,6 +44,13 @@ Re-sweep the shadow review-loop documentation once **t1159_6** (always-on concer
   `python3 -c "import sys; sys.path.insert(0,'.aitask-scripts/monitor'); import review_loop as r; print(sorted(r.SHADOW_READY_DETECTORS), r.REVIEW_LOOP_AGENTS)"`
 - Back-link headings still resolve (the check must **exit non-zero** on a miss, not merely print).
 - `cd website && hugo build --gc --minify` succeeds.
+
+## Closed as obsolete (2026-12-29)
+
+The banner table moved to `website/content/docs/tuis/minimonitor/reference.md` and
+matches the current code, triage included. The remaining work, keeping the docs true
+after the status line and the refactor, now belongs to t1159_6 and t1159_7
+themselves; each has a documentation section for it.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
