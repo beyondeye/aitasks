@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2525_1]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [statistics, stats_ui, task_metadata]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 created_at: 2026-12-24 07:59
-updated_at: 2026-12-24 07:59
+updated_at: 2026-12-29 15:43
 ---
 
 ## Goal
