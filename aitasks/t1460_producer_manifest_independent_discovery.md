@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798528593440-031953b0
+priority_reasons: [edge_case]
+priority_explanation: "The gap in the test guard is real, but t2468_1 will rework the same files."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: []
 issue_type: test
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-07 16:10
-updated_at: 2026-08-13 23:07
+updated_at: 2026-12-29 09:16
 ---
 
 ## Origin
