@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: []
 issue_type: performance
-status: Ready
+status: Implementing
 labels: [minimonitor, shadow, performance]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 created_at: 2026-12-09 20:29
-updated_at: 2026-12-29 09:38
+updated_at: 2026-12-29 09:39
 ---
 
 ## Context
