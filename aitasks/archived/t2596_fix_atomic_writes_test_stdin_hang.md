@@ -96,3 +96,7 @@ The following existing tasks have been folded into this task. Their requirements
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2596/risk_evaluated_2026-12-29T09:33:39Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-29T09:34:11Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_690e58c4dd2cd3a6
