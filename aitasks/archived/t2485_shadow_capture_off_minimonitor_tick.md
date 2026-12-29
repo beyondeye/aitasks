@@ -118,3 +118,7 @@ Stop paying a capture and an option write on every tick for a shadow pane whose 
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2485/risk_evaluated_2026-12-29T17:17:38Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-29T17:18:12Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_fa618b205c58a874
