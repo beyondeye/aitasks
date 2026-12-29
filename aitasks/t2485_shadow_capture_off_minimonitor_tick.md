@@ -8,7 +8,7 @@ labels: [minimonitor, shadow, performance]
 gates: [risk_evaluated]
 anchor: 2034
 created_at: 2026-12-09 20:29
-updated_at: 2026-12-29 09:30
+updated_at: 2026-12-29 09:38
 ---
 
 ## Context
@@ -37,6 +37,30 @@ The minimonitors' own processes used 30.2% of a core in the same window, so the 
 - One capture run starts at least 12 processes (bash subshells, `dirname`, two `sed`, `awk`, two tmux calls). A single tmux call costs about 1.4 ms, so most of the 16.7 ms is probably shell and process start-up. That split was not measured.
 - A smaller step than the two options under Goal: one `tmux capture-pane -p -J` call with the cleaning done in Python. It should remove most of the cost per run but keeps the capture on every tick. The cleaned text must stay identical to the script's, because the concern parser depends on it.
 - The `list-panes` call is outside this task's shadow scope and is listed only for completeness.
+
+## Suggested direction (2026-12-29, advisory)
+
+From reading the code at 436a3b973 plus one sample; not implemented or tested. Planning may choose otherwise.
+
+**Most captures re-read the same text.** `capture-pane -p -J -S -400` on 22 live shadow panes, 8 rounds 3 s apart: 0 of 154 consecutive pairs differed. It is a short sample (about 21 s) in which no shadow was writing.
+
+**The change signal already reaches the client.** The status server captures each shadow pane, and every shadow record on the stream carries a required `last_change`. `MonitorClient.get_last_change_wall(<shadow pane id>)` returns it (`_record_for` indexes shadows by their own pane id). No server or protocol change looks necessary.
+
+1. Subscribed: run the deep capture only when the shadow's `last_change` moves; otherwise reuse the previous text.
+2. Fallback (no server): one plain `tmux capture-pane -p -J`, and clean and parse only when the raw text differs from the last read.
+3. Phase stamp: write only when the value changes. `shadow_loop_publisher.py` does this for another pane option, including the read-back that `if-shell` makes necessary.
+
+Upper bound of the saving while shadows are idle: the capture (~12.8% of a core) plus the phase stamp (~1.0%), out of ~47% for all 33 minimonitors.
+
+Points to settle in the plan:
+
+- **Signal, not replacement text.** The server's capture is `-p -e`, 200 lines by default, without `-J`; the minimonitor's is 400 lines, joined. Check that every change that matters in the deep text moves `last_change`, including a pane resize and a change of `SHADOW_PLAN_CAPTURE_LINES`.
+- **Compare with a tolerance.** `last_change` is recomputed from the monotonic clock for each record and rounded to 1 ms, so an unchanged pane may show a slightly different value.
+- **A failed read is not "unchanged".** Take the change time before the capture and remember it only after a successful one. A `None` (not observed, not served) means capture.
+- **Identity.** Key the remembered text on the shadow pane and the followed pane, so a replacement shadow never inherits old text.
+- **Skip only the capture.** `_refresh_shadow_stale_banner` must still run on every tick (a block goes stale while the shadow's text stays the same), and so must `_service_review_loop`.
+- **Armed auto-recheck loop.** It deliberately ignores the stream and asks tmux directly (`_tick_shadow_lookup`), because a published listing can be a tick old. Decide explicitly whether an armed tick may reuse text; keeping its capture is the safe default.
+- **User actions keep a fresh capture:** the concern picker (`c`) and arming the loop (`L`).
 
 ## Goal
 
