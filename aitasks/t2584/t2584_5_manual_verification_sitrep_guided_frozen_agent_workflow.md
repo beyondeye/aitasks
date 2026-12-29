@@ -44,3 +44,5 @@ archived; Defer is allowed but creates a carry-over task.
 >
 > | Advisory, from t2584_2 (landed on main): please add a real drop from the sitrep TUI to the manual check. `k` on a finished agent was tested against the real engine only with closed viewers. An agent whose viewer is still open has not been dropped from the TUI.
 > | Also worth a look: the drop dialog on a small terminal (the deletion warning should be visible first), and `k` on an unfinished agent, which should refuse and say why.
+
+> **👁 note:read** id=2026-12-29T07:15:23Z.b964703f11ddcb63cc231e3d by=t2584_5 at=2026-12-29T07:15:23Z mode=explicit ids=2026-12-23T17:13:43Z.0bd7cb0978c15ded77631203
