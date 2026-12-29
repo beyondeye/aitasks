@@ -302,9 +302,9 @@ This costs a second planning pass. In return, no rules are built on evidence tha
 None identified.
 
 ### Goal-achievement risk: high
-- It is not known whether edits can be recorded well enough to show overlaps that the plans miss. So far there are only candidates: 72 task pairs, 10 of them with a file that both tasks committed · severity: high · → mitigation: shell_edit_capture_feasibility
-- The limits are judgements. One set wrongly could stop a useful capture or justify a useless one. The report shows the numbers beside each limit, and the user decides · severity: medium · → mitigation: shell_edit_capture_feasibility
-- The logs for part 1 probably start to disappear on 19 January 2027. After that, more pairs become unknown and the result less certain · severity: medium · → mitigation: shell_edit_capture_feasibility
+- It is not known whether edits can be recorded well enough to show overlaps that the plans miss. So far there are only candidates: 72 task pairs, 10 of them with a file that both tasks committed · severity: high · → mitigation: t2688
+- The limits are judgements. One set wrongly could stop a useful capture or justify a useless one. The report shows the numbers beside each limit, and the user decides · severity: medium · → mitigation: t2688
+- The logs for part 1 probably start to disappear on 19 January 2027. After that, more pairs become unknown and the result less certain · severity: medium · → mitigation: t2688
 
 ### Planned mitigations
 - timing: before | name: shell_edit_capture_feasibility | type: chore | priority: medium-high | effort: medium | inline_risk: high | added_complexity: high | addresses: unknown whether edits can be recorded well enough to help | desc: Measure whether capturing shell edits would show real overlaps that today's mark misses, whether it names the right task, and what it costs per command. Limits, method and decision table are in the sections "The investigation" and "Candidate list" of the t1343_6 plan and are copied into the task. Creates a capture task only if the benefit justifies it and the user agrees. | created: t2688
