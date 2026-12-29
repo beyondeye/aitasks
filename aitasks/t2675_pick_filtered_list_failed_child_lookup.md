@@ -1,14 +1,18 @@
 ---
 priority: low
+priority_changed_at: 1798541676109-39564396
+priority_reasons: [edge_case]
+priority_explanation: "Needs a failing lookup of a task's parts. That was only simulated in a review; no real failure is known."
+priority_verified_at: 2026-12-29 12:54
 effort: low
-depends: [2525_6]
+depends: [t2525_6]
 issue_type: bug
 status: Ready
 labels: [aitask_pick]
 anchor: 2525
 followup_kind: review_finding
 created_at: 2026-12-29 11:06
-updated_at: 2026-12-29 11:06
+updated_at: 2026-12-29 12:54
 ---
 
 The filtered list of `/aitask-pick` (Step 2a, used when a priority filter is chosen) asks
