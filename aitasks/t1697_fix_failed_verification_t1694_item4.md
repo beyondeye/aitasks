@@ -112,3 +112,5 @@ Reproduce the failure locally (see the commits and files above, and the origin a
 > **✅ gate:plan_approved** run=2026-12-29T08:08:29Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-29T08:30:00Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-29T09:00:43Z status=pass attempt=1 type=human
