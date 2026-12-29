@@ -50,3 +50,30 @@ updated_at: 2026-12-29 09:33
 ### Next steps
 
 Reproduce the failure locally (see the commits and files above, and the origin archived plan for implementation context), identify the offending change, and fix. This task was auto-generated from a manual-verification failure in t2584_5 item #11.
+
+## Diagnosis (from the verification run)
+
+At commit `436a3b973`, `h` on a frozen agent fails at once in `ait monitor` and
+in `ait minimonitor` when they are connected to the monitor status server, which
+is the default. It failed on three presses, over two agents and both TUIs:
+
+```
+Harvest frozen agent: agent-pick-9
+Error: MonitorClient: '_tmux_async' is producer state, not served by the subscription
+Harvest stopped before closing the agent.
+```
+
+- **Cause:** `.aitask-scripts/monitor/sitrep_close.py` calls the private
+  `self._monitor._tmux_async` in `_read_run_identity` and in `_harvest_for_close`
+  (the live-agent capture). `MonitorClient.__getattr__` (`status_client.py`)
+  serves only `GATEWAY_NAMES` in server mode and refuses that name.
+- **Likely fix:** use the public `tmux_run_async`, which is in `GATEWAY_NAMES` and
+  returns the same `(rc, stdout)`. Not tried here.
+- **Control:** with `AITASKS_MONITOR_SERVER=0` the same key works. The dialog
+  opened after 0.4 s, showed `Processing: checking…`, then "not finished — needs
+  review, triage c1", and never said "safe to drop".
+- **Nothing is lost when it fails:** the agent and its record are kept.
+- `h` on a live agent takes the same first call, so it should fail too. That was
+  not run.
+- The existing tests did not catch it. A regression test needs a client in server
+  mode, for both the frozen and the live route.
