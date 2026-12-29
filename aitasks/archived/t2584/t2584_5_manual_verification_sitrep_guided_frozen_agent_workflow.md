@@ -3,7 +3,7 @@ priority: medium
 effort: medium
 depends: [t2584_4]
 issue_type: manual_verification
-status: Implementing
+status: Done
 labels: [verification, manual]
 active_gates: []
 active_gates_filtered: []
@@ -15,7 +15,9 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 followup_kind: manual_verification
 created_at: 2026-12-21 22:54
-updated_at: 2026-12-29 09:33
+updated_at: 2026-12-29 16:32
+completed_at: 2026-12-29 16:32
+archival_id: arc_c48665a935aed938
 ---
 
 ## Manual Verification Task

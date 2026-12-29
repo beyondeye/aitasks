@@ -3,16 +3,17 @@ priority: medium-high
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Done
 labels: [sitrep, frozen_agents, monitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
-children_to_implement: [t2584_5]
 created_at: 2026-12-21 10:40
-updated_at: 2026-12-28 22:06
+updated_at: 2026-12-29 16:32
+completed_at: 2026-12-29 16:32
+archival_id: arc_1f3789f10d7129b2
 ---
 
 ## Goal
