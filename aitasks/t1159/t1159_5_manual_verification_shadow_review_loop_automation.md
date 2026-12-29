@@ -5,12 +5,12 @@ depends: [t1159_4, t1159_7, t1518]
 issue_type: manual_verification
 status: Ready
 labels: [verification, manual]
-verifies: [t1159_1, t1159_2, t1159_3, t1159_4, 1518, 1520, 1540, 1499, 1606]
+verifies: [t1159_1, t1159_2, t1159_3, t1159_4, 1518, 1520, 1540, 1499, 1606, 2651]
 folded_tasks: [1529, 1541, 1556, 1564, 1618]
 anchor: 1159
 followup_kind: manual_verification
 created_at: 2026-08-11 15:56
-updated_at: 2026-12-29 09:15
+updated_at: 2026-12-29 09:16
 ---
 
 ## Manual Verification Task
