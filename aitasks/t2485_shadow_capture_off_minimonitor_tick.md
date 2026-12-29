@@ -8,7 +8,7 @@ labels: [minimonitor, shadow, performance]
 gates: [risk_evaluated]
 anchor: 2034
 created_at: 2026-12-09 20:29
-updated_at: 2026-12-09 20:29
+updated_at: 2026-12-29 09:30
 ---
 
 ## Context
@@ -16,6 +16,27 @@ updated_at: 2026-12-09 20:29
 t2437 measured one followed agent with a shadow pane against the same round without one, 4 minimonitors on 12 synthetic agents: the whole set used 7.06% of a core instead of 4.94% (+2.1). Of that, +1.25 was the following client's children, one `aitask_shadow_capture.sh` run and one tmux `set-option` on every 3 s tick, and +0.57 was the status server (`aidocs/benchmarks/monitor_cpu/results_t2437.md`, section "Shadow pane"; one replicate, the second was discarded). The finding was sent to t2444 as a note, but t2444 is about the sitrep refresh, so the cost has no owning task.
 
 The capture path is `monitor_core.capture_shadow_text` (runs `aitask_shadow_capture.sh --deep`), called from `minimonitor_app.py` (around lines 7060 and 7289). Which of those calls run on every tick, and what the per-tick `set-option` writes, was not checked when this task was written.
+
+## Live measurement of the helper processes (2026-12-29)
+
+Measured on the live host (omg16, 24 cores, other agents and tests running), code at 436a3b973. One 50 s window over all 33 minimonitors, polling `/proc/<pid>/task/*/children` about every 1.5 ms. CPU per launch is the mean of 20 separate runs. One sample, not a controlled benchmark: the figures do not replace the `bench.py` comparison below.
+
+It answers the open question in Context: both the capture and the option write run on **every** 3 s tick, with no check for a change. 23 of the 33 minimonitors had a shadow pane, and each of them ran the capture 10 times in a 30 s window.
+
+| helper | launches/s | CPU ms per launch | % of a core |
+|---|---|---|---|
+| `aitask_shadow_capture.sh --deep --any-pane` | 7.7 | 16.7 | ~12.8 |
+| `tmux list-panes` (`_update_own_window_info`; every minimonitor, with or without a shadow) | 9.4 | 1.4 | ~1.3 |
+| `tmux if-shell … set-option` (phase stamp) | 7.5 | ~1.4 (assumed, not measured) | ~1.0 |
+| `tmux show-options @aitask_shadow_analyzed_at` (freshness, every other tick) | 3.3 | 1.3 | ~0.4 |
+| all reaped children, from the parents' counters | | | 16.6 |
+
+The minimonitors' own processes used 30.2% of a core in the same window, so the capture script was about 27% of their total (own + children).
+
+- Per-tick call site: `minimonitor_app.py:8212`, right after `_restamp_shadow_phase`. The calls at 7152 (arming the loop), 7976 and 7985 (concern picker) are user actions.
+- One capture run starts at least 12 processes (bash subshells, `dirname`, two `sed`, `awk`, two tmux calls). A single tmux call costs about 1.4 ms, so most of the 16.7 ms is probably shell and process start-up. That split was not measured.
+- A smaller step than the two options under Goal: one `tmux capture-pane -p -J` call with the cleaning done in Python. It should remove most of the cost per run but keeps the capture on every tick. The cleaned text must stay identical to the script's, because the concern parser depends on it.
+- The `list-panes` call is outside this task's shadow scope and is listed only for completeness.
 
 ## Goal
 
