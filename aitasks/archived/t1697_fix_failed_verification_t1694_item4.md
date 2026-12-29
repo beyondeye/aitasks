@@ -127,3 +127,7 @@ Reproduce the failure locally (see the commits and files above, and the origin a
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/1697/risk_evaluated_2026-12-29T09:01:47Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-29T09:02:24Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_4c0fa10ac990e305
