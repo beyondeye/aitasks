@@ -3,12 +3,15 @@ priority: medium
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Done
+archived_reason: obsolete
 labels: [aitask_monitormini]
 anchor: 1159
 followup_kind: upstream_defect
 created_at: 2026-08-12 23:38
 updated_at: 2026-12-29 09:15
+completed_at: 2026-12-29 09:15
+archival_id: arc_0d8df7d2c295aa9b
 ---
 
 ## Origin
