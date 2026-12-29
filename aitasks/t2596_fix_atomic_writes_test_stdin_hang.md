@@ -3,14 +3,15 @@ priority: low
 effort: low
 depends: []
 issue_type: test
-status: Ready
+status: Implementing
 labels: [test_infrastructure, tests]
 gates: [risk_evaluated]
 folded_tasks: [2668]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2503
 followup_kind: upstream_defect
 created_at: 2026-12-21 17:04
-updated_at: 2026-12-28 22:58
+updated_at: 2026-12-29 09:22
 ---
 
 ## Origin
