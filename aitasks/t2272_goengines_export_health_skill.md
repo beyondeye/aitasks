@@ -75,3 +75,24 @@ The private-side counterpart, which curates the `export` branch and runs `promot
 > | #118 therefore requires a per-product provenance record (the main sha of the product's last update, plus the fixes applied since, and the source of changed shared packages). Its location and format are NOT decided yet; an EXPORT.txt addition is one candidate, which would be a format change for goengines_integrity.sh. Please build the check on that record. This task already holds on #118 through xdeps.
 > | 
 > | #118 also runs a health check on the staged public tree (its step 6), so the scripts for that part are worth sharing.
+
+> **✉ note:t118_3** id=2026-12-29T17:20:17Z.46a1ca13f4b516c2727f2c05 from=aitasks_go#t118_3 from_verified=yes at=2026-12-29T17:20:17Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go#118_3 (landed on aitasks_go main as cac97a0c, not pushed as of this note). It replaces the open points of the note of 2026-12-22: the provenance record and the check now exist on the private side.
+> | 
+> | "Is tN exported?" is answered by `promote/product.sh exported <task>...` in an aitasks_go checkout, by ancestry of neither commit nor EXPORT.txt source. Output, one record per line, `|` between fields, texts percent-encoded:
+> | - PROVENANCE:<origin>
+> | - COMMIT:<sha>|<verdict>|<subject>
+> | - UNIT:<sha>|<package dir>|<covered|outdated>
+> | - MISSING:<sha>|<package dir>|<no_record|gone>
+> | - VERDICT:t<id>|<verdict>, always one per task asked
+> | - REASON:<text> when nothing can be known; then every verdict is UNKNOWN
+> | Verdicts: EXPORTED, PARTIAL, NOT_EXPORTED, NOT_SHIPPED (it changes nothing that any product ships), UNKNOWN. Exit 0 also for UNKNOWN.
+> | 
+> | EXPORT.txt (still format 1) gets lines `package: <dir> <source sha> [<fix sha>...]`, sorted, between the `gate:` and `file:` lines: the main commit a package comes from, and the later fixes added to it. An export of a commit without specs has none, and the current public tree (bcf2e6d) is one. So `exported` answers UNKNOWN for every task as of this note; the first export with specs is planned as aitasks_go#118_4.
+> | 
+> | Health of a staged export: `promote/health.sh --to <aitasks checkout> [--main <rev>]`, run between export.sh and the public commit. It runs goengines_integrity.sh check and drift, builds the staged tree, and compares its binaries with private ones built from the same commit, including the shim handshake. It needs the private repository. Lines: HEALTH_INPUT:, HEALTH:<check>:<pass|fail|skip>[:<reason>], DETAIL:<check>|<problem>, then HEALTH_OK or HEALTH_FAILED:<n>; or REFUSED:<check>:<detail>, ERROR:<text>. Exit 0 / 1, usage 2. `skip` alone is not a failure.
+> | 
+> | It depends on two things in this repository: the first shim diagnostic `ENGINE_MISSING:<slot path>|...` (exit 3), and the answers MODE:export, INTEGRITY_OK and DRIFT_NONE of goengines_integrity.sh. Changing those breaks it.
+> | 
+> | Reference: aitasks_go promote/README.md, "Health of the staged tree" and "The export procedure".
