@@ -7,12 +7,13 @@ priority_verified_at: 2026-12-29 19:05
 effort: medium
 depends: [t2584_3]
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [sitrep, monitor, minimonitor]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 followup_kind: verification_failure
 created_at: 2026-12-29 09:33
-updated_at: 2026-12-29 19:05
+updated_at: 2026-12-29 19:25
 ---
 
 ## Goal
