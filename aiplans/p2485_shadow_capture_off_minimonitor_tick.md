@@ -241,3 +241,22 @@ shadow launch (`spawn_shadow`), and the action-time reads: `c` and `L` call
 
 Review and commit follow the shared workflow's Step 8; cleanup, gates and
 archival follow Step 9 (Post-Implementation).
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-29 17:45)
+- **Requested by user:** in `tests/test_shadow_text_signal_live.py`, `emit` opened the FIFO for writing before it set its deadline, so with no reader the open blocked for ever and the timeout never fired. The item was marked as a follow-up; it was small and in this task's own new file, so it was fixed here.
+- **Changes made:** confirmed first: with a 3 s limit, both a killed shadow pane and a replaced reader hung until a 12 s watchdog. The test now holds the FIFO open for reading and writing without blocking, and one deadline covers the write and the wait. The pane runs one `cat` that never sees an end of file, which also removes a broken-pipe race between two writes. The file's direct `tmux` calls got a timeout. After the change a killed pane fails at once, and a replaced reader and a full pipe fail at the deadline. Eight runs in a row pass, and leaving out `history_size` or `last_change` still fails the tests.
+- **Files affected:** `tests/test_shadow_text_signal_live.py`
+
+## Final Implementation Notes
+- **Actual work done:** as planned. A subscribed, unarmed minimonitor reuses its last deep shadow capture while the stream's change signal stands still, for at most 30 s (`_tick_shadow_text`, `_shadow_change_signal`, `_drop_shadow_text`). The picker drops the stored text after each successful read, and a counter keeps an overtaken tick capture from being stored. The phase option is read each tick and written only when it differs. Tests, `shadow_agent.md` and the benchmark page were done as listed.
+- **Measured result:** for one idle shadow, the following minimonitor's extra helper CPU went from 1.13% to 0.26% of a core (two replicates on a loaded host). Over 40 ticks: 40 captures became 3, 40 phase writes became 0, and 40 option reads were added. The status server's share for a shadow is unchanged, and the tmux server's difference was not consistent. Details: `aidocs/benchmarks/monitor_cpu/results_t2485.md`.
+- **Deviations from plan:** the server's history window is documented as `capture_lines` (200 by default), because it is a setting. Width and height in the signal are redundant with the other fields in the live test and were kept as planned. `tests/test_minimonitor_concern_action.py` needed no change, because the new state has class defaults.
+- **Files added during implementation:** None
+- **Issues encountered:** the first benchmark run failed in every arm, also on unchanged code, because the probe launcher stops on a removed method (see the defect below). The runs used scratch copies of the launcher without that counter. The benchmark's "after" code differs from the committed file only in docstrings.
+- **Key decisions:** the signal is treated as approximate, so the stored text expires; no phase cache and no two-identical-captures rule, because their saving did not justify the state.
+- **Verification:** whole Python suite passed before the review (16607 passed, 6 skipped, plus 67 in the serial part); after the review change only the three affected test files were rerun (96 passed). In-memory mutants: removing any rule fails at least one test, except the verdict check, which is equivalent because other verdicts carry no pane. Running minimonitors keep the old code until they are restarted.
+- **Documentation review:** `aidocs/framework/shadow_agent.md`: level findings:1, prose findings:1, reader not run, claims ok. `aidocs/benchmarks/monitor_cpu/README.md` and `results_t2485.md`: level findings:1, prose ok, reader not run, claims ok. Dispositions: no `depth` field on all three, left as is because aidocs/ pages carry none; only the changed passages of `shadow_agent.md` were checked for prose, left as is because the rest is outside this task.
+- **Upstream defects identified:**
+  - `aidocs/benchmarks/monitor_cpu/mm_probe.py:67,289,379 — the probe launcher still patches MiniMonitorApp._compute_completed_panes, removed in b6ba28d67 (2026-12-18), so every benchmark arm with a probe launch exits at start ("patch site missing"); live_stacks.py:178,234 names the same method`
