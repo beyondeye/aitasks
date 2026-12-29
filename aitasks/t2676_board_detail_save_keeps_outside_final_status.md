@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798541676581-6fb3729b
+priority_reasons: [edge_case, correctness_risk]
+priority_explanation: "Needs a status edit in an open board window at the moment another session finishes or merges the same task. Older behaviour, no real case known."
+priority_verified_at: 2026-12-29 12:54
 effort: low
 depends: []
 issue_type: bug
@@ -8,7 +12,7 @@ labels: [aitask_board]
 anchor: 2525
 followup_kind: review_finding
 created_at: 2026-12-29 11:06
-updated_at: 2026-12-29 11:06
+updated_at: 2026-12-29 12:54
 ---
 
 In the board's task detail dialog, `save_changes()` reloads the task file and then writes every
