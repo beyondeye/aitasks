@@ -122,3 +122,7 @@ one slice of it. The rules every slice must respect:
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2510_6/risk_evaluated_2026-12-29T16:14:09Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-29T16:14:44Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_a239d5c47e45a587
