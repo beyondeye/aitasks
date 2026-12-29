@@ -1,5 +1,9 @@
 ---
-priority: medium-low
+priority: low
+priority_changed_at: 1798552056551-183c1314
+priority_reasons: [cleanup, user_facing]
+priority_explanation: "Only the ends of help lines are missing and nothing breaks. 13 lines are cut at 80 columns, 5 at 140 and 1 at 270 (2026-12-29). One style line fixed the wrapping in a trial."
+priority_verified_at: 2026-12-29 15:47
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2672
 followup_kind: upstream_defect
 created_at: 2026-12-29 12:56
-updated_at: 2026-12-29 12:56
+updated_at: 2026-12-29 15:47
 ---
 
 ## Origin
