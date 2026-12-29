@@ -1,5 +1,9 @@
 ---
-priority: medium-low
+priority: low
+priority_changed_at: 1798563556035-65a32ab5
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "The 'not finished' line is hidden only in windows under about 55 rows and with several related items. Dropping an unfinished agent there is refused anyway, and the sitrep redesign (t2590) will probably change this screen."
+priority_verified_at: 2026-12-29 18:59
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2584
 followup_kind: verification_failure
 created_at: 2026-12-29 16:31
-updated_at: 2026-12-29 16:31
+updated_at: 2026-12-29 18:59
 ---
 
 ## Problem
