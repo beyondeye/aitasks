@@ -27,3 +27,15 @@ Give users the same Shift+Left and Shift+Right agent filters in `ait monitor` an
 - Exercise real key presses in the full monitor. From all, Shift+Right hides inactive rows and Shift+Left brings them back. Shift+Left from all reaches starred. Cover a selected row disappearing, zero matches and recovery, an agent appearing during refresh, and a hidden auto-switch or focus-request target. Verify arrows, help and previews still work.
 - Adapt the P-specific checks in `tests/test_monitor_parked_filter.py` and `tests/test_monitor_frozen_filter.py`. Retain t1697's filter-independent keyboard regression coverage. Run the minimonitor filter and shared-state suites, including `tests/test_minimonitor_filter_and_jump.py` and `tests/test_minimonitor_shared_filter.py`.
 - Check help and both sets of user docs under `website/content/docs/tuis/`. Smoke-test both apps together to verify shortcut parity and the intended independence of their selections.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t1697** id=2026-12-29T09:01:54Z.9672fa606cd8322827095f91 from=t1697 from_verified=yes at=2026-12-29T09:01:54Z base=5b783139a6420771be980322b500bf93172aa409 base_branch=main dirty=yes host=omg16
+>
+> | t1697 landed (commit 5b783139a). Facts that may help this task:
+> | 
+> | - The focus bug was not specific to P. Any structural rebuild of the monitor's pane list could leave focus on a detached card. `_rebuild_pane_list` now removes the cards in one call, and `_restore_focus` accepts a focused card only if it is the mounted one. Neither reads any filter state, so a new way of hiding rows gets the same protection.
+> | - When the saved card is not in the list, `_restore_focus` focuses the first visible card. Choosing the neighbour of a hidden card is still done by `_hand_off_focus_before_hiding`, which only looks at parked and frozen. Other modes that hide the focused card would land on the first card unless that hook is widened.
+> | - `tests/lib/monitor_focus_harness.py` mounts the real MonitorApp over an editable agent list. It has no filter knowledge; pass `prepare(app)` for marks or filter state.
+> | - `tests/test_monitor_list_rebuild_focus.py` uses only arrow keys and `?`, so it should need no edits when P is removed. Of the tests t1697 added, only `FilterKeyFocusTests` in `tests/test_monitor_parked_filter.py` presses P.
