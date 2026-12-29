@@ -3,14 +3,17 @@ priority: high
 effort: high
 depends: [t1159_6, t1159_7]
 issue_type: feature
-status: Ready
+status: Done
+archived_reason: obsolete
 labels: [shadow, aitask_monitormini, task_workflow, review_loop]
 gates: [risk_evaluated]
 anchor: 1159
 created_at: 2026-08-13 10:00
 updated_at: 2026-12-29 09:15
+completed_at: 2026-12-29 09:15
 boardcol: now
 boardidx: 1094
+archival_id: arc_ff9ad628bbc76dde
 ---
 
 Make shadow review-loop **non-convergence visible and actionable**.
