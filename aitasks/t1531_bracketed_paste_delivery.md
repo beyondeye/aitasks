@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798528593039-106d7cbd
+priority_reasons: [edge_case]
+priority_explanation: "Sending already checks the text before Enter and retries. The loop log has one failed submit, from October."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: []
 issue_type: enhancement
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-16 18:28
-updated_at: 2026-08-16 18:28
+updated_at: 2026-12-29 09:16
 ---
 
 ## Origin
