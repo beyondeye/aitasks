@@ -11,8 +11,9 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-27 11:29
-updated_at: 2026-12-28 22:15
+updated_at: 2026-12-29 16:39
 ---
 
 ## Goal
@@ -75,3 +76,8 @@ Follow up on t1343_3. The shared status server from t1343_5 compares declaration
 > | What still makes a task unknown: any other change to an approved plan, files added with `ait claims add` (`own_runtime_proposed`), and tasks without an approved list. The remaining formatting cases are under "Limits" in `aidocs/framework/file_claims.md`.
 
 > **👁 note:read** id=2026-12-28T20:14:44Z.ed638cee7b0274ac0ec1dee6 by=t1343_6 at=2026-12-28T20:14:44Z mode=explicit ids=2026-12-27T20:47:29Z.1d34492242f1d188542e25ca,2026-12-28T07:01:46Z.de6f0e7ee8255f682d61ba81,2026-12-28T14:04:56Z.720e272f6eaa1c27dd25bd3c
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-29T14:39:23Z status=pass attempt=1 type=human
