@@ -86,3 +86,5 @@ Stop paying a capture and an option write on every tick for a shadow pane whose 
 > | - Not touched: the followed agent's own path, i.e. `capture_shadow_text` (`aitask_shadow_capture.sh`) and the phase stamp's `set-option`. The +1.25 this task cites comes from those, so it should still be there. It was not measured again.
 > | - Line numbers in minimonitor_app.py moved.
 > | - A pattern that may help with the per-tick option write: `monitor/shadow_loop_publisher.py` writes a pane option only when the wanted state changes, confirms it by reading the pane back, and then sends nothing while the producer's listing agrees.
+
+> **👁 note:read** id=2026-12-29T07:39:19Z.998105a90bb3aeb4aa85c7bb by=t2485 at=2026-12-29T07:39:19Z mode=explicit ids=2026-12-24T10:38:45Z.fb7a5fa64e7005c41a89e50d
