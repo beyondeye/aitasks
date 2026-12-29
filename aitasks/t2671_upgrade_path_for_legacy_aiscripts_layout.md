@@ -3,10 +3,11 @@ priority: medium
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [install_scripts, installation, ait_setup, ait_dispatcher]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-29 08:48
-updated_at: 2026-12-29 08:48
+updated_at: 2026-12-29 08:50
 ---
 
 ## Problem
