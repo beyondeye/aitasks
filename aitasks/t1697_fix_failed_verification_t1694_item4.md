@@ -3,17 +3,16 @@ priority: medium
 effort: medium
 depends: [1685]
 issue_type: bug
-status: Implementing
+status: Ready
 labels: [verification, bug]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
-assigned_to: dario-e@beyond-eye.com
 anchor: 1685
 followup_kind: verification_failure
 created_at: 2026-09-02 19:02
-updated_at: 2026-09-02 22:31
+updated_at: 2026-12-29 09:27
 ---
 
 ## Failed verification item from t1685
