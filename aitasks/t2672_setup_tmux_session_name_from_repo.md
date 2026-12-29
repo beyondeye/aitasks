@@ -3,11 +3,12 @@ priority: medium
 effort: low
 depends: []
 issue_type: enhancement
-status: Ready
+status: Implementing
 labels: [ait_setup, tmux]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-12-29 09:01
-updated_at: 2026-12-29 09:01
+updated_at: 2026-12-29 10:02
 ---
 
 `ait setup` should explain its tmux session name question, and suggest the project's remote repo name instead of the fixed word `aitasks`.
