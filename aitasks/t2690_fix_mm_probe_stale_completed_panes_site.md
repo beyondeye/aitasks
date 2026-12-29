@@ -1,5 +1,9 @@
 ---
 priority: medium
+priority_changed_at: 1798565462252-0f687a05
+priority_reasons: [enables_planned, current_focus]
+priority_explanation: "More measuring of the monitors' CPU use is planned soon. The re-measurement in t2552 needs the benchmark's detailed mode, which has stopped at start since 2026-12-18. The repair is small."
+priority_verified_at: 2026-12-29 19:31
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2034
 followup_kind: upstream_defect
 created_at: 2026-12-29 18:38
-updated_at: 2026-12-29 18:38
+updated_at: 2026-12-29 19:31
 ---
 
 ## Origin
