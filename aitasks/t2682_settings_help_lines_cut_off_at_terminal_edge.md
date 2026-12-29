@@ -39,3 +39,22 @@ t2672 put its explanation of `default_session` into `detail` first, and review f
 ## Suggested fix
 
 Give `.section-hint` a width that lets it wrap, and check each tab at 80 and 140 columns. Then decide whether the Tmux tab should show `detail` or whether those texts should go.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2672** id=2026-12-29T13:48:01Z.c1f62b6fa11cce13717ae6c5 from=t2672 at=2026-12-29T13:48:01Z base=75d702f30d29e72585e47e79db17cd00a66192fa base_branch=main dirty=yes host=omg16
+>
+> | Measurements made on 2026-12-29 while the priority of this task was assessed. They add to the task's text, which says that only the Tmux tab was measured. Offered as context; check them against the tree.
+> | 
+> | Help lines (`.section-hint` labels) wider than their tab, over all 9 tabs:
+> | 
+> | - 80 columns: 13 lines in 7 tabs. Board and Models had none.
+> | - 100 columns: 9 lines. 120 columns: 8 lines.
+> | - 140 columns: 5 lines, in Project Groups, Artifacts and Shortcuts.
+> | - 200 columns: 3 lines, one in each of those three tabs.
+> | - 270 columns: 1 line, in Shortcuts.
+> | 
+> | A trial with `width: 1fr` added to `.section-hint`, in a subclass of the app and not in the repo, left no line cut off at 80 or 140 columns.
+> | 
+> | Limits of the measurement: it used a scratch project with an almost empty config, so tabs that list profiles, models or many settings can have more lines in a real project. Dialogs that use the same class were not measured. How the tabs look with the taller text was not checked.
