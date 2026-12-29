@@ -1,16 +1,48 @@
 ---
 priority: medium
 effort: medium
-depends: [t1159_5]
+depends: []
 issue_type: feature
 status: Ready
 labels: [shadow, aitask_monitormini]
 anchor: 1159
 created_at: 2026-08-12 17:14
-updated_at: 2026-08-16 12:00
+updated_at: 2026-12-29 09:16
 ---
 
 Add an always-shown concern status line to minimonitor: a persistent line showing (1) the shadow's current concern round and its review date/time, (2) a glyph reflecting the concern staleness state (stale vs fresh), and (3) the auto-recheck loop's armed/disarmed state (see "Scope addition" below). Requested by the user during t1159_2 plan review (2026-08-12); routed to a dedicated sibling so t1159_2 stays focused on the auto-recheck loop.
+
+## What is left (rewritten 2026-12-29)
+
+This section governs; the sections below are the original request, and their line numbers
+and some of their premises are old.
+
+**Already there, but only for the agents in the list:** concern count, freshness colour
+and a short loop mark on every row (t2526, t2602). The followed agent is not in that
+list. Its docked card shows none of this, and neither the round nor the review time
+appears anywhere but in the picker and the toasts.
+
+**To do:** show, for the **followed agent**,
+
+1. concern count and freshness,
+2. round and review time,
+3. whether the auto-recheck loop is on, including a visible mark when it is **off**.
+
+**Reuse:** `monitor_shared.shadow_concerns_mark`, `format_concern_cell`,
+`format_loop_mark` and `review_loop.published_status`. Round and time still need
+`parse_block_meta`; `concern_parser.is_triage_block` tells a triage from a review. Decide
+whether to use the stale banner's combined verdict or the rows' block-age verdict: the
+two can differ.
+
+**Open point:** the rows show no mark when the loop is off (t2602's choice). The request
+below asks for a visible "off" here. `format_loop_mark` has no such mark yet.
+
+**No dependency on t1159_5:** that was only the automatic sibling order.
+
+**Documentation, in this task:** update the state and card tables in
+`website/content/docs/tuis/minimonitor/reference.md`, and
+`aidocs/framework/shadow_agent.md` where it describes these surfaces. Take every quoted
+text from the code, not from memory.
 
 ## Context
 
@@ -42,15 +74,13 @@ whether the auto-recheck loop is on.** Verified on `main`:
   swap to an agent with no readiness detector).
 
 Requirement: this always-on line must carry the loop state as **a field on the
-line** — the same treatment t1503 pins for its non-convergence indicator, not a
-fourth widget. Both polarities must be pinned by tests:
+line**, not a fourth widget. Both polarities must be pinned by tests:
 DISARMED must render a *positive* mark, not an empty string, and the
 ARMED/DELIVERING/FIRED/
 "holding for shadow" distinctions t1159_2's banner already draws must not be
 lost when this line subsumes or coexists with `#mini-loop-status`.
 
-Whichever way the subsume-vs-coexist decision goes, record it here — t1503
-inherits it, and it now governs three widgets (`#mini-shadow-stale`,
+Whichever way the subsume-vs-coexist decision goes, record it here: it now governs three widgets (`#mini-shadow-stale`,
 `#mini-loop-status`, this line) rather than two. If the line subsumes
 `#mini-loop-status`, its transient states must survive the move; if the two
 coexist, this line's loop field is the *always-on* half and `#mini-loop-status`
@@ -85,11 +115,6 @@ to it as `_deliver_recheck`, but on `main` it is `_fire_shadow_recheck`
   indistinguishable from "loop is off". Land t1525's delivery fix independently;
   this line only has to report the state honestly, never compensate for it.
 - **t1493** (recheck rounds leave stale concerns in picker): its consumer-side block-age freshness check may share display logic with this line's staleness glyph.
-- **t1503** (surface review-loop non-convergence, `depends: [t1159_6, t1159_7]`)
-  plans its non-convergence indicator as a **field on this status line**, not a
-  fourth widget. Keep the line's update seam extensible with an extra field, and
-  record whichever subsume-vs-coexist decision you take against
-  `#mini-shadow-stale` / `#mini-loop-status` so t1503 inherits it.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
