@@ -1,5 +1,9 @@
 ---
 priority: medium
+priority_changed_at: 1798528589732-1f9854b4
+priority_reasons: [user_facing]
+priority_explanation: "Other agents' rows show concern count, freshness and loop state, but your own agent's card does not, and round and time are missing. Smaller than first planned."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: []
 issue_type: feature
