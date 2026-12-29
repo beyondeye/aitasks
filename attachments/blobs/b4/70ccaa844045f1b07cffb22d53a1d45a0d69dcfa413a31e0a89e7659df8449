@@ -1,0 +1,858 @@
+{
+ "schema_version": "1.1.0",
+ "trail_id": "trail-install-setup",
+ "title": "Installation and setup improvements",
+ "owner": "aitasks#2327",
+ "scope": {
+  "kind": "ad_hoc",
+  "topics": [],
+  "selection_note": "Hand-picked on 2026-11-17: pending tasks whose labels or names concern install.sh, aitask_setup.sh, ait upgrade or what setup installs, plus the four tasks created in the same session (t2325, t2326, t2327, t2328). Test-map engine internals and unrelated go_engine tasks were left out, as were four install-related tasks that belong to other efforts' dependency chains (t2074_3, t2192, t835_3, t1893_13). t623 was given as a parent id, which pulled in its remaining child t623_7. Widened on 2026-12-29, with the user's approval, with eight tasks created since then that change install.sh or aitask_setup.sh: t2381, t2382, t2622, t2623, t2632, t2645, t2671 and t2672."
+ },
+ "generation": {
+  "generated_at": "2026-12-29T07:44:03Z",
+  "generator": {
+   "agent_string": "claudecode/opus5_6",
+   "skill": "aitask-trail"
+  },
+  "input_digest": "f71e5fa17825b9b9",
+  "inputs": [
+   {
+    "ref": "aitasks:aiplans/p2671_upgrade_path_for_legacy_aiscripts_layout.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks:aiplans/p623_more_installation_methods.md",
+    "kind": "plan_file"
+   },
+   {
+    "ref": "aitasks#1195",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1376",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1385",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1386",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1387",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1478",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1620",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1757",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1775",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1841",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1906",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#1917",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2107",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2139",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2193",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2205",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2237",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2325",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2326",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2327",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2328",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2381",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2382",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2622",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2623",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2632",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2645",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2671",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#2672",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#623",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#623_7",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#638",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#700",
+    "kind": "task_file"
+   },
+   {
+    "ref": "aitasks#729",
+    "kind": "task_file"
+   }
+  ]
+ },
+ "freshness": {
+  "state": "current",
+  "checked_at": "2026-12-29T07:44:03Z"
+ },
+ "narrative": {
+  "problem_statement": "Installation and setup work is spread over many pending tasks (34 tracked here): work in progress on skill delivery, small defects in the setup and install scripts, outstanding manual verifications, a new binary to install, and a planned change to where framework code lives. The scripts themselves have become hard to change (aitask_setup.sh is 7985 lines in one file).",
+  "recommendation_summary": "Finish the work in progress, repair the failing setup test and settle the legacy upgrade path, then split the scripts and add ait doctor, and only then build unattended setup, the shared install mode and the new binary. The small follow-up fixes and manual checks are side work that nothing here waits for.",
+  "overview": "Next to pick is t2623: a small fix for a setup test that fails today, which t2328 relies on. Two tasks are in progress on the same scripts, t2381 and t2382 (skill delivery for OpenCode and Codex); let them land before starting the split. t2671 (upgrade path for the old aiscripts/ layout) was postponed on 2026-12-29 with a saved plan that still needs approval. It fits best before the split too, because its plan names functions the split moves.\n\nThe pivot is still t2328, which splits the setup and install scripts into modules. It is not a recorded dependency of anything, but t2326 and t2327 both edit those scripts heavily. t2325 (ait doctor) is the one recorded dependency between members of this trail that orders new work: t2327 depends on it. t2325 and t2328 both separate the checks from the code that installs, so plan them together.\n\nAfter that, t2672 settles the default session name before t2326 (unattended setup) documents a default for every prompt. t700 decides which skills ship and comes before t2327 (shared install mode), which still has to be split into children. t2139 (the ait-tui binary) is no longer blocked: t2138 has landed.\n\nThe small fixes and manual verifications that used to be waves 1 and 2 are now one side-work wave at the end, because no later task needs them first. Two of them look finished already and only need checking and closing: t1775 and t1376. t638 describes a very old version and needs rewriting before it is run.\n\nFour install-related tasks are deliberately not members, because each is sequenced in another effort: t2074_3 (setup layout repair, high priority), t2192 (task-query engine), t835_3 (agy agent) and t1893_13 (missing-dependency hints). All four are still open and edit the same scripts, so check them before starting t2328.",
+  "method_note": "Lite trail. Membership was chosen by hand from labels, filenames and mentions of the setup and install scripts, not derived from a topic, so related tasks may be missing. Wave order is advisory: between new-work members only the dependency of t2327 on t2325 is recorded in task metadata. The follow-up task files and the start of the t2671 plan were read, and their claims were compared with the current scripts for t1195, t1376, t1385, t1478, t1620, t1775, t1917, t2193, t2205 and t2237 by reading code only. tests/test_setup_failopen_probes.sh was run and failed as t2623 describes. The dependencies outside the trail (t1374, t1852_5, t637, t727, t623_6, t2138) are archived as Done. Not verified: the defects themselves were not reproduced, no other test was run, and the progress of the two tasks in progress was not checked beyond their status and lock."
+ },
+ "waves": [
+  {
+   "wave_id": "w1-in-progress",
+   "ordinal": 1,
+   "title": "Finish the open setup and install work",
+   "purpose": "Land the two tasks in progress on skill delivery, repair the setup test that fails, and carry out the upgrade-path fix that already has a written plan.",
+   "why_now": "t2328 moves code out of these scripts and compares every setup test before and after each move. Unfinished edits to the same functions and a test that already fails would both make that comparison unreliable, and a plan written against the current functions would have to be redone after the move.",
+   "entries": [
+    {
+     "entry_id": "e-2381",
+     "task": "aitasks#2381",
+     "topic": "aitasks#2365",
+     "classification": "core",
+     "snapshot": {
+      "status": "Implementing",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "In progress. OpenCode setup installs only part of the rendered headless skills. The fix extends the manifest-based delivery that Codex already uses to OpenCode.",
+     "confidence": "medium",
+     "position": 1
+    },
+    {
+     "entry_id": "e-2382",
+     "task": "aitasks#2382",
+     "topic": "aitasks#2365",
+     "classification": "core",
+     "snapshot": {
+      "status": "Implementing",
+      "priority": "low",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "risk_mitigation"
+     },
+     "rationale": "In progress. Removes retired skill directories from the Codex staging area; its own text suggests handling the OpenCode staging together with t2381.",
+     "confidence": "medium",
+     "position": 2
+    },
+    {
+     "entry_id": "e-2623",
+     "task": "aitasks#2623",
+     "topic": "aitasks#1343",
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "t2328 checks each move against the setup tests, and tests/test_setup_failopen_probes.sh fails today (120 passed, 1 failed). The failing check covers every call site at once, so while it is red a call site broken by the split would not show up as a new failure.",
+     "confidence": "high",
+     "position": 3
+    },
+    {
+     "entry_id": "e-2671",
+     "task": "aitasks#2671",
+     "topic": "aitasks#2671",
+     "classification": "core",
+     "snapshot": {
+      "status": "Postponed",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Gives projects on the pre-v0.9.0 aiscripts/ layout a working upgrade path. Postponed on 2026-12-29 at the plan prompt: the plan is saved but not approved, and nothing is implemented. That plan names functions in install.sh and aitask_setup.sh that t2328 moves, so done afterwards it would need reworking.",
+     "confidence": "medium",
+     "position": 4
+    }
+   ]
+  },
+  {
+   "wave_id": "w3-restructure",
+   "ordinal": 2,
+   "title": "Make the scripts workable",
+   "purpose": "Split the setup script (7985 lines) and the installer (2168 lines) into modules, and add the read-only health check.",
+   "why_now": "Both later waves change what setup does. The setup script has grown by about 760 lines since this trail was first written, so the difficulty this wave removes is increasing.",
+   "entries": [
+    {
+     "entry_id": "e-2328",
+     "task": "aitasks#2328",
+     "topic": "aitasks#2328",
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Behaviour-preserving split into per-concern modules. Not a recorded dependency of anything, but the task itself says it is best done before t2326 and t2327, which both edit these scripts heavily.",
+     "confidence": "medium",
+     "position": 1
+    },
+    {
+     "entry_id": "e-2325",
+     "task": "aitasks#2325",
+     "topic": "aitasks#2325",
+     "classification": "hard_prerequisite",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "ait doctor. A recorded dependency of t2327. It needs the installed/correct predicates separated from the code that installs, which is the same extraction t2328 performs, so the two must be coordinated.",
+     "confidence": "high",
+     "position": 2
+    }
+   ]
+  },
+  {
+   "wave_id": "w4-capabilities",
+   "ordinal": 3,
+   "title": "Setup capabilities",
+   "purpose": "Give setup a sensible session-name default, add unattended setup, and bring the agent-instructions seed back in line.",
+   "why_now": "These are independent of the shared install and useful to in-repo installs immediately.",
+   "entries": [
+    {
+     "entry_id": "e-2672",
+     "task": "aitasks#2672",
+     "topic": "aitasks#2672",
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ]
+     },
+     "rationale": "Suggests the repository name for the tmux session instead of the fixed word aitasks, also in non-interactive runs. t2326 has to give every prompt a documented default, so settling this one first avoids documenting a default that is about to change.",
+     "confidence": "medium",
+     "position": 1
+    },
+    {
+     "entry_id": "e-2326",
+     "task": "aitasks#2326",
+     "topic": "aitasks#2326",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Unattended setup for fresh clones and cloud sessions. Has to audit every step of setup's main(), which is far easier after the split.",
+     "confidence": "medium",
+     "position": 2
+    },
+    {
+     "entry_id": "e-1757",
+     "task": "aitasks#1757",
+     "topic": "aitasks#1757",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Reconcile the agent-instructions seed with CLAUDE.md; documentation, independent of the code changes.",
+     "confidence": "medium",
+     "position": 3
+    }
+   ]
+  },
+  {
+   "wave_id": "w5-shared",
+   "ordinal": 4,
+   "title": "Shared install mode",
+   "purpose": "Move framework code out of host repositories into a per-machine store, keeping the in-repo install as a supported mode.",
+   "why_now": "It rests on the doctor check, benefits from the modular scripts, and changes what every new install payload has to do.",
+   "entries": [
+    {
+     "entry_id": "e-700",
+     "task": "aitasks#700",
+     "topic": "aitasks#700",
+     "classification": "preferred_predecessor",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Install-time filtering of developer-only skills. It decides which skills ship, and t2327 generates its ignore rules from a manifest of the shipped skills, so settle it before that part of t2327. Its description still lists .gemini files, which this repository no longer has.",
+     "confidence": "low",
+     "position": 1
+    },
+    {
+     "entry_id": "e-2327",
+     "task": "aitasks#2327",
+     "topic": "aitasks#2327",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "high",
+      "depends": [
+       "aitasks#2325"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "The parent task for shared installs; to be split into children at planning. Depends on t2325. It moves files committed under .aitask-scripts/, so the upgrade path from t2671 is a useful reference for converting existing projects.",
+     "confidence": "medium",
+     "position": 2
+    }
+   ]
+  },
+  {
+   "wave_id": "w6-payloads",
+   "ordinal": 5,
+   "title": "New things to install",
+   "purpose": "Add the further binary that setup has to install.",
+   "why_now": "Nothing else in this trail waits for it, and it extends the engine install code that t2328 moves and t2327 plans to reuse.",
+   "entries": [
+    {
+     "entry_id": "e-2139",
+     "task": "aitasks#2139",
+     "topic": "aitasks#2139",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#2138"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "Install the ait-tui Go binary and route launchers to it. Its dependency t2138 has landed, so it can be picked at any time. A note on the task says that the only app shipped so far, stats, has no real data source, so its default stays off.",
+     "confidence": "medium",
+     "position": 1
+    }
+   ]
+  },
+  {
+   "wave_id": "w7-side",
+   "ordinal": 6,
+   "title": "Side work: fixes and checks nothing here waits for",
+   "purpose": "Collect the automatic follow-ups, low-priority fixes and outstanding manual checks that no other member of this trail needs first.",
+   "why_now": "They can be picked up at any time. Real defects come first, then manual checks, then small or already finished items.",
+   "entries": [
+    {
+     "entry_id": "e-1917",
+     "task": "aitasks#1917",
+     "topic": "aitasks#1910",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "The Python resolver accepts an interpreter that cannot start, so scripts fail later instead of trying the next one. Confirmed still present. Nothing later in this trail waits for it.",
+     "confidence": "high",
+     "position": 1
+    },
+    {
+     "entry_id": "e-2205",
+     "task": "aitasks#2205",
+     "topic": "aitasks#2173",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Setup writes ignore rules through a symlinked .gitignore and reports success, but git ignores such a file. The check still accepts symlinks to regular files. Nothing later in this trail waits for it.",
+     "confidence": "medium",
+     "position": 2
+    },
+    {
+     "entry_id": "e-1385",
+     "task": "aitasks#1385",
+     "topic": "aitasks#1111",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "An offline or failed PyPy install still ends the whole setup. t2326 needs clean offline behaviour, but PyPy is opt-in and a fresh clone does not have it, so t2326 does not wait for this.",
+     "confidence": "high",
+     "position": 3
+    },
+    {
+     "entry_id": "e-2622",
+     "task": "aitasks#2622",
+     "topic": "aitasks#1343",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "A change to .claude/settings.json made while setup rewrites it is lost. Same fix as t2645, so do the two together.",
+     "confidence": "medium",
+     "position": 4
+    },
+    {
+     "entry_id": "e-2645",
+     "task": "aitasks#2645",
+     "topic": "aitasks#2525",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "The same lost update for .claude/settings.local.json. The user confirmed its priority as low and noted it is best fixed together with t2622.",
+     "confidence": "medium",
+     "position": 5
+    },
+    {
+     "entry_id": "e-2632",
+     "task": "aitasks#2632",
+     "topic": "aitasks#1343",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "A hook command quoted as a whole is not recognised, so setup adds a second copy that also runs. In the helper that t2622 calls.",
+     "confidence": "medium",
+     "position": 6
+    },
+    {
+     "entry_id": "e-1478",
+     "task": "aitasks#1478",
+     "topic": "aitasks#1468",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Setup leaves the OpenCode and Codex instruction files stale when that CLI is not installed. A documented workaround exists. Nothing later in this trail waits for it.",
+     "confidence": "medium",
+     "position": 7
+    },
+    {
+     "entry_id": "e-1620",
+     "task": "aitasks#1620",
+     "topic": "aitasks#1595",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "now",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "risk_mitigation"
+     },
+     "rationale": "No instructions seed can be found when the data worktree could not be created on a fresh clone. A rare failure path. It sits in the board column \"now\", which may mean you want it sooner.",
+     "confidence": "medium",
+     "position": 8
+    },
+    {
+     "entry_id": "e-2193",
+     "task": "aitasks#2193",
+     "topic": "aitasks#2179",
+     "classification": "core",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "The .gitignore failure warning lists rules that are already present. Misleading text only.",
+     "confidence": "medium",
+     "position": 9
+    },
+    {
+     "entry_id": "e-1195",
+     "task": "aitasks#1195",
+     "topic": "aitasks#1171",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "risk_mitigation"
+     },
+     "rationale": "Missing agent seeds are still skipped without a warning. Hardening rather than a defect.",
+     "confidence": "medium",
+     "position": 10
+    },
+    {
+     "entry_id": "e-2107",
+     "task": "aitasks#2107",
+     "topic": "aitasks#1852",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "risk_mitigation"
+     },
+     "rationale": "Checks the default per-user home migration on real Linux and macOS homes.",
+     "confidence": "medium",
+     "position": 11
+    },
+    {
+     "entry_id": "e-1387",
+     "task": "aitasks#1387",
+     "topic": "aitasks#1387",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#1374"
+      ],
+      "gates_pending": [],
+      "followup_kind": "manual_verification"
+     },
+     "rationale": "Checks setup on a disconnected machine. Its result is useful input for t2326, but t2326 does not depend on it.",
+     "confidence": "medium",
+     "position": 12
+    },
+    {
+     "entry_id": "e-1906",
+     "task": "aitasks#1906",
+     "topic": "aitasks#1852",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#1852_5"
+      ],
+      "gates_pending": [],
+      "followup_kind": "manual_verification"
+     },
+     "rationale": "Two remaining checks of the engine install verbs. Its dependency t1852_5 has landed.",
+     "confidence": "medium",
+     "position": 13
+    },
+    {
+     "entry_id": "e-1386",
+     "task": "aitasks#1386",
+     "topic": "aitasks#1386",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#1374"
+      ],
+      "gates_pending": [],
+      "followup_kind": "manual_verification"
+     },
+     "rationale": "Board launch after PyPy resolver hardening. Its dependency t1374 has landed.",
+     "confidence": "medium",
+     "position": 14
+    },
+    {
+     "entry_id": "e-623-7",
+     "task": "aitasks#623_7",
+     "topic": "aitasks#623",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "depends": [
+       "aitasks#623_6"
+      ],
+      "gates_pending": [],
+      "followup_kind": "manual_verification"
+     },
+     "rationale": "The only child t623 still lists as remaining. It checks the package-manager installs and needs maintainer accounts, several clean machines and a tagged release.",
+     "confidence": "medium",
+     "position": 15
+    },
+    {
+     "entry_id": "e-623",
+     "task": "aitasks#623",
+     "topic": "aitasks#623",
+     "classification": "coordination_only",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "manual_verifications",
+      "depends": [],
+      "gates_pending": []
+     },
+     "rationale": "Parent of t623_7; it closes when that verification does. Listed so the package-manager work is visible in this trail.",
+     "confidence": "medium",
+     "position": 16
+    },
+    {
+     "entry_id": "e-729",
+     "task": "aitasks#729",
+     "topic": "aitasks#729",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "manual_verifications",
+      "depends": [
+       "aitasks#727"
+      ],
+      "gates_pending": []
+     },
+     "rationale": "PyPy install on macOS; needs a macOS machine.",
+     "confidence": "low",
+     "position": 17
+    },
+    {
+     "entry_id": "e-638",
+     "task": "aitasks#638",
+     "topic": "aitasks#638",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "medium",
+      "boardcol": "manual_verifications",
+      "depends": [
+       "aitasks#637"
+      ],
+      "gates_pending": [],
+      "followup_kind": "manual_verification"
+     },
+     "rationale": "Old install-bugs verification. Its checklist expects version v0.17.4 and the ait install command, so it needs rewriting before anyone runs it.",
+     "confidence": "low",
+     "position": 18
+    },
+    {
+     "entry_id": "e-1841",
+     "task": "aitasks#1841",
+     "topic": "aitasks#1705",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [],
+      "followup_kind": "qa_test_gap"
+     },
+     "rationale": "A setup-hook test that fails on machines whose system python3 is older than 3.11; test-only.",
+     "confidence": "medium",
+     "position": 19
+    },
+    {
+     "entry_id": "e-2237",
+     "task": "aitasks#2237",
+     "topic": "aitasks#1981",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "The task itself calls this an ordering constraint rather than a bug: document it, or add a late commit pass.",
+     "confidence": "medium",
+     "position": 20
+    },
+    {
+     "entry_id": "e-1775",
+     "task": "aitasks#1775",
+     "topic": "aitasks#1762",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "medium",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "upstream_defect"
+     },
+     "rationale": "Appears to be done already: commit c6fbbaf85 (t1959) scoped the .gitignore commits, and the data-branch switch now commits through its own index. Check and close.",
+     "confidence": "high",
+     "position": 21
+    },
+    {
+     "entry_id": "e-1376",
+     "task": "aitasks#1376",
+     "topic": "aitasks#1111",
+     "classification": "optional",
+     "snapshot": {
+      "status": "Ready",
+      "priority": "low",
+      "effort": "low",
+      "depends": [],
+      "gates_pending": [
+       "risk_evaluated"
+      ],
+      "followup_kind": "risk_mitigation"
+     },
+     "rationale": "Appears to be done already: aitask_setup.sh has a usage() that lists the --with-* flags, and ait setup --help prints it. Check and close.",
+     "confidence": "high",
+     "position": 22
+    }
+   ]
+  }
+ ],
+ "evidence": [
+  {
+   "evidence_id": "ev-snapshot",
+   "source_type": "command_output",
+   "ref": "./.aitask-scripts/aitask_trail_gather.sh snapshot --scope task --owner aitasks#2327 --allow-archived-owner <34 ids>",
+   "observed_at": "2026-12-29T07:44:03Z",
+   "summary": "Gatherer snapshot of the 34 members: status, priority, effort, dependencies and gates as recorded in the task files."
+  }
+ ],
+ "rendering_hints": {
+  "depth": "lite"
+ }
+}
