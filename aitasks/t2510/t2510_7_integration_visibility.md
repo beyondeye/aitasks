@@ -3,12 +3,13 @@ priority: medium
 effort: medium
 depends: [t2510_6]
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [task-workflow, ui]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 600
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-13 17:53
+updated_at: 2026-12-29 19:24
 ---
 
 ## Context
