@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-high
+priority_changed_at: 1798528589355-7a2b60be
+priority_reasons: [user_facing]
+priority_explanation: "Claude's trust dialog still shows as idle instead of waiting for you (seen on Claude 2.1.354), and the fix is small."
+priority_verified_at: 2026-12-29 09:16
 effort: low
 depends: []
 issue_type: bug
@@ -8,7 +12,7 @@ labels: [shadow, aitask_monitormini]
 anchor: 1159
 followup_kind: upstream_defect
 created_at: 2026-08-17 18:57
-updated_at: 2026-08-17 18:57
+updated_at: 2026-12-29 09:16
 ---
 
 ## Origin
