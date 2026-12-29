@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798561170375-2d7f4a9e
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "Rare: 3 of 30 fix tasks from failed checks, all in June 2026 and all finished within 17 days. The false block is visible in the list, and picking the task by number still works. 14 open checks could trigger it (2026-12-29)."
+priority_verified_at: 2026-12-29 18:19
 effort: low
 depends: []
 issue_type: bug
@@ -8,7 +12,7 @@ labels: [task-workflow]
 anchor: 600
 followup_kind: upstream_defect
 created_at: 2026-12-29 18:13
-updated_at: 2026-12-29 18:13
+updated_at: 2026-12-29 18:19
 ---
 
 ## Origin
