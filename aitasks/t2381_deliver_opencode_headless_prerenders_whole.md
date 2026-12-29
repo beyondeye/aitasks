@@ -92,3 +92,5 @@ Generalize the delivery to `.opencode/skills/` manifest paths: classify, sync fr
 > | If you have uncommitted edits to test_headless_prerender_delivery.sh or the
 > | fixture, expect a textual overlap near its header (lines ~29-40) and the
 > | `hr_build_release_checkout "$PROJECT_DIR" "$RC_DIR"` call.
+
+> **👁 note:read** id=2026-12-29T09:03:28Z.f0de5e9a9deb4ad73f409199 by=t2381 at=2026-12-29T09:03:28Z mode=explicit ids=2026-12-07T08:14:05Z.c63de8051676b4fd115dd33f,2026-12-11T10:30:03Z.9817c4d2397ed97e879eafc4,2026-12-13T13:15:02Z.1acf03f4ecd55094f8c2ba09,2026-12-14T15:16:39Z.f010c5291dc3396e5745991d
