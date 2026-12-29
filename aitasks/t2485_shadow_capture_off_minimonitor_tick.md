@@ -1,5 +1,7 @@
 ---
 priority: medium
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: performance
@@ -99,3 +101,5 @@ Stop paying a capture and an option write on every tick for a shadow pane whose 
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-29T14:26:54Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-29T15:34:30Z status=pass attempt=1 type=human
