@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798541675641-24ad6b58
+priority_reasons: [cleanup, user_facing]
+priority_explanation: "One outdated sentence from March 2026. The newer statement (May 2026) is already on six other pages, so the fix is probably to delete the old one."
+priority_verified_at: 2026-12-29 12:54
 effort: low
 depends: []
 issue_type: bug
@@ -8,7 +12,7 @@ labels: [docs]
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-29 11:22
-updated_at: 2026-12-29 11:22
+updated_at: 2026-12-29 12:54
 ---
 
 ## Origin
