@@ -1,15 +1,32 @@
 ---
 priority: medium
 effort: medium
-depends: [1159, 1420]
+depends: [1420]
 issue_type: enhancement
 status: Ready
 labels: [shadow, aitask_monitormini, tui]
 gates: [risk_evaluated]
 anchor: 1159
 created_at: 2026-08-07 10:39
-updated_at: 2026-08-07 10:39
+updated_at: 2026-12-29 09:16
 ---
+
+## What is left (rewritten 2026-12-29)
+
+This section governs; "Findings" and the line numbers below are from August.
+
+**Done:** minimonitor shows a concern count with a freshness colour on its rows (t2526,
+t2602), so it needs no `!` badge.
+
+**To do, in `ait monitor` only:**
+
+1. The `◆!` badge still stays lit until the picker is opened. Make it follow freshness.
+   `get_shadow_snapshot(followed).shadow_concerns` already carries the count and the
+   stale verdict for every agent, at no extra cost, and `shadow_concerns_mark` renders it.
+2. The phase-based part: concerns from a plan round stop counting once the plan is
+   approved. t1420, which delivers the phase signal, has landed.
+
+It no longer waits for t1159: the round header and the shared verdict it needed are there.
 
 ## Goal
 
