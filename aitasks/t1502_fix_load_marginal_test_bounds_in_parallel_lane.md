@@ -8,7 +8,7 @@ labels: [aitask_monitormini]
 anchor: 1159
 followup_kind: upstream_defect
 created_at: 2026-08-12 23:38
-updated_at: 2026-08-12 23:38
+updated_at: 2026-12-29 09:15
 ---
 
 ## Origin
@@ -50,3 +50,10 @@ measured baseline instead of a fixed 25ms constant (the t1395 perf-gate
 convention: one denominator, within-run ablation — see
 `aidocs/framework/python_tui_performance.md` and the
 `project_benchmark_contention_concurrent_agents` practice).
+
+## Closed as obsolete (2026-12-29)
+
+Both flakes named here were fixed by t1510 (`0ab089b32`). The board benchmark now
+compares minimum samples and stays inside the 25 ms bound under load, and
+`tests/test_codebrowser_startup_focus_live.py` is in the runner's serial carve-out.
+Checked by reading the code and t1510's record; the full suite was not re-run.
