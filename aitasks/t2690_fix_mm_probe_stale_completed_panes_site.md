@@ -1,0 +1,42 @@
+---
+priority: medium
+effort: low
+depends: []
+issue_type: bug
+status: Ready
+labels: [minimonitor, performance]
+gates: [risk_evaluated]
+anchor: 2034
+followup_kind: upstream_defect
+created_at: 2026-12-29 18:38
+updated_at: 2026-12-29 18:38
+---
+
+## Origin
+
+Spawned from t2485 during Step 8b review.
+
+## Upstream defect
+
+- `aidocs/benchmarks/monitor_cpu/mm_probe.py:67,289,379 — the probe launcher still patches MiniMonitorApp._compute_completed_panes, removed in b6ba28d67 (2026-12-18), so every benchmark arm with a probe launch exits at start ("patch site missing"); live_stacks.py:178,234 names the same method`
+
+## Diagnostic context
+
+t2485's first benchmark run failed in all eight arms, also on unchanged code, with `client preflight failed`: the minimonitors had already exited. The launcher's own check names the cause:
+
+    MM_PROBE_CHECK=1 MM_PROBE_PROJ=<bench base>/template python aidocs/benchmarks/monitor_cpu/mm_probe.py
+    mm_probe: patch site missing: MiniMonitorApp._compute_completed_panes
+
+The launcher resolves every patch site at start in every mode and stops on a missing one, so `probe0` and `probe1` launches are both affected. A `plain` launch is not. t2485 measured with scratch copies of `mm_probe.py` that had only the counter in `APP_SITES` (line 67) removed; with that, 38 patch sites resolved and the arms ran. The ablations were not tried.
+
+t2552 (re-measurement of t2522) uses probe launches and cannot run until this is fixed.
+
+## Suggested fix
+
+The method's replacement is `MiniMonitorApp._compute_completion`, which returns a pane-to-state mapping, not a set of pane ids. So:
+
+- `mm_probe.py:67` (counter) and the `a5a` ablation at line 379 (it reuses the previous result) probably only need the new name.
+- The `a1` ablation at lines 289-302 replaces the method with one that returns the server's completed set. It needs a value of the new type, or removal if the comparison no longer makes sense.
+- `live_stacks.py:178,234` maps stack frames and counters by the old name, so that time is no longer attributed to "completed set".
+
+No test runs `MM_PROBE_CHECK=1`, so a renamed method is noticed only at the next benchmark. A small test that resolves the patch sites against the current code would catch the next one.
