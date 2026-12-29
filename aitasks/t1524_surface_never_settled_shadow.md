@@ -10,7 +10,7 @@ folded_tasks: [1542]
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-14 16:22
-updated_at: 2026-12-29 09:15
+updated_at: 2026-12-29 09:16
 ---
 
 ## Scope since the merge (2026-12-29)
@@ -143,9 +143,7 @@ with no dependency by default, and that was wrong here.
 - **t1159_7** (refactor review-loop post-review accretion) restructures
   `review_loop.py` and splits `_service_review_loop` into named stages. This
   task adds observability *into* that function, i.e. exactly the accretion
-  t1159_7 exists to clean up. Its own task file already applies this reasoning
-  to the neighbouring work: "**t1503** … is sequenced after this task so it does
-  not add fresh accretion to `_service_review_loop`." The same applies here.
+  t1159_7 exists to clean up.
 
 The sequencing exists so this signal is designed against the post-refactor seam instead
 of being rewritten by it.
