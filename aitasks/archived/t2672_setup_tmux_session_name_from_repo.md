@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [ait_setup, tmux]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 09:01
-updated_at: 2026-12-29 10:51
+updated_at: 2026-12-29 12:57
+completed_at: 2026-12-29 12:57
+archival_id: arc_13224fb7c8d1b16a
 ---
 
 `ait setup` should explain its tmux session name question, and suggest the project's remote repo name instead of the fixed word `aitasks`.
@@ -78,3 +80,14 @@ updated_at: 2026-12-29 10:51
 > **✅ gate:review_requested** run=2026-12-29T09:01:03Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-29T10:53:39Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-29T10:56:57Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:0da310b3e11234d9
+
+> **✅ gate:risk_evaluated** run=2026-12-29T10:56:57Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2672/risk_evaluated_2026-12-29T10:56:57Z-risk_evaluated-a1.log`
