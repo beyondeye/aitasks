@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798528591292-32a40560
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "An armed loop can still silently never fire when a coding agent changes its screen, but most other holds now say why they wait."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: [t1159_7]
 issue_type: enhancement
