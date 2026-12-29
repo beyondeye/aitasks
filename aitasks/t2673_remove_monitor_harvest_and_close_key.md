@@ -9,6 +9,10 @@ depends: [t2584_3]
 issue_type: enhancement
 status: Implementing
 labels: [sitrep, monitor, minimonitor]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 followup_kind: verification_failure
