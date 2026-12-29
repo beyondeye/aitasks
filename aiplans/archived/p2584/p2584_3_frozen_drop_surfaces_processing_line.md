@@ -256,3 +256,4 @@ run the gates and archive through the shared workflow's Step 9.
   - t2584_4 (website): `website/content/docs/workflows/sitrep.md` still describes a **Sitrep** line saying whether the agent is "safe to drop". It is now a processing line that says "eligible". The badge in the `k` dialog appears only when the drop is eligible and nothing is unknown.
   - t2584_5 (manual verification): try `k`, `h` and `F` with real agents, on a 40-column minimonitor too, and check that `k` then Enter cancels.
   - A test that mounts one of these dialogs must import `setUpModule` and `tearDownModule` from `tests/lib/scratch_registry.py`, or it reads the user's real session registry.
+- **Manual-verification failure:** item "monitor h opens its harvest dialog without waiting and shows the processing line, never safe to drop beside an open triage" failed; follow-up task t2673.
