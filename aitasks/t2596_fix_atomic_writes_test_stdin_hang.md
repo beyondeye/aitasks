@@ -64,3 +64,5 @@ The following existing tasks have been folded into this task. Their requirements
 > | The call that waits seems to be `remove alpha` (line 603), not `add` (line 599). `aitask_projects.sh remove` asks for confirmation unless it gets `--force`, and the test hides that question with `>/dev/null 2>&1`.
 > | 
 > | Why it matters for the fix: with `< /dev/null` the removal is cancelled, so the registry is never rewritten, and the check that follows ("an existing registry's mode survives a rewrite") passes without testing anything. `remove alpha --force` ends the hang and makes that check real. On 2026-12-25, in a scratch registry, the file mode 640 was kept that way.
+
+> **👁 note:read** id=2026-12-29T07:22:18Z.bbf83011ba18d8c95ede5e7b by=t2596 at=2026-12-29T07:22:18Z mode=explicit ids=2026-12-27T07:03:56Z.4d6e2b6d8a929d11ac14c3ed
