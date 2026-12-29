@@ -8,7 +8,7 @@ labels: [shadow, aitask_monitormini, concern_format]
 gates: [risk_evaluated]
 anchor: 1636
 created_at: 2026-08-31 16:38
-updated_at: 2026-08-31 16:38
+updated_at: 2026-12-29 09:15
 ---
 
 ## Context
@@ -117,6 +117,16 @@ plan carries current ones.
   producer-doc mutation dropping the fail-safe rule trips the producer guard.
 - `bash tests/run_all_python_tests.sh --test-dir tests` — read only the last
   line. `./.aitask-scripts/aitask_skill_verify.sh` for the doc changes.
+
+## Closed as obsolete (2026-12-29)
+
+The user reported that endless review rounds are much less of a problem now, and
+confirmed closing this task. The round preamble (t1734), the cost-benefit triage (t2527)
+and its automatic sending (t2651) address the same problem without narrowing the review.
+A delta-only recheck would also give up the full re-review of every round, which the
+review instructions rely on since t1873 ("Rechecks judge afresh").
+
+Given up: cheaper, narrower recheck rounds.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
