@@ -1,9 +1,9 @@
 ---
-priority: medium-low
-priority_changed_at: 1798528592624-4c66033c
+priority: low
+priority_changed_at: 1798528605236-1caf505a
 priority_reasons: [edge_case]
-priority_explanation: "A quoted \"false\" is read as true for prefer_tmux. Small fix, unusual config."
-priority_verified_at: 2026-12-29 09:16
+priority_explanation: "Only a quoted false typed by hand triggers it. The settings screen writes the value correctly, and none of 9 registered projects has a quoted one (2026-12-28). The effect is a shadow beside the agent instead of in its own window, or a launch dialog that starts on another tab."
+priority_verified_at: 2026-12-28 21:54
 effort: low
 depends: []
 issue_type: bug
