@@ -127,7 +127,7 @@ Output branch: main
 ## Findings
 
 - **t2673:** `h` is broken in the monitor and the minimonitor in their default server mode.
-- **Not filed: the Processing line can be scrolled out of view.** With three groups
+- **t2686: the Processing line can be scrolled out of view.** With three groups
   of links and a 20-row TUI pane (the default split of a 50-row window), the last
   visible line of the agent's details is `Drop  eligible …`, and `Processing  not
   finished …` needs one more row. Seen on two agents; it fits from 22 rows. The
@@ -135,5 +135,24 @@ Output branch: main
 
 ## Cleanup
 
-- Kill the private tmux server `ait_verify_00184105`.
-- Remove its scratch project and the run's scratch directory.
+- Killed the private tmux server `ait_verify_00184105`; its scratch project went with it.
+- Removed the run's scratch directory.
+- The user-level session registry, project index and Claude config hold no trace of
+  the scratch project.
+
+## Final Implementation Notes
+
+- **Actual work done:** 13 checklist items run autonomously: 10 pass, 1 fail,
+  2 deferred. No code was changed.
+- **Deviations from plan:** none planned in advance; the autonomous strategy
+  documents the run at the end. The sitrep agent and the frozen agents were
+  scripted, so items 3 and 4 were deferred by the user and go to a carry-over task.
+- **Issues encountered:** six panes started the real `claude` binary by mistake
+  (see Setup). They were closed at the first-run screen.
+- **Key decisions:** the failed item is attributed to t2584_3, which it verifies.
+  The failing call itself is older (`52b8b65dc`, t2175_5); t2673 says so.
+- **Upstream defects identified:** t2673 (harvest key in server mode) and t2686
+  (Processing line out of view), both already filed.
+- **Notes for the carry-over:** run items 3 and 4 with a real Claude sitrep agent.
+  The TUI side is known to work; what is open is whether the agent records its
+  progress when interrupted and confirms the items it writes.
