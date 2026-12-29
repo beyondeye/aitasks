@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798528590921-50927ec7
+priority_reasons: [user_facing]
+priority_explanation: "All reviews emit the label now. Only the picker still does not separate follow-up concerns from blocking ones."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: [t1159_3]
 issue_type: enhancement
