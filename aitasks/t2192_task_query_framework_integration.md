@@ -228,3 +228,5 @@ into the skills that search tasks today.
 > | - The shim, the fallback and their tests can be developed before that against a local aitasks_go build. The install path cannot be verified against a real release until the export has landed and a release has been cut.
 > | - The public integrity-check gap for ait-taskquery (raised in the t93_3 and t93_5 notes here) has been passed to t2282, because it must land in the same commit or PR as the export.
 > | - Separate export looks feasible: in a throwaway clone, taskquery's packages from main e77f2de on top of the last export built, and the testmap package tests passed. export.sh itself was not run.
+
+> **👁 note:read** id=2026-12-29T08:51:32Z.d6251424863de0c9de899252 by=t2192 at=2026-12-29T08:51:32Z mode=explicit ids=2026-11-04T13:37:48Z.fb0f0ac669702e7e849fa9f2,2026-11-10T07:51:17Z.95ea32250704cdae6e988e67,2026-11-11T17:02:15Z.4a3b711ae7f092974a61b2af,2026-11-11T17:30:43Z.2927b7e81354555bfe804adc,2026-11-12T23:06:16Z.5f07b6512411d5d1b9200127,2026-11-15T15:08:26Z.660f853cdea97e990fa693e1,2026-11-16T07:39:34Z.869dfdeea847ee5421a15814,2026-12-22T10:31:24Z.7611478127affb0fbce57b6b
