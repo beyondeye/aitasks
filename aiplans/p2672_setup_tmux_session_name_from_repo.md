@@ -288,3 +288,35 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-29 12:10)
+- **Requested by user:** four concerns to verify and, if valid, address.
+- **Changes made:** all four were reproduced and fixed.
+  1. The Tmux tab in `ait settings` renders only each key's `summary`, so the new `detail` text was never visible. The explanation is now in the `summary`, kept to one line because the labels do not wrap and are cut at 80 columns. The section hint names the session too. A test checks the mounted labels at 80 columns.
+  2. The new reading of comments, null and quotes applied to every `project:` field. It cut a quoted `git_remote` with an apostrophe short and turned the invalid group `"bad" group"` into the valid `bad`. It now applies to `name` only; the other fields are read as before. Finding the block (commented header, CRLF) stays shared: there the shell now agrees with Python discovery.
+  3. A blank CRLF line ended the `project:` block. The CR is removed before a line is classified.
+  4. New cases where a typed name and then the fallback both fail to save: two attempts, the failure reported, no success line, config byte-identical.
+- **Files affected:** `.aitask-scripts/lib/project_name.sh`, `.aitask-scripts/settings/settings_app.py`, `tests/test_project_name_lib.sh`, `tests/test_projects_cmd.sh`, `tests/test_setup_tmux_default_session.sh`, `tests/test_settings_project_config_value_types.py`
+- **Concern resolutions:** no item touched a documentation page. The pages' claims were checked again after the code change.
+
+### Change Request 2 (2026-12-29 12:30)
+- **Requested by user:** two concerns to verify and, if valid, address.
+- **Changes made:** both were reproduced and fixed.
+  1. `name: 'alpha''ops'` was read as `alpha`, so `ait projects add` silently moved the registry entry of the real `alpha` to the second project. The new reading now applies only to a plain value or to one complete quoted text without escapes, followed by at most a comment. Every other form is read as before. A test with two projects checks that the first entry survives. A one-off comparison with PyYAML over 63,835 values found no value where the reader differs from the old one and is not what YAML says (the looser rule had 7,026).
+  2. The registry fixture for a `git_remote` with an apostrophe was not valid YAML. It is double-quoted now. The single-quoted spelling stays in `test_project_name_lib.sh`, labelled as malformed input that keeps its old reading.
+- **Files affected:** `.aitask-scripts/lib/project_name.sh`, `tests/test_project_name_lib.sh`, `tests/test_projects_cmd.sh`
+- **Concern resolutions:** no item touched a documentation page. The pages' claims were checked again after the code change.
+
+## Final Implementation Notes
+- **Actual work done:** as planned. New `lib/project_name.sh` holds the two readers moved from `aitask_projects.sh`, the repository name from a remote URL, the reduction to a usable tmux name, and the ordered candidates. `ait setup` explains the question, suggests the first usable candidate everywhere it needs a default, writes the config through `lib/atomic_write.sh`, checks its scratch directory, and mentions this project's own running `aitasks` session. Seed comment, settings help, three docs pages and the tests are updated.
+- **Deviations from plan:** (1) comment, null and quote handling applies to `project.name` only, and only to a plain value or one complete quoted text; the plan had it for every field (see the two change requests). (2) The settings explanation is in the rendered `summary`, not in `detail`. (3) `terminal-setup.md`: the `systemd-run` example and its attach hint also used the session name `aitasks`, which `ait ide` no longer opens in a project set up with its own name, so they use `my-project` now.
+- **Files added during implementation:** `tests/test_settings_project_config_value_types.py`
+- **Issues encountered:** labels in the settings TUI do not wrap, so help text wider than the terminal is cut off; the new line is 66 characters to fit 80 columns. `tests/test_setup_tmux_default_session.sh` grew from about 7 s to 48 s or more on a loaded machine, because every case runs the real setup step (about eight isolated `bash -c` library loads each).
+- **Key decisions:** the block header and CRLF fixes stay shared by all `project:` fields, because there the shell now agrees with Python discovery (`agent_launch_utils._resolve_config_project_group`). A value reading that differs from the old one is accepted only where YAML gives the same text.
+- **Verification:** the new setup test against `HEAD`'s scripts fails in 86 of 189 checks, and its existing cases for configured and unreadable values and for the writer pass. A manual run on a private tmux server with a `node.js` remote suggested and wrote `node_js`, and `has-session -t "=node_js"` found it. The link check passes.
+- **Documentation review:** `commands/setup-install.md`: level=findings:1, prose=findings:1, reader=not-run(not-beginner), claims=ok; both findings (status line names in the upgrade and per-user-root sections; em dashes) are in text this task did not change, left as is. `installation/terminal-setup.md`: level=ok, prose=findings:1 (older run-ups and em dashes, not changed by this task, left as is), reader=not-run(not-beginner), claims=ok. `tuis/monitor/how-to.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_setup.sh:7220 — _set_git_tui_config copies its result over project_config.yaml with cat, so a failed copy leaves the shared config empty or cut short`
+  - `.aitask-scripts/settings/settings_app.py:2081 — help lines in the settings TUI do not wrap: text wider than the terminal is cut off, for example the Tmux tab's hint at 80 columns`
