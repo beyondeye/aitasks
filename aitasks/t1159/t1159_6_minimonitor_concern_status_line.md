@@ -146,3 +146,13 @@ to it as `_deliver_recheck`, but on `main` it is `_fire_shadow_recheck`
 > | - A triage is not a review round. It does not raise `rounds_fired`, does not enter the FIRED state and does not start the 45-second pause, so `#N` stays the same.
 > | - The transient banner has one new text while waiting: `⟳ triage sent — waiting for shadow`, shown while the review that `>ct` was sent for is still the newest block (`last_triage_round`). If this line replaces `#mini-loop-status`, that distinction and the triage hold reasons would need a place on it.
 > | - The round header on screen can belong to a triage block, which repeats the identity of the review it triages. `concern_parser.is_triage_block` tells the two apart.
+
+> **✉ note:t2485** id=2026-12-29T17:17:31Z.4511d05d3bf9c8e5404ca6f2 from=t2485 from_verified=yes at=2026-12-29T17:17:31Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2485 (commit dc01626af): "the tick's shadow capture" in `_maybe_offer_concerns` is no longer always a new capture.
+> | 
+> | - The tick now gets its text from `MiniMonitorApp._tick_shadow_text(followed, shadow_pane)`. While the status stream reports no change of the shadow pane, a subscribed minimonitor with an unarmed loop returns the stored text, for at most 30 s (`SHADOW_TEXT_MAX_AGE`). The local variable `text` is still there on every tick, so parsing round and review time from it works as planned.
+> | - The change signal is approximate: a change above the server's capture window that keeps the number of rows is seen only when the stored text expires. So the line could show an older round for up to about 30 s in that case.
+> | - If the status line reads the shadow pane directly somewhere, and the result reaches the toast, the banner or the feedback phase, call `_drop_shadow_text()` after the successful read, as `action_pick_concerns` does. Otherwise the next tick can put the older block back.
+> | 
+> | Rules and reasons: `aidocs/framework/shadow_agent.md`, "When a tick captures the shadow". Line numbers of `minimonitor_app.py` in this task's body have probably moved too; not checked.
