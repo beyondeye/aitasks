@@ -5,18 +5,17 @@ risk_goal_achievement: high
 effort: high
 depends: [t1343_3, 2688]
 issue_type: enhancement
-status: Implementing
+status: Ready
 labels: [aitask_monitormini, concurrency]
 active_gates: [risk_evaluated]
 active_gates_filtered: []
 active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 risk_mitigation_tasks: [2688]
-assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-27 11:29
-updated_at: 2026-12-29 16:39
+updated_at: 2026-12-29 16:40
 ---
 
 ## Goal
