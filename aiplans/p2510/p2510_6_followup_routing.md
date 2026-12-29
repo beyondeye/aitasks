@@ -489,3 +489,56 @@ Then Step 9 (Post-Implementation) of the task workflow: commit by path, archive,
 ### Planned mitigations
 - timing: pre-phase | name: pin_undeclared_spawns | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: undeclared tasks and child numbering changing by accident | desc: Extend the undeclared-parent transcript test with the spawn sites and child numbering, green on the unmodified code first
 - timing: post-phase | name: trial_routing_judgement | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: misjudged routes | desc: Trial the final routing text with fresh agents on about eight sample follow-ups and reword until the committed text passes
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-29 13:20)
+- **Requested by user:** five concerns from a review of the diff. All five were reproduced and fixed. Each has a regression that fails on the reviewed code.
+- **Changes made:**
+  1. *Parent as origin.* A failed check of a verification child that verifies the parent itself created a child depending on that parent: a deadlock. `followup-route` now answers `origin=parent:<id>`; the bug task gets no dependency, names t<id> as its origin and says why.
+  2. *Automatic sibling dependency.* With the new numbering, the previous child can be one that is only in a bundle, which blocks for good. `aitask_create.sh` leaves the automatic dependency out when that child is positively `Done` there (`child_done_in_bundle`). Explicit dependencies, and predecessors that are active or loose, behave as before.
+  3. *Unusual `depends` spellings.* The cheap check before a claim reads only the framework's own form, one line of plain ids. Everything else that could be a `depends` key or list (escapes, other number formats, a quoted, merged or repeated key) goes to the YAML reader.
+  4. *Check before an integration child's cut.* `integration-child.md` runs the start check before `ensure` creates the integration worktree (base: `drift_base=`) and before a child's own worktree is cut (base: the integration branch).
+  5. *Origin identity.* An origin is validated in every case, `--blocks-origin` included. An active task whose id is also archived under another name is refused; the same name in both places is a task on its way to the archive.
+- **Files affected:** `aitask_integration.sh`, `aitask_create.sh`, `aitask_verification_followup.sh`, `lib/integration_fields.sh`, `task-workflow/integration-child.md` and `start-check.md` with their rendered copies, `tests/test_child_number_archives.sh`, `tests/test_integration_followup_routing.sh`, `tests/test_integration_start_check.sh`.
+- `followup-routing.md` did not change, so the trial of its text still holds.
+
+### Change Request 2 (2026-12-29 16:35)
+- **Requested by user:** two concerns from a second review of the diff. Both were reproduced and fixed, with regressions that fail on the reviewed code.
+- **Changes made:**
+  1. *Unreadable parent.* `integration_frontmatter_unmentioned` answered "never mentions integration" for a file that cannot be read, so a claim and a failed check took the ordinary route while the full helper refused. It now answers "unknown", and the callers ask the helper, which refuses. Fixed in the shared function, so the landing check and child creation follow the same rule; a missing file still has no keys. The claim's own task file gets the same check.
+  2. *Handoff of one review task.* `aitask-review` Step 6 derived `is_child` from how the tasks were created. It now reads `is_child`, `parent_id` and `parent_task_file` from the id of the selected task, so a single direct child of an integration parent is handed over as a child.
+- **Files affected:** `lib/integration_fields.sh`, `aitask-review/SKILL.md.j2` and its three goldens, `tests/test_integration_followup_routing.sh`, `tests/test_integration_start_check.sh`.
+
+## Final Implementation Notes
+
+- **Actual work done:** All seven steps and both inline mitigation phases, as planned.
+  - Child numbers and archived identity use one reader, `archive_family_records` (`lib/archive_utils.sh`). An archive that cannot be read refuses child creation. Two different archived records with one id are an error in the resolver.
+  - The frontmatter classifier moved from the shell heredoc to `lib/integration_state.py`. `gate_ledger.py` holds the dependents of an integration parent until its record says `landed` (`BLOCKED`, pending `integration_landing`). `ait ls`, board and minimonitor get this through the shared resolver.
+  - `aitask_integration.sh` has two new verbs, `start-check` and `followup-route`. `aitask_pick_own.sh` runs the start check after each of its syncs, prints `NOT_AVAILABLE:` and `PRIOR_STATUS:`, and accepts `--checkout <dir>`.
+  - New procedures `followup-routing.md` and `start-check.md`. Wired into the four follow-up procedures, `aitask-qa`, `aitask-review`, `aitask-pickrem`, `aitask-pickweb`, Step 4, Step 7 and Re-entry Routing. The three shell sites take the default and print it.
+- **Deviations from plan:**
+  - `--checkout` and the check after the second sync live in one function, `claim_start_check`.
+  - A check that fails without an answer refuses as `NOT_AVAILABLE:-|||unreadable`, so callers parse one shape.
+  - The routing command is repeated before `after_merge` creations too, not only before `child` ones, because the parent can land while the question is open.
+- **Files added during implementation:** `.aitask-scripts/lib/dep_resolution.py` (passes the task file's path to the release rule, for the legacy exemption); `tests/test_workflow_end_banner_contract.sh` (pins the number of `outcome=unchanged` sites; Step 4 has one more); `task-workflow/integration-child.md` with its three goldens and three remote copies (the check before a cut, change request 1).
+- **Issues encountered:**
+  - The first version of the duplicate check matched an empty archive listing against itself, and refused families without archived children. Found by the resolver suite, fixed.
+  - The Stopped-banner contract found three new exits that did not name the banner and its outcome.
+  - Tests that read the rendered, git-ignored skill directories can see stale text until something renders them again.
+- **Key decisions:**
+  - The previous status comes from the claim, read under the lock. The calling skills pass the literal `Ready`.
+  - A refusal is a stop and never enters `task-abort.md`. A resumed task's state is not written at all.
+  - Listings read the landing record only; the commit itself is checked where work starts.
+- **Trial of the routing text** (`trial_routing_judgement`): two rounds with two fresh read-only agents each, without the expected answers.
+  - Round 1, 11 samples: every route as expected. The agents were unsure about "a defect that a user of the feature would meet" (a leftover temp folder), about which checks can wait, and about the undefined "standalone form". Reworded these, and the review text for priorities, names and the handoff question.
+  - Round 2, on the exact committed text of `followup-routing.md`, 13 samples (new: a check of taste, and a docs gap about code already on `main`; both must move away from their default): both agents gave the expected route and `deps` for all 13, and offered only the unblocked review task. Results: stress test, leftover temp folder, unit test gap, check of taste, optional cleanup → `after_merge`; missing header row, layout check, blocking measurement, no PDF written, lost cell text → `child`; CSV bug, CSV docs gap, old settings crash → `standalone`.
+- **Documentation review:** No user documentation changed (t2510_10 owns it). Two contributor documents were changed and reviewed: `aidocs/gates/dependency-unblock-semantics.md` (new section on the landing condition) and `aidocs/gates/ledger-driven-reentry.md` (new stop reason; two outdated lists corrected). Both: `level=findings:1` (no `depth` field; left, as in almost all of `aidocs/`), `prose=findings:1` (older passages; left, not this task's text), `reader=not-run(untagged)`, `claims=ok` against the implementation.
+- **Upstream defects identified:**
+  - `aitask_verification_followup.sh:260 — a failed-check follow-up of an ordinary task depends on its origin even when that origin is already bundled by ait zip-old; the resolver reads loose files only, so the new task stays blocked for good`
+- **Existing defect, already owned by t1281 (gets a note, no new task):** `lib/skill_template.py:300 — every rendered file is written through the fixed name <file>.tmp, so two concurrent renders of one profile take each other's temporary file and one of them fails (seen as a silent stop of test_skill_render_aitask_qa.sh; reproduced with six parallel renders)`
+- **Notes for sibling tasks:**
+  - Use `lib/integration_state.py` for every frontmatter-only question, and `aitask_integration.sh` for anything that needs Git.
+  - A new spawn site calls `followup-route` before it writes anything, treats a non-zero exit as "create nothing", and asks again right before a `child` creation.
+  - A child follow-up depends on its origin only while that is active: `done:<id>` in `origin=` means leave the dependency out.
+  - Parse a claim's output by prefix. `CLAIM_UNCOMMITTED:` still comes directly before `OWNED:`; `PRIOR_STATUS:` comes before both.
