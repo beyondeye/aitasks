@@ -77,3 +77,6 @@ Harvest stopped before closing the agent.
   not run.
 - The existing tests did not catch it. A regression test needs a client in server
   mode, for both the frozen and the live route.
+- **Origin, corrected:** the commit list above names t2584_3 because the failed
+  item verifies it. The failing call is older: `52b8b65dc` (t2175_5) added it, and
+  `3594c2798` (t2037_2) added the client that refuses it.
