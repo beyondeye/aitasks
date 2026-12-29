@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-28 21:59
+updated_at: 2026-12-29 12:01
 ---
 
 ## Context
@@ -97,3 +98,8 @@ one slice of it. The rules every slice must respect:
 > | `tests/test_integration_final_merge.sh` has the fixtures (`ready_family`, `approve`, `mk_child`, group `children`). Line numbers are left out because t2510_5 is about to be committed.
 
 > **👁 note:read** id=2026-12-28T19:59:18Z.809ed7e313e200319ceb1c69 by=t2510_6 at=2026-12-28T19:59:18Z mode=explicit ids=2026-12-28T15:43:07Z.1bd9818b318689b30c5f5547
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-29T10:01:48Z status=pass attempt=1 type=human
