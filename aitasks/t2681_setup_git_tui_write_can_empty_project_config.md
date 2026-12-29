@@ -41,3 +41,15 @@ t2672 found and fixed the same failed-copy defect in the neighbouring step, `_se
 ## Suggested fix
 
 Write through `ait_atomic_render`, and set `git_tui` inside the existing `tmux:` block. `_tmux_bootstrap_render_default_session` in `lib/tmux_bootstrap.sh` already does that for `default_session` (nested keys, CRLF, a block without the key); see whether it can take the key as a parameter. The caller should report a failed write and go on. Tests: `tests/test_setup_git_tui.sh`; the `mv` / `cat` / `mktemp` stubs in `tests/test_setup_tmux_default_session.sh` can be copied.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2672** id=2026-12-29T13:47:58Z.c62f83d214499cd2734cb7ab from=t2672 at=2026-12-29T13:47:58Z base=75d702f30d29e72585e47e79db17cd00a66192fa base_branch=main dirty=yes host=omg16
+>
+> | Facts found on 2026-12-29 while the priority of this task was assessed. Offered as context; check them against the tree.
+> | 
+> | - `setup_git_tui` returns early when `git_tui:` already has a value, so `_set_git_tui_config` runs only while that value is empty. As of this moment all 9 projects registered on this machine have `git_tui: lazygit`, so in practice the step is reached by new projects.
+> | - The same 9 configs each have exactly one `tmux:` block, so none of them shows the second problem (the duplicate block).
+> | - In all 9 projects `aitasks/metadata/project_config.yaml` is tracked in git, so a committed version can be restored after a failed write. Values that were not committed yet would be lost.
+> | - The failed write has only been seen with a simulated failure. No real case is known.
