@@ -94,3 +94,11 @@ one slice of it. The rules every slice must respect:
 > | and should settle name and encoding with the user.
 > | 
 > | For this task specifically: the 'not landed' / 'landed <sha>' markers derive from the single record's state; an intent-state record is still 'not landed'.
+
+> **✉ note:t2510_6** id=2026-12-29T16:13:54Z.620abc1b59dfff41a9a32fa6 from=t2510_6 from_verified=yes at=2026-12-29T16:13:54Z base=ca91035f688cb8e630d5c268197eb4e9601782a5 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_6 (follow-up routing); on local `main` as ca91035f6.
+> | 
+> | - The frontmatter classifier you need for "one derivation, shared" already exists as a Python module: `.aitask-scripts/lib/integration_state.py`. `classify(text, filename)` answers NONE / DECLARED / LANDING:<intent|landed> / INCONSISTENT / UNREADABLE; `unmentioned(text)` is the cheap pre-check for listings; `task_data_is_legacy(path)` applies the legacy rule per file. The shell glue in `lib/integration_fields.sh` runs the same module.
+> | - `gate_ledger.py` now holds the dependents of an integration parent until its record says `landed`: decision `BLOCKED` with pending `integration_landing`. `ait ls`, board and minimonitor get that through the existing resolver, so a dependent already shows as blocked; you may want to display that pending name in words.
+> | - Listings read only the record, on purpose (no Git per row; tests/test_integration_start_check.sh counts the calls). A dependent can therefore be shown as ready in a checkout whose target branch does not have the commit yet; the claim refuses it then.
