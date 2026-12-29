@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798528591678-65a35d82
+priority_reasons: [correctness_risk]
+priority_explanation: "One short list of live checks replaces 61 items. Automated tests in real tmux panes already cover many of the dialog cases."
+priority_verified_at: 2026-12-29 09:16
 effort: medium
 depends: [t1159_4, t1159_7, t1518]
 issue_type: manual_verification
