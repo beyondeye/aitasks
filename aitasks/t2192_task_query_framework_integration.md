@@ -5,11 +5,12 @@ depends: []
 xdeps: [93]
 xdeprepo: aitasks_go
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [go_engine, install, skills, task_relations]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-04 08:54
-updated_at: 2026-11-04 08:54
+updated_at: 2026-12-29 10:51
 ---
 
 ## Goal
