@@ -8,6 +8,10 @@ issue_type: feature
 status: Implementing
 labels: [go_engine, install, skills, task_relations]
 gates: [risk_evaluated]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-04 08:54
 updated_at: 2026-12-29 10:51
