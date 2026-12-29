@@ -3,13 +3,16 @@ priority: medium
 effort: low
 depends: [t1159_6, t1159_7]
 issue_type: documentation
-status: Ready
+status: Done
+archived_reason: obsolete
 labels: [shadow, aitask_monitormini]
 gates: [risk_evaluated]
 anchor: 1159
 followup_kind: risk_mitigation
 created_at: 2026-08-16 23:26
 updated_at: 2026-12-29 09:15
+completed_at: 2026-12-29 09:15
+archival_id: arc_acea9b085d59629d
 ---
 
 ## Origin
