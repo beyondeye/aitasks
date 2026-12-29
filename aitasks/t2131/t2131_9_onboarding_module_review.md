@@ -152,3 +152,29 @@ The engine scope below moved to aitasks_go#t77_6 and is quoted for reference onl
 > | arrive from beyondeye/aitasks_go via promote/export.sh.
 > | - This task was split: its engine part is aitasks_go#t77_6; this task
 > |   keeps the framework part (body trimmed, see "Relocated to aitasks_go").
+
+> **✉ note:t77_6** id=2026-12-29T18:04:43Z.7a6c4db7d2a03f11b9903cc7 from=aitasks_go#t77_6 from_verified=yes at=2026-12-29T18:04:43Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | Engine half of t2131_9 is implemented in aitasks_go (t77_6; uncommitted as of this moment, pending review). Advisory summary for the skill review step:
+> | 
+> | 1. M7 decision (user-confirmed 2026-12-28): no M7 hold. Module boundaries are path groupings with no test-body claim to verify, so they do not travel as M7 packets (verifies/drives/unsure). The intake is its own direct-apply verb.
+> | 
+> | 2. Verb: `ait-testmap modules --propose <path|-> --by agent:<agent-string> [--dry-run] [--json]`
+> |    - rows in: `MODULE_SET:<name>|<glob>[|<glob>...]` and `MODULE_DROP:<name>`, with blank and `#` lines skipped; a path must be a regular file.
+> |    - takes the onboarding operation lock (`ONBOARD_BUSY:modules`, exit 75) before reading anything. `modules --scan --apply` now takes the same lock.
+> |    - lines out: `MODULE_PROPOSAL_REFUSED:<name>|invalid|<msg>`, `|empty|<glob>` and `|overlap|<other>|<path>`; `MODULE_PROPOSED:<name>|added|changed|current|dropped|absent|<members_n>|<by or ->`; `MODULE_REFERENCE_LOST:<name>|test|<test-id>` and `|area|<area>|<file>` (the whole batch is refused, nothing written); then `MODULE_CONFLICT:`, `MODULES:`, `WROTE:` (or `MODULES_DRIFT:` on `--dry-run`) and `MODULE_REVIEW:<applied>|<refused>|<by>` (or `MODULE_REVIEW_DRY_RUN:`).
+> |    - exits: 0, 1 (a proposal refused or a reference lost), 2, 3, 64, 75.
+> |    - an unchanged row stays `current` and keeps its old `by:`. Rank decides overlaps with build or codemap modules: the agent row owns the overlap, which is reported, never edited. Re-running after the code moves is the rerun trigger. Nothing is written unless something changes, and `config.yaml` is never touched (no `completion.mode: module`).
+> | 
+> | 3. Test membership: `onboard classify --apply --rows` accepts `<test>|module|<name>`. It refuses an undeclared module, a module that owns no file, and a name that fails `CheckModuleRef`. Classify never proposes module rows.
+> | 
+> | 4. `MODULES:<n>|<unmapped>|<provider>=<n>,...` sources:
+> |    - `onboard detect` and `detect --write`: live providers over a static scan (no plugins, no `go list`), on an empty registry. `MODULES_UNAVAILABLE:<reason>` appears when the codemap is malformed; the rest of the report and the exit code are unchanged.
+> |    - `onboard inventory`: the committed table when one is declared, otherwise live.
+> | 
+> | 5. `MODULE_UNRESOLVED:` is listed and counted in inventory, but it does NOT hold the phase at `partial`.
+> | 
+> | 6. Line shape changes:
+> |    - the `INVENTORY:` line gains a trailing `|unresolved <n>`;
+> |    - `classify --rows <path>` now refuses a non-regular file.
+> |    An audit of aitasks @ dc01626af (.claude, .aitask-scripts, tests, aidocs) found no consumer that pins the INVENTORY field count or passes a non-regular `--rows`.
