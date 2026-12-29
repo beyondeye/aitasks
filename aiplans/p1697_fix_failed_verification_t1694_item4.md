@@ -149,3 +149,22 @@ branch, so there is no merge.
 
 ### Goal-achievement risk: low
 - None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-29 10:53)
+- **Requested by user:** two review concerns about the new tests, to verify and address if valid.
+- **Changes made:**
+  1. `test_the_restore_does_not_accept_a_replaced_card` started on the card it expected at the end, so it passed even with the `_restore_focus` call removed. It now starts on a third card and proves that the restore moves focus.
+  2. The harness no longer has a `set_parked_agents` stub (the app probes for that method) or a `make_snapshot` hook. The `P` tests rely on the real `_project_snapshots` to turn a marked agent into a parked row.
+- **Files affected:** `tests/lib/monitor_focus_harness.py`, `tests/test_monitor_list_rebuild_focus.py`, `tests/test_monitor_parked_filter.py`
+
+## Final Implementation Notes
+- **Actual work done:** both planned fixes in `monitor_app.py`: `_rebuild_pane_list` removes the old cards in one `remove_children()` call, and `_restore_focus` accepts a focused card only when it is the mounted one. Added a shared mounted-app harness, 8 generic rebuild/focus tests and 5 `P`-specific tests.
+- **Deviations from plan:** none in the fix. Pre-fix, 10 of the 13 new tests fail. The three that pass are "hide the only agent", "a new agent appears while the first card has focus", and the positive control for a move to another mounted card.
+- **Files added during implementation:** None
+- **Issues encountered:** the first full run of the Python suite was ended by a SIGTERM at 67% with no failed test. The source was not found. `test_bounded_run.py` was among the modules in flight and passed 3 of 3 runs alone. The 387 modules that had not finished were then run in three separate groups: 5501 passed, 2 skipped. After the review changes, which touched only test code, the two affected test files were run again.
+- **Key decisions:** both fixes are kept although either one alone removes the symptom, because each closes a separate fault; one pin test guards each. Nothing in the fixes, the harness or the generic tests refers to a filter, so they stay valid when `P` is replaced (t2674).
+- **Documentation review:** No documentation changed
+- **Live check:** in a real `ait monitor` on a private tmux socket with a sample project, `Down`, `Space`, `Space`, `P`, `P` hid and restored the parked row, and the arrow keys and `?` worked after a new agent appeared.
+- **Upstream defects identified:** None
