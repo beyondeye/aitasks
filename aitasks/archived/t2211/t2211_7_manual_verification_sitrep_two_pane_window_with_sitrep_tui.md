@@ -156,3 +156,10 @@ archived; Defer is allowed but creates a carry-over task.
 > | Advisory from t2590. The older t2211_4 inbox note describes n as Pick advice. The current sitrep_tui_requests.py maps n to What now (>n) and N to Pick advice (>p) by default. Use effective bindings for remapped keys. The existing manual checks cover the two-pane behavior and guarded requests. The guided workflow walkthrough belongs to t2590, whose shorter greeting may put the full menu under >?.
 
 > **👁 note:read** id=2026-12-30T08:56:19Z.e3a03d9ecf8194dd98e9e51b by=t2211_7 at=2026-12-30T08:56:19Z mode=explicit ids=2026-11-08T08:40:12Z.25b2cdeb75a68d6750ca811e,2026-11-08T10:25:00Z.71f19ee8077a629cc6135d8c,2026-11-09T07:38:14Z.0defac6c660699c72dd71dbd,2026-11-09T08:07:06Z.74f44aa5b70630bde411191d,2026-11-09T15:27:00Z.6a2b45505c0933ab80f6160f,2026-11-10T07:03:23Z.fc3d2e1102da1708448c3e9e,2026-11-10T10:45:18Z.8ded83624c430b4f50c5b866,2026-11-10T13:59:38Z.3d17e855bbba5d78161a82de,2026-11-10T16:28:37Z.201d30bd08381573f49b0812,2026-11-29T11:18:32Z.43704705f8c81fcfc5dd6598,2026-12-21T15:24:43Z.9494064797dfe1e5448a8312
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:workflow_done** run=2026-12-30T09:12:33Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_9e9453dd0d0df258
