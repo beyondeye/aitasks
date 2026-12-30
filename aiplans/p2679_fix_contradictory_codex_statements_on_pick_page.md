@@ -104,3 +104,29 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Final Implementation Notes
+
+- **Actual work done:** The three steps were done as planned. The outdated sentence was removed from step 10
+  of the pick page. The Codex CLI note on seven skill pages, and the workaround in Known Issues, now tell
+  the reader to answer a waiting question first, and to prompt Codex to continue only when no question is
+  waiting.
+- **Deviations from plan:** None.
+- **Files added during implementation:** None
+- **Issues encountered:** The first plan kept the Codex note as it was. The plan review pointed out that the
+  note's "prompt it to continue" advice does not help while a question is waiting. This was confirmed in
+  `.agents/skills/codex_tool_mapping.md`, and the plan was widened to all copies of the note.
+- **Key decisions:** The seven copies of the note stay identical. No live Codex session was run: the
+  evidence is the git history, the seed configuration and the Codex instructions.
+- **Documentation review:** All facts this task added were checked (`claims=ok` on all eight pages).
+  `aitask-pick`: level=findings:1, prose=findings:1, reader=subagent. `aitask-explore`, `aitask-fold` and
+  `known-issues`: level=ok, prose=findings:1, reader=not-run(not-beginner). `aitask-review`,
+  `aitask-pr-import`, `aitask-pickrem` and `aitask-pickweb`: level=ok, prose=ok, reader=not-run(not-beginner).
+  Every finding is in older text. Left as they are: undefined terms and config keys on the beginner-level
+  pick page, which also does not say what a skill or a task is or where to type the command; page-history
+  wording on the pick and explore pages; a skill-internal step number on the fold page; two style points in
+  Known Issues. Deferred: the three defects below.
+- **Upstream defects identified:**
+  - `website/content/docs/skills/aitask-pickweb.md:26 — the Codex note says that Codex archives the task on its own, while the page says that archival cannot happen in a web session`
+  - `website/content/docs/skills/aitask-pick/_index.md:46 — says that the merge goes back to the base branch, while step 6 on the same page names a separate merge target`
+  - `website/content/docs/skills/aitask-pick/_index.md:32 — step 8 says that the parallel-admission preflight always runs first, while line 66 says that it ships off (every shipped profile sets it to "off")`
