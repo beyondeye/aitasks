@@ -68,3 +68,7 @@ statement in one place, and remove the other. Look for the same sentence on othe
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2679/risk_evaluated_2026-12-30T16:47:04Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-30T16:47:25Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_45e27ea96f9c3c3d
