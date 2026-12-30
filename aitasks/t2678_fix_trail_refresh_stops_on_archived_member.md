@@ -4,6 +4,8 @@ priority_changed_at: 1798551543826-537735cc
 priority_reasons: [correctness_risk, user_facing]
 priority_explanation: "Common: 11 of 19 hand-picked trails contain a finished task (2026-12-29). Updates succeed only by a workaround that treats finished tasks differently each time."
 priority_verified_at: 2026-12-29 15:39
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -70,3 +72,5 @@ scopes too, where an archived topic root may behave differently.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-30T20:54:04Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-30T21:13:05Z status=pass attempt=1 type=human
