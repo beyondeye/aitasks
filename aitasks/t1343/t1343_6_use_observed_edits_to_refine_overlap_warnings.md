@@ -79,6 +79,18 @@ Follow up on t1343_3. The shared status server from t1343_5 compares declaration
 
 > **👁 note:read** id=2026-12-28T20:14:44Z.ed638cee7b0274ac0ec1dee6 by=t1343_6 at=2026-12-28T20:14:44Z mode=explicit ids=2026-12-27T20:47:29Z.1d34492242f1d188542e25ca,2026-12-28T07:01:46Z.de6f0e7ee8255f682d61ba81,2026-12-28T14:04:56Z.720e272f6eaa1c27dd25bd3c
 
+> **✉ note:t2688** id=2026-12-30T10:06:35Z.e2812068941c063b50df8c35 from=t2688 from_verified=yes at=2026-12-30T10:06:35Z base=277968f0a74f517a7025e768ac837191d7aeb6d6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2688 (report: aidocs/framework/shell_edit_capture_feasibility.md, commit 277968f0a).
+> | 
+> | **Decision:** the user chose on 2026-12-30 to stop the investigation. There is no task to capture shell edits, so nothing further blocks this task. Plan with the evidence that exists: approved plans and the edits the hooks record.
+> | 
+> | - The benefit is inconclusive. In 7 working days, 0 missed overlaps could be proven among 72 task pairs. Up to 27 pairs cannot be ruled out, and the limit was 7.
+> | - The doubt comes from commits: a task committed the shared file, but its log proves no edit while both tasks were running. In most of these pairs the second task edited only after the first had made its last commit. So the timing of edits matters, not only which files both tasks touched.
+> | - Of the 7 overlaps that the mark could have shown, 4 were real, 0 were proven false alarms and 3 stayed unknown. That is too few to lower any warning: the limit agreed for that was 30 labelled overlaps.
+> | - Whether capture would name the right task, and what it would cost per command, was not measured.
+> | - The hooks miss nearly all shell edits, which are most edits here. An empty record must therefore never lower a planned warning.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
