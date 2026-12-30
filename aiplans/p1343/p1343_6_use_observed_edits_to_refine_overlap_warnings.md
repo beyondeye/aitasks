@@ -308,3 +308,18 @@ None identified.
 
 ### Planned mitigations
 - timing: before | name: shell_edit_capture_feasibility | type: chore | priority: medium-high | effort: medium | inline_risk: high | added_complexity: high | addresses: unknown whether edits can be recorded well enough to help | desc: Measure whether capturing shell edits would show real overlaps that today's mark misses, whether it names the right task, and what it costs per command. Limits, method and decision table are in the sections "The investigation" and "Candidate list" of the t1343_6 plan and are copied into the task. Creates a capture task only if the benefit justifies it and the user agrees. | created: t2688
+
+## Final Implementation Notes
+
+- **Actual work done:** None in code. The user closed this task on 2026-12-30, after t2688 ended. The overlap marks in minimonitor stay as they are: they compare approved file lists only.
+- **Why it was closed:**
+  - **Missed overlaps:** t2688 could prove none in seven working days. Up to 27 task pairs cannot be ruled out, so the benefit is inconclusive, not absent. The user stopped that investigation, so shell edits will not be recorded.
+  - **Recorded edits:** the hook recorded 6 edits by 5 tasks from 28 to 30 December, all named by lock and session record. No file was edited by two tasks, so these records would not have changed any mark.
+  - **Lower warnings:** 30 labelled planned overlaps were agreed as the minimum. There are 7: 4 real, 3 unknown, no proven false alarm.
+- **Deviations from plan:** The plan expected a new planning pass after t2688. The user closed the task instead of planning a small version or waiting for t2650.
+- **Not delivered:** all acceptance points of the task. No warning was raised or lowered from recorded edits, and nothing was compared in a replay.
+- **When to look at this again:** if recorded edits show two running tasks changing the same file that their lists do not share, or if shell edits get recorded after all. "What is decided now, and what stays open" above then still holds, and so does the table of uncertain writers.
+- **Better lever for now:** missing file lists. In all 8 undecided pairs with a missing list, both plans named a shared file in their text. t2650 covers this.
+- **Files added during implementation:** None
+- **Issues encountered:** None
+- **Upstream defects identified:** None
