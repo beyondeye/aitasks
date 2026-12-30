@@ -58,3 +58,5 @@ For each test, decide whether the test or the code is stale: the shadow-side cal
 > | 
 > | The count went from 5 to 4 in commit e5428aba0 (t2602). Whether the fifth site was
 > | removed on purpose was not checked. t2296 and t2341 both name this test file.
+
+> **👁 note:read** id=2026-12-30T17:02:31Z.a111623ed66dd814793424f4 by=t2296 at=2026-12-30T17:02:31Z mode=explicit ids=2026-12-15T07:57:31Z.c428e0c4a02876f7b9ba0826
