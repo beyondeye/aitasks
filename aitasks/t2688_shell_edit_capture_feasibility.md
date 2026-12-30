@@ -1,5 +1,7 @@
 ---
 priority: medium-high
+risk_code_health: low
+risk_goal_achievement: medium
 effort: medium
 depends: []
 issue_type: chore
@@ -244,3 +246,5 @@ The list has 212 lines, `group|task|task|file`, and no log content. It is saved 
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-30T09:12:15Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-30T09:58:45Z status=pass attempt=1 type=human
