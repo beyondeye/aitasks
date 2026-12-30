@@ -46,6 +46,31 @@ updated_at: 2026-12-30 11:09
 - tests/test_sitrep_tui_actions.py
 - tests/test_sitrep_tui_app.py
 
+### What failed, and what did not
+
+Only the cold start of the board fails. Pick, the push command and a request to
+an already running board work.
+
+Seen in a clone of this repository (626 cards in Unsorted / Inbox, terminal
+220x59), 4 of 4 cold starts:
+
+- `b` on the item of t2689 with no board running opened a `board` window with
+  `./ait board --focus 2689`. The card had focus (Enter opened t2689), but the
+  column stopped at t2673-t2679, so t2689 was below the visible rows. It was
+  still there after 24 s.
+- `./ait board --focus 2689` run directly did the same.
+- `./ait board --focus 2660` run directly focused t2660, but showed
+  t2627-t2641.
+- A second `b` with that board running scrolled to t2689 correctly.
+
+Expected: after a cold start the focused card is on screen, as it is after a
+request to a running board.
+
+Where to look (not verified): `BoardFocusMailboxMixin.focus_task_by_id` checks
+that the card is focused, not that it is visible, and `_refocus_card` in
+`aitask_board.py` scrolls again only when the card has no size yet. The cards
+above may still change height after that first scroll.
+
 ### Next steps
 
 Reproduce the failure locally (see the commits and files above, and the origin archived plan for implementation context), identify the offending change, and fix. This task was auto-generated from a manual-verification failure in t2211_7 item #9.
