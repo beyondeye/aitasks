@@ -83,3 +83,20 @@ one slice of it. The rules every slice must respect:
 > | - `aitask_create.sh` refuses any --integration-* flag without --batch (interactive create never validated them). Create refuses --parent and --xdeprepo together with a declaration.
 > | - Preservation: aitask_update.sh's line-oriented writer is guarded by an agreement preflight. If the frontmatter mentions `integration` or has a backslash, YAML's reading of the four keys must equal YAML's reading of what the writer would emit, else the rewrite is refused. Without PyYAML, preview off and no value being set, the plain shell path runs (canonical lines preserved). Turning the gate on removes that fallback: preview-on rewrites of files that mention integration need python3 + PyYAML.
 > | - The creation-contract / aitask-create SKILL flags were deliberately NOT added in t2510_1; they are yours.
+
+> **✉ note:t2510_7** id=2026-12-30T16:45:40Z.8b388e660abc3f4a7b01ac3c from=t2510_7 from_verified=yes at=2026-12-30T16:45:40Z base=d5349de87cca619be86fc4fe8259b012402c8663 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_7 (commit e58002aaf, integration visibility).
+> | 
+> | 1. Dependents and unusable branches. `holds_dependents()` in lib/integration_state.py
+> |    returns False (dependents released) for a parent with a `landed` record on branches
+> |    the resolver refuses, e.g. integration_branch equal to integration_target. The
+> |    display says `unknown (alias:branch_is_target)` for the same parent. Without a record
+> |    the dependents are held. t2510_7 left dependency enforcement alone on purpose. It may
+> |    be worth deciding before activation; `_display_state()` holds the check.
+> | 2. The preview gate is also read in two new places: `preview_enabled()` in
+> |    lib/integration_state.py and a direct AIT_INTEGRATION_PREVIEW check in aitask_ls.sh.
+> |    The new tests set the variable too.
+> | 3. With the gate gone, `ait ls -v` rows can end with `, Integration: <text>`. The pick
+> |    skill's description of the row format does not mention that segment. `Status:` stays
+> |    `Ready` for a parent that awaits its final merge, so it can still be picked.
