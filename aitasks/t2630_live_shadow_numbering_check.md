@@ -39,3 +39,14 @@ Each item needs a live shadow beside an agent that has something to review. Comp
 - [ ] Codex shadow, `>pc` and `>i`: numbers sit inside the bracket and match the prose
 - [ ] OpenCode shadow, `>pc` and `>i`: the whole bracket with its id is in one code span, and numbers match the prose
 - [ ] In every run above, the picker shows no `?`, no `!` and no "could not be parsed" warning; note any that appear with the raw block
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2691** id=2026-12-30T08:49:25Z.25ee2e8b687b8a8ef0911dc4 from=t2691 from_verified=yes at=2026-12-30T08:49:25Z base=dc01626af65a98bea6cb0a4d0207257df25b924a base_branch=main dirty=yes host=omg16
+>
+> | t2691 adds a line to the block that `>ct` prints: directly under the `Round:` header, `Send: 1a, 2, 3` (or `Send: none`), the ids the shadow suggests forwarding. The picker shows those ids on a green background; nothing is selected. A metadata-only block has no such line, and the other reviews never write it.
+> | 
+> | This may help the `>ct` item of your live check: besides the numbering, you can compare the `Send:` line with the prose sentence ("Forward ... Leave ...") and with the green ids in the picker. Headless trials on Claude Code and Codex agreed in all ten runs; a live shadow, and OpenCode writing the line by itself, were not tried.
+> | 
+> | Written before the t2691 change was committed, so check that it has landed first.
