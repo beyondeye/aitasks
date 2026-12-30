@@ -1568,7 +1568,7 @@
         },
         "pick": {
           "all_time": {
-            "runs": 59
+            "runs": 60
           },
           "prev_month": {
             "period": "",
@@ -1576,11 +1576,11 @@
           },
           "month": {
             "period": "2026-12",
-            "runs": 59
+            "runs": 60
           },
           "week": {
             "period": "2026-W53",
-            "runs": 25
+            "runs": 26
           }
         },
         "changelog": {
