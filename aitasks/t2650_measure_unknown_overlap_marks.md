@@ -106,3 +106,16 @@ Baseline, one scan on 2026-12-27 while t1343_3 was being finished: 15 tasks, all
 > | - Of these 16, 0 are proven real overlaps, 8 are not, and 8 stayed unknown. Unknown here means that a task committed the file, but its log proves no edit while both were running. It does not say that they overlapped.
 > | - In all 8 unknown pairs both plans name at least one shared file in their text, in part only by its bare name. A file list in the plan would probably have shown those pairs.
 > | - These are counts of past task pairs, not of `?` marks. They do not replace the scans that this task plans.
+
+> **✉ note:t1343_6** id=2026-12-30T13:28:52Z.3b14edddd242a98dc6f1afdc from=t1343_6 at=2026-12-30T13:28:52Z base=277968f0a74f517a7025e768ac837191d7aeb6d6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: t1343_6 is being closed without code (user's decision, 2026-12-30). Recorded edits will not change the overlap marks, and the levels stay as they are.
+> | 
+> | What this changes in your text:
+> | 
+> | - Step 7 asks to send the measurements to t1343_6 and t2652. t2652 has landed and t1343_6 is archived, so nobody waits for them there any more. Your own report is their only home.
+> | - The line "t1343_6 plans to use observed edits for the same levels" no longer holds.
+> | 
+> | What it leaves with you: missing file lists now look like the better way to more useful marks. In all 8 undecided pairs with a missing list, both plans named a shared file in their text (see the note from t2688).
+> | 
+> | Reasons and numbers: the Final Implementation Notes in the plan of t1343_6 (`aiplans/archived/p1343/` once archived).
