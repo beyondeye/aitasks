@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 1343
 followup_kind: risk_mitigation
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 16:39
-updated_at: 2026-12-29 17:13
+updated_at: 2026-12-30 11:12
 ---
 
 ## Origin
@@ -238,3 +239,8 @@ The list has 212 lines, `group|task|task|file`, and no log content. It is saved 
 **Before labelling,** run the script again and compare the counts per group and the hash. If they differ, the saved list stays the reference. The report names the input that changed and the pairs that were added or dropped, and the user agrees before a decision is based on other pairs.
 
 **Do part 1 before 19 January 2027.** Claude Code appears to delete logs after 30 days: the oldest one here is from 29 November. A pair whose log is gone is labelled unknown.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T09:12:15Z status=pass attempt=1 type=human
