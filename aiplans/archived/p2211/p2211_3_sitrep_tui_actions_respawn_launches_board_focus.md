@@ -572,3 +572,4 @@ manual checks.
     - `P` shows a quoted command;
     - damage `todo.md` → `R`;
     - the Pri/Eff column and the Task description link.
+- **Manual-verification failure:** item "[t2211_3] On a task item: pick launches /aitask-pick <id> in a new agent window; open-in-board opens or focuses the board on that card; on a push item the push command is shown, not run" failed; follow-up task t2692.
