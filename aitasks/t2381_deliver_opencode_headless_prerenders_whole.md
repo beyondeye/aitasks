@@ -13,8 +13,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2365
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_5
 created_at: 2026-11-27 10:52
-updated_at: 2026-12-29 11:04
+updated_at: 2026-12-30 14:23
 ---
 
 ## Origin
@@ -94,3 +95,8 @@ Generalize the delivery to `.opencode/skills/` manifest paths: classify, sync fr
 > | `hr_build_release_checkout "$PROJECT_DIR" "$RC_DIR"` call.
 
 > **👁 note:read** id=2026-12-29T09:03:28Z.f0de5e9a9deb4ad73f409199 by=t2381 at=2026-12-29T09:03:28Z mode=explicit ids=2026-12-07T08:14:05Z.c63de8051676b4fd115dd33f,2026-12-11T10:30:03Z.9817c4d2397ed97e879eafc4,2026-12-13T13:15:02Z.1acf03f4ecd55094f8c2ba09,2026-12-14T15:16:39Z.f010c5291dc3396e5745991d
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T12:23:30Z status=pass attempt=1 type=human
