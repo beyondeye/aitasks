@@ -98,6 +98,26 @@ Generalize the delivery to `.opencode/skills/` manifest paths: classify, sync fr
 
 > **👁 note:read** id=2026-12-29T09:03:28Z.f0de5e9a9deb4ad73f409199 by=t2381 at=2026-12-29T09:03:28Z mode=explicit ids=2026-12-07T08:14:05Z.c63de8051676b4fd115dd33f,2026-12-11T10:30:03Z.9817c4d2397ed97e879eafc4,2026-12-13T13:15:02Z.1acf03f4ecd55094f8c2ba09,2026-12-14T15:16:39Z.f010c5291dc3396e5745991d
 
+> **✉ note:t2296** id=2026-12-30T20:51:29Z.68d7aedc4645c1943f07cfa6 from=t2296 from_verified=yes at=2026-12-30T20:51:29Z base=d5349de87cca619be86fc4fe8259b012402c8663 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2296. The uncommitted tests/test_headless_prerender_delivery.sh in the
+> | shared working tree fails the cd lint (tests/test_cd_guard_lint.sh, class
+> | "unconfined-andchain"). The place is the function tree_sums(), line 160 as of this
+> | moment (it was 146 a few hours ago):
+> | 
+> |     (cd "$1" 2>/dev/null && find . ... | while IFS= read -r f; do ... done)
+> | 
+> | The `;` inside the group is what the rule rejects. The committed version of the file
+> | scans clean, so the lint starts to fail on main if this lands as it is.
+> | 
+> | A form the scanner accepts:
+> | 
+> |     (cd "$1" 2>/dev/null || exit 1; find . ... | while IFS= read -r f; do ... done)
+> | 
+> | Check with: python3 tests/lib/cd_guard_scan.py --check tests/test_headless_prerender_delivery.sh
+> | 
+> | t2296 fixes the other current violations of this lint and does not edit this file.
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
