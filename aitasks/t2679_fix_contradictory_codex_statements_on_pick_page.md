@@ -4,6 +4,8 @@ priority_changed_at: 1798541675641-24ad6b58
 priority_reasons: [cleanup, user_facing]
 priority_explanation: "One outdated sentence from March 2026. The newer statement (May 2026) is already on six other pages, so the fix is probably to delete the old one."
 priority_verified_at: 2026-12-29 12:54
+risk_code_health: low
+risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
@@ -49,3 +51,5 @@ statement in one place, and remove the other. Look for the same sentence on othe
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-30T16:33:28Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-30T16:36:30Z status=pass attempt=1 type=human
