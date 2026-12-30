@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798644208718-636e24b8
+priority_reasons: [edge_case, correctness_risk]
+priority_explanation: "Needs two drafts with the same title within one minute. Read from the code; no real case is known, and drafts are rarely used."
+priority_verified_at: 2026-12-30 17:23
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2258
 followup_kind: upstream_defect
 created_at: 2026-12-29 15:45
-updated_at: 2026-12-29 15:45
+updated_at: 2026-12-30 17:23
 ---
 
 ## Origin
