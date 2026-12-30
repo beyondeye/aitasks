@@ -7,12 +7,13 @@ priority_verified_at: 2026-12-30 17:22
 effort: medium
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [contribution, git-integration]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2258
 created_at: 2026-12-29 15:44
-updated_at: 2026-12-30 17:22
+updated_at: 2026-12-30 17:24
 ---
 
 ## Context
