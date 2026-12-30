@@ -1,14 +1,18 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798630082025-1fb673b8
+priority_reasons: [user_facing]
+priority_explanation: "Opening the board on a task leaves its card out of view in a long column, and a refresh probably does too. Nothing is lost and Enter still opens the task. The board is used now and then."
+priority_verified_at: 2026-12-30 13:28
 effort: medium
-depends: [2211_3]
+depends: [t2211_3]
 issue_type: bug
 status: Ready
 labels: [verification, bug]
 anchor: 2175
 followup_kind: verification_failure
 created_at: 2026-12-30 11:09
-updated_at: 2026-12-30 11:09
+updated_at: 2026-12-30 13:28
 ---
 
 ## Failed verification item from t2211_3
