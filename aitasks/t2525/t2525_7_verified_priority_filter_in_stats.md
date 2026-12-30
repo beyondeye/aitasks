@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-24 07:59
-updated_at: 2026-12-29 15:43
+updated_at: 2026-12-30 15:10
 ---
 
 ## Goal
@@ -53,3 +54,8 @@ verified, because they skew the real task statistics. Requested by the user on
 - Verified, unverified and assumed counts add up to the unfiltered total for every
   week.
 - A fixture task verified mid-series moves between groups in the right week.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T13:10:03Z status=pass attempt=1 type=human
