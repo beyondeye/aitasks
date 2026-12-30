@@ -278,3 +278,54 @@ None identified.
 
 ### Planned mitigations
 - timing: post-phase | name: live_send_line_trials | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: the shadow omits the Send line or writes one that disagrees with its prose | desc: run >ct headless on five synthetic blocks with the final wording, assert the literal Send line, and compare it with the prose
+
+## Implementation progress
+
+- [x] Steps 1-5: parser, picker, both apps, shadow procedure, docs, tests.
+- [x] Step 6: note sent to t2630.
+- [x] Post-phase live_send_line_trials: passed.
+
+### Trial results (final wording of `concern-triage.md`)
+
+Each case ran headless on Claude Code and on Codex, on a synthetic plan (ten runs).
+Raw text was checked first, then the prose, then `suggested_ids()`.
+
+| case | Claude Code | Codex |
+|---|---|---|
+| first triage, cheap untagged rows | `Send: 1, 2a` | `Send: 1, 2a` |
+| second triage of a triaged block (old line `1, 2a`) | `Send: 1, 2a, 3a` | `Send: 1, 2a, 3` |
+| store removed a row, rows remain | `Send: 2a` | `Send: 2a` |
+| rows remain, none worth forwarding | `Send: none` | `Send: none` |
+| store removed every row | no line, metadata-only | no line, metadata-only |
+
+Every line was directly under `Round:`, equal to the prose forwarding line, and read
+back exactly. OpenCode was not part of the trials; only its rendering was measured.
+
+### Notes
+
+- The forwarding line in the prose was not asked for by the procedure before, although
+  shadows wrote it. It is now a rule, because the `Send:` line repeats it.
+- The sentence "then emit the block as step 6 describes" is pinned by
+  `tests/test_skill_render_aitask_shadow.sh`, so it was kept.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-30 11:52)
+- **Requested by user:** three shadow concerns on the implementation, each verified and valid.
+- **Changes made:**
+  1. `SuggestedIdPaintingTests` removes `NO_COLOR` for its own run and restores it. The failure was reproduced first with `NO_COLOR=1`; the file now passes with and without it.
+  2. `concern-format.md`: `rec` is the preferred remedy for its family, and the `Send:` line says what to forward. The review-label paragraph names both consumers of the labels.
+  3. `suggested_ids` returns on an unreadable entry or `none` before it scans the items.
+- **Files affected:** `tests/test_markup_colour_contract.py`, `.claude/skills/aitask-shadow/concern-format.md`, `.aitask-scripts/monitor/concern_parser.py`
+- **Concern resolutions:** concern 2: fixed in `concern-format.md`; a search found no other page with either statement.
+
+## Final Implementation Notes
+
+- **Actual work done:** as planned. `>ct` writes `Send: <ids>` or `Send: none` directly under the `Round:` line; `concern_parser.suggested_ids` reads it strictly; the shared concern picker shows those ids in black on green in monitor and minimonitor. Nothing is selected, forwarded, rejected or stored by it.
+- **Deviations from plan:** the triage procedure also makes the closing "Forward ... Leave ..." sentence a rule, because the `Send:` line repeats it and nothing asked for it before. `concern-format.md` got two corrections outside the planned sections after review: the meaning of `rec`, and the consumers of the review labels.
+- **Files added during implementation:** None
+- **Issues encountered:** the new colour test depended on `NO_COLOR` being unset (found in review, fixed). One sentence of the procedure is pinned by `tests/test_skill_render_aitask_shadow.sh` and was kept word for word.
+- **Key decisions:** the set is written by the shadow and never derived from tags. Any doubt gives no highlight, and that rule lives only in the parser. The closing fence is required here although `parse_concerns` does not need it, because an open picker would keep a highlight that later rows make wrong.
+- **Documentation review:** `skills/aitask-shadow.md`, `minimonitor/how-to.md`, `monitor/reference.md`: level ok, claims ok, reader not run (not beginner pages). `aidocs/framework/shadow_agent.md`: claims ok, no `depth` field (left: aidocs pages carry no site frontmatter). On all four, only the changed passages and the sections around them were read (left: the rest is unchanged by this task).
+- **Upstream defects identified:** None
+- **Not tested:** a live shadow session, and OpenCode writing the line itself. t2630 is the live check and was sent a note.
