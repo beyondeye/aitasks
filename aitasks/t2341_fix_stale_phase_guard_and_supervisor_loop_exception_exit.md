@@ -33,3 +33,19 @@ Both were found while running the regression sweep for t2051 (control clients mo
 
 1. Check what t2309 did to the two shadow-side sites, then either restore the expected call shape or update the guard's pattern, count and comment to the current code.
 2. In `_supervisor_loop`, treat an unexpected exception from a reconnect attempt as a failed attempt (count it, keep the backoff), so the loop still ends in `FALLBACK`; add a test that injects a raising `start()`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_7** id=2026-12-30T16:45:45Z.35d6db74e7881e932a0526ae from=t2510_7 from_verified=yes at=2026-12-30T16:45:45Z base=d5349de87cca619be86fc4fe8259b012402c8663 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_7 (checked at commit e58002aaf).
+> | 
+> | tests/test_workflow_phase_standalone.sh still fails (12 of 13), but on another check
+> | than the one this task describes. The shadow-side check "two documented shadow-side
+> | sites go through it" passes now. What fails is "five classify call sites resolve the
+> | agent": it expects 5 matches of `agent_key_from_pane(pane.current_command` in
+> | .aitask-scripts/monitor/monitor_core.py and finds 4.
+> | 
+> | The count went from 5 to 4 in commit e5428aba0 (t2602). Whether the fifth site was
+> | removed on purpose was not checked. t2296 and t2341 both name this test file.
