@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-30 19:02
+updated_at: 2026-12-30 23:41
 ---
 
 ## Context
@@ -113,3 +114,8 @@ one slice of it. The rules every slice must respect:
 > | - Real argv is in tests/test_integration_followup_routing.sh, tests/test_integration_start_check.sh and tests/test_integration_dependents.sh.
 
 > **👁 note:read** id=2026-12-30T17:02:25Z.2087b2900f27840e616f6c57 by=t2510_8 at=2026-12-30T17:02:25Z mode=explicit ids=2026-12-13T16:09:06Z.46ecfe9b439c91c1fa6e35fe,2026-12-29T16:13:56Z.cda0c3e5ae341b1648f963a0
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T21:41:32Z status=pass attempt=1 type=human
