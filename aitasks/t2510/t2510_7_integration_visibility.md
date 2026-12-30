@@ -12,8 +12,9 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-13 17:53
-updated_at: 2026-12-29 19:24
+updated_at: 2026-12-30 14:28
 ---
 
 ## Context
@@ -109,3 +110,8 @@ one slice of it. The rules every slice must respect:
 > | - Listings read only the record, on purpose (no Git per row; tests/test_integration_start_check.sh counts the calls). A dependent can therefore be shown as ready in a checkout whose target branch does not have the commit yet; the claim refuses it then.
 
 > **👁 note:read** id=2026-12-29T17:24:23Z.6c45db046622219dda9718ec by=t2510_7 at=2026-12-29T17:24:23Z mode=explicit ids=2026-12-13T16:09:03Z.874f57e65fe1ff0abc1c273e,2026-12-29T16:13:54Z.620abc1b59dfff41a9a32fa6
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T12:28:45Z status=pass attempt=1 type=human
