@@ -274,3 +274,108 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-30)
+- **Requested by user:** three concerns about Go files under `goengines/internal/testmap/deps/`.
+- **Changes made:** none. This task has no Go change; the code they describe is
+  uncommitted work in the `aitasks_go` repository, whose task owns it.
+
+### Change Request 2 (2026-12-30)
+- **Requested by user:** five concerns about the display, all confirmed by reproduction.
+- **Changes made:**
+  1. Two active files with one parent id, one of them with integration fields: every
+     direct display of either file and of their children says
+     `unknown (duplicate_parent)`. Wholly undeclared duplicates stay silent.
+  2. `name_ok` refuses `HEAD` and a trailing line break, and `LANDING_RE` is matched in
+     full. The rule now agrees with `git check-ref-format --branch` for names of the
+     allowed characters. The shell classifier already gave the same answers through
+     git. `holds_dependents` now holds the dependents of such a parent.
+  3. A dangling link as the parent file is `unknown (io_error)`; a file that is gone
+     stays silent.
+  4. `integration_state.Reads` replaces the `parents` dict: one listing or one render
+     lists the task directory once and reads each parent file once. The board's cards
+     share one per refresh, a By-Trail column has its own, details always read afresh.
+  5. The regular `TaskDetailDialog` keeps title and meta inside its scroll when it is
+     opened in a pane of fewer than 24 rows, like the narrow pick dialog. The
+     arrangement is chosen when the dialog opens.
+- **Files affected:** `lib/integration_state.py`, `board/board_task_manager.py`,
+  `board/board_widgets.py`, `board/board_trail_view.py`, `board/aitask_board.py`,
+  `monitor/monitor_shared.py`, and the four test files of this task.
+
+### Change Request 3 (2026-12-30)
+- **Requested by user:** three concerns, all confirmed.
+- **Changes made:**
+  1. Branch combinations that `resolve_mode` refuses (`alias:branch_is_base`,
+     `alias:branch_is_target`, `reserved:data_branch`) are shown as unknown with the
+     resolver's reason, for the parent and its children, whatever the landing record
+     says. The check is in the display only (`_display_state`): the classifier and
+     the resolver's messages do not change. `t_state` in
+     `test_integration_final_merge.sh` compares both sides.
+  2. `refresh_column` and `refresh_columns` start a new `Reads` too, one per
+     operation. With `refresh_board` these are all routes that recompose cards.
+  3. The regular `TaskDetailDialog` always keeps title and meta inside its scroll;
+     `SMALL_PANE_ROWS` is gone. This replaces item 5 of Change Request 2. Cost: they
+     scroll out of view on large screens too. Both pick dialogs are unchanged.
+- **Files affected:** `lib/integration_state.py`, `board/aitask_board.py`,
+  `board/board_task_manager.py`, `monitor/monitor_shared.py`, and the five test files, and
+  `tests/test_pick_frozen_drop.py`, whose toggle test expected the body to be the only
+  thing in the regular dialog's scroll.
+
+### Change Request 4 (2026-12-30)
+- **Requested by user:** the scan reads active children of a declared parent more than
+  once (seven reads for three finished children); reuse the contents if measurements
+  justify it.
+- **Changes made:** none. The count is right, but reuse saves nothing measurable: with
+  8 KB task files, 3 children 0.98 ms against 0.90 ms, 20 children 4.11 ms against
+  4.11 ms, 10 declared parents with 20 finished children each 42 ms against 43 ms. The
+  reads come from the page cache. Only children of declared parents are affected.
+- **Files affected:** none.
+
+## Final Implementation Notes
+- **Actual work done:** `ait ls -v`, the board (Kanban, child, In-Flight, By-Trail and
+  archived ghost cards, task details) and the task dialogs of the monitor and the
+  minimonitor say where an integration branch stands. All words come from
+  `integration_state.shown()`. Everything is off without `AIT_INTEGRATION_PREVIEW=1` and
+  in legacy mode. No surface runs git per row.
+- **Deviations from plan:**
+  - `Status:` stays `Ready` in `ait ls -v` for a parent that awaits its final merge; the
+    words are in the Integration segment. Picking that parent starts the merge, and the
+    pick and sitrep filters need `Status: Ready`.
+  - The scan reads every child file, so a child that carries the fields itself shows
+    `unknown (declared_on_child)` in the listing too. A file that cannot be decoded and
+    does not mention integration says nothing.
+  - Added in review: `Reads`, `_display_state`, the stricter branch-name rule, and the
+    regular task dialog with its title and meta inside the scroll (see Post-Review
+    Changes).
+- **Files added during implementation:** `tests/test_pick_frozen_drop.py`
+- **Issues encountered:** tests build `TaskManager` with `__new__`, so a new attribute
+  that cards read needs a class-level default. `TaskDetailScreen._build_tracking_fields`
+  must read only its arguments; the caller passes the integration state in.
+- **Key decisions:** an `intent` record claims neither outcome. A finished child's text
+  speaks only of its parent's merge, because it may have landed before the parent
+  declared its branch. The resolver's refusals are repeated in the display only, so the
+  classifier's answers and the resolver's messages stay as they were.
+- **Measured:** the scan takes 0.11-0.13 s here (about 900 files), and `ait ls -v 5`
+  18.7 s with the preview off against 18.95 s on (the command was that slow before). 100
+  archived children of one parent on the board: under 1 ms with shared reads, 37 ms
+  without.
+- **Tests:** full Python suite on the final code: 16797 passed, 1 failed (the dialog
+  toggle test above, updated and rerun since). All integration and listing shell tests
+  pass.
+- **Documentation review:** No documentation changed.
+- **Upstream defects identified:**
+  - `tests/test_workflow_phase_standalone.sh:154 — the guard expects five agent_key_from_pane(pane.current_command call sites in monitor_core.py and finds four, so it fails at HEAD; existing tasks t2296 and t2341 already cover this test file`
+- **Notes for sibling tasks:**
+  - t2510_9 removes the preview gate in two places: `preview_enabled()` in
+    `lib/integration_state.py` and the `AIT_INTEGRATION_PREVIEW` check in
+    `aitask_ls.sh`. The pick skill's description of an `ait ls -v` row should then
+    mention the Integration segment.
+  - `holds_dependents()` still releases the dependents of a parent whose `landed` record
+    sits on branches the resolver refuses (an alias, or `aitask-data`), while the
+    display says unknown. Not changed here: this task leaves dependency enforcement
+    alone, apart from malformed branch names, which now hold.
+  - t2510_10 owns the user documentation of the new words.
+  - A new card kind yields `TaskCard._integration_label()`. A new partial refresh of the
+    board must renew `manager.integration_reads`, as `refresh_column` does.
