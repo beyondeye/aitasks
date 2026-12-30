@@ -57,3 +57,5 @@ scopes too, where an archived topic root may behave differently.
 > |    I compared inputs and entries only. I did not check why each task left, or whether anything useful was lost.
 > | 
 > | 4. The intended result is already written down: Step 3.3 of `.claude/skills/aitask-trail/SKILL.md.j2` says that entries of completed or archived tasks "move to a landed presentation". The same step tells the agent to replay the complete stored member set, which the gatherer then rejects. So the fix probably needs to make the gatherer accept archived members there, and to say whether they stay in `generation.inputs`.
+
+> **👁 note:read** id=2026-12-30T15:58:29Z.d20f0a0e12518cebaeda48c6 by=t2678 at=2026-12-30T15:58:29Z mode=explicit ids=2026-12-29T13:39:28Z.0d7b5bf87eec578b739fb5a4
