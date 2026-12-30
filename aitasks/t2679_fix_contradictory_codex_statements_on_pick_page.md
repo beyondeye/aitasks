@@ -16,8 +16,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 11:22
-updated_at: 2026-12-29 15:41
+updated_at: 2026-12-30 18:33
 ---
 
 ## Origin
@@ -43,3 +44,8 @@ t2525_6 did not check which of the two describes the current behaviour.
 
 Find out what Codex does with the question server that `ait setup` registers, keep the correct
 statement in one place, and remove the other. Look for the same sentence on other skill pages.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T16:33:28Z status=pass attempt=1 type=human
