@@ -144,3 +144,34 @@ Commit by named paths, then continue with **Step 9 (Post-Implementation)** of th
 ### Planned mitigations
 - timing: pre-phase | name: baseline_neighbour_tests | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: code-health, existing statistics changing unnoticed | desc: Record neighbouring test results and the current report and exports before any edit, and compare afterwards
 - timing: post-phase | name: real_corpus_reconciliation | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement, odd dates in real tasks breaking the weekly sums | desc: Check weekly sums and agreement of text, CSV and TUI on a copy of the real task files
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-30 16:10)
+- **Requested by user:** Four concerns, each to be verified first and fixed if valid. All four were valid.
+- **Changes made:**
+  1. The confirmation date is read with the framework's YAML reader (`_confirmed_date`) instead of a pattern of its own, which rejected `'<date>'# checked`. All date examples of `tests/test_priority_state_parity.sh` now give the same state in the statistics.
+  2. The TUI tests ignore the user's own key settings. A new test covers a changed key: it works, and the hint names it.
+  3. `merge_stats_data()` refuses a mix of filtered and unfiltered statistics, because the shift of the filtered parts would be applied twice.
+  4. `empty_table_message()` takes the levels the caller already has. Each TUI pane calculates them once.
+- **Files affected:** `lib/stats_data.py`, `lib/backlog_view.py`, `aitask_stats.py`, `stats/panes/backlog.py`, `tests/test_stats_priority_filter.py`
+
+### Change Request 2 (2026-12-30 17:10)
+- **Requested by user:** An impossible date such as `2026-02-30` stopped `ait stats` with a `ValueError`. Confirmed.
+- **Changes made:** `_confirmed_date` treats every value the YAML reader cannot read as no confirmation. A probe with 60,000 odd values showed `AttributeError`, `KeyError`, `IndexError` and `RecursionError` besides `ValueError`, so the whole class is covered, not only `ValueError`. Tests for the values and through the real command.
+- **Files affected:** `lib/stats_data.py`, `tests/test_stats_priority_filter.py`
+
+## Final Implementation Notes
+- **Actual work done:** As planned. `ait stats --no-unverified-priority` and the key `u` on the two backlog panes of `ait stats-tui` leave follow-ups with an unverified priority out of the backlog level, the net flow and `--csv-backlog`. The level table splits its total into verified, unverified and assumed, and names the earliest confirmation on record. Completion statistics and `--csv` did not change.
+- **Deviations from plan:** `tests/test_stats_backlog_panes.py` and `tests/test_stats_backlog_panes_live.py` needed no change. The confirmation date is read with the framework's YAML reader instead of stripping quotes and comments by hand (see Change Requests 1 and 2).
+- **Files added during implementation:** `.agents/skills/aitask-stats/SKILL.md`, `.opencode/skills/aitask-stats/SKILL.md` (their argument lists name the new flag)
+- **Issues encountered:** The last full Python run had 18 failures, none in statistics tests. 16 were board tests reading another session's uncommitted board changes; `test_control_helper_session_live.py` and `test_sitrep_tui_frozen_tab.py` failed once each under load. All 18 passed on the last commit plus only this task's files. An earlier run also hit the known sitrep dialog race (t2613). After Change Request 2 the 30 neighbouring test files were run again, not the full suite.
+- **Key decisions:** Each unverified period is booked as a shift of the arrival: minus one in the creation week, plus one in the week it ends. The filter only adds these shifts, so the existing tables, export and panes draw it without a second code path. Any value the YAML reader cannot read counts as no confirmation, because one bad task must not stop a report about all of them.
+- **Documentation review:** `commands/board-stats.md`, `skills/aitask-stats.md` and `tuis/stats/_index.md`: level=ok, prose=ok, reader=not-run(not-beginner), claims=ok each; no open findings. Two inexact sentences in `board-stats.md` were corrected during the review.
+- **Upstream defects identified:**
+  - `.aitask-scripts/stats/panes/base.py:41` — charts are always drawn 100 columns wide, so in a terminal of about 120 columns, where the sidebar takes 30, chart lines wrap and the picture breaks up
+- **Notes for sibling tasks:**
+  - `backlog_unverified_shift`, `backlog_scope_unverified_shift` and `backlog_state_net` hold negative numbers. Combine them only with `Counter.update()`: `+` drops every result of zero or less.
+  - Merge projects first, then call `without_unverified()`. `merge_stats_data()` refuses a mix of filtered and unfiltered statistics.
+  - `task_yaml.parse_frontmatter` raises more than `YAMLError` on odd values, for example `ValueError` for `2026-02-30`.
+  - Finishing a task counts as verifying its priority on that day, without writing metadata (user decision). Priority state is not a dimension of completion statistics.
