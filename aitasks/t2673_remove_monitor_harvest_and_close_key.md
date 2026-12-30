@@ -4,6 +4,8 @@ priority_changed_at: 1798563910268-1aeb4e3a
 priority_reasons: [cleanup, user_facing]
 priority_explanation: "The sitrep guide and the sitrep agent send people to a key that fails in the normal setup. Removing it and describing freeze, then drop, ends that. Doing it before t2592 and t2546 makes those smaller."
 priority_verified_at: 2026-12-29 19:05
+risk_code_health: low
+risk_goal_achievement: low
 effort: medium
 depends: [t2584_3]
 issue_type: enhancement
@@ -143,3 +145,5 @@ Checked against the code at `dc01626af`.
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2026-12-30T16:46:29Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2026-12-30T19:53:51Z status=pass attempt=1 type=human
