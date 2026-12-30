@@ -3,13 +3,14 @@ priority: medium
 effort: medium
 depends: [t2211_6]
 issue_type: manual_verification
-status: Ready
+status: Implementing
 labels: [verification, manual]
-verifies: [2211_1, 2211_2, 2211_3, 2211_4, 2211_5, 2211_6]
+verifies: [t2211_1, t2211_2, t2211_3, t2211_4, t2211_5, t2211_6]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 followup_kind: manual_verification
 created_at: 2026-11-05 15:40
-updated_at: 2026-11-05 15:40
+updated_at: 2026-12-30 10:56
 ---
 
 ## Manual Verification Task
