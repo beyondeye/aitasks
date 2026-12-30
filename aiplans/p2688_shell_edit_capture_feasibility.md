@@ -171,3 +171,21 @@ None identified.
 
 ### Planned mitigations
 - timing: pre-phase | name: trial_labelling_rules | type: chore | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: labelling rules that turn out unclear after results are visible | desc: Try the labelling rules on about 15 logged writes from tasks outside the candidate pairs, fix unclear rules there, then freeze them before the first real label
+
+## Final Implementation Notes
+
+- **Actual work done:** Part 1 (benefit) and part 4 (planned warnings) were measured and reported in `aidocs/framework/shell_edit_capture_feasibility.md`, with a pointer in `edit_hook_feasibility.md`. The benefit is **inconclusive**: 0 real pairs, range 0 to 19 with two lists and 0 to 27 with missing lists, against the limit of 7. The user chose to stop on 2026-12-30. Parts 2 and 3 were not run, no mechanism was built or compared, and there is no capture task.
+- **Deviations from plan:**
+  - The 19 unclear pairs were labelled although they could not change the result. Without labels some of them would have counted as "not real" only because nobody had looked.
+  - Two agents did the second reading instead of one, on 6 deciding cards and 30 random ones.
+  - A looser rule was calculated beside the frozen ones: a proven change outside the time window explains a later commit. It was added after the results were visible, and the report says so. It gives "missed" (0 to 3 and 0 to 4) and does not replace the result.
+- **Files added during implementation:** None
+- **Issues encountered:**
+  - The approved candidate script counted a claim line printed by a test as a real claim, so 127 calls of t2510_5 went to a task that does not exist. `evidence.py` now accepts a claim only from the claim command itself. A corrected copy of the candidate script adds one file to four existing pairs and no new pair, and nobody changed that file in the period. The approved list stayed the reference.
+  - The second reading found three calls in scratch copies that were labelled "unknown" instead of "did not change it" (6 of 351 labels). They were corrected, and no pair changed its result.
+- **Key decisions:**
+  - All doubt about the 72 pairs comes from the rule that a commit is no proof but also prevents "did not change it". Counting every unchecked shell write inside the window as a change still gives 0 real pairs.
+  - Newer sessions were not labelled: the same doubt about commits would come up again.
+  - Warning levels stay as they are: 7 labelled planned overlaps (4 real, 0 false alarms, 3 unknown), and 30 are needed.
+- **Documentation review:** `shell_edit_capture_feasibility.md` (new): level=findings:1, prose=ok, reader=not-run(untagged), claims=ok. `edit_hook_feasibility.md` (one sentence): the same results. The one finding for both, no reader level set, was left as it is: `aidocs` pages are engineering documents outside the website, and none sets a level. Three website pages changed by another session were excluded at the user's decision.
+- **Upstream defects identified:** None
