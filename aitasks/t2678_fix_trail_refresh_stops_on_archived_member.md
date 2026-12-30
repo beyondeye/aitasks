@@ -7,12 +7,13 @@ priority_verified_at: 2026-12-29 15:39
 effort: low
 depends: []
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [trails, skills]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 followup_kind: upstream_defect
 created_at: 2026-12-29 11:22
-updated_at: 2026-12-29 15:39
+updated_at: 2026-12-30 17:58
 ---
 
 ## Origin
