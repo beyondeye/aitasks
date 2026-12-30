@@ -155,3 +155,18 @@ rules" sections of `aitasks/metadata/doc_update_guide.md`. Review procedure:
 > | - t2258_15 documented this on tuis/board/reference.md#launch-dialogs, so codeagent.md can link there instead of restating it.
 > | 
 > | Advisory: verify against the tree when you pick this up.
+
+> **✉ note:t2679** id=2026-12-30T16:47:01Z.11892d8f50e9e9e9c8b61622 from=t2679 from_verified=yes at=2026-12-30T16:47:01Z base=d5349de87cca619be86fc4fe8259b012402c8663 base_branch=main dirty=yes host=omg16
+>
+> | Advisory from t2679, whose fix is committed in d5349de87. Its documentation review found older problems on skill pages that your audit covers. t2679 did not change any of this text. Line numbers are as of that commit.
+> | 
+> | Statements that look wrong:
+> | - skills/aitask-pickweb.md:26: the Codex CLI note says that Codex carries the workflow through "finalization (commit, archive) on its own". The same page says that archival cannot happen in a web session (completion marker, then /aitask-web-merge). The note is the same text on seven skill pages (pick, explore, fold, review, pr-import, pickrem, pickweb), so a pickweb-only wording would end that.
+> | - skills/aitask-pick/_index.md:46 ("Branch/worktree support"): says that the merge goes back to the base branch. Step 6 on the same page names a separate merge target, and the workflow merges into the plan's `Output branch:`.
+> | - skills/aitask-pick/_index.md:32 (step 8): says that implementation first runs the parallel-admission preflight. Line 66 says that it ships off, and default, fast and remote all set `parallel_admission: "off"`.
+> | 
+> | Smaller findings against the doc guide, left as they were:
+> | - skills/aitask-pick/_index.md is tagged main-concept, but uses undefined terms (skill, execution profile, premise baseline, resource-admission hook) and config keys. A fresh-reader test found that it never says what a skill or a task is, or where to type the command. It also has page-history wording ("now live on a dedicated page", "has been moved").
+> | - skills/aitask-explore.md: "preserving the original behavior for users who already know where to look" refers to an earlier version.
+> | - skills/aitask-fold.md: "the shared task-workflow Step 9" is a skill-internal step number.
+> | - installation/known-issues.md (outside your section): the opening sentence writes about the page, and "ensuring accurate `implemented_with` metadata" is a trailing -ing clause.
