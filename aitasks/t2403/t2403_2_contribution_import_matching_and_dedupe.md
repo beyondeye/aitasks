@@ -1,5 +1,9 @@
 ---
 priority: medium
+priority_changed_at: 1798644175992-3e865dea
+priority_reasons: [correctness_risk]
+priority_explanation: "Outside contributors are expected, so this will come up more often."
+priority_verified_at: 2026-12-30 17:22
 effort: medium
 depends: []
 issue_type: bug
@@ -8,7 +12,7 @@ labels: [contribution, git-integration]
 gates: [risk_evaluated]
 anchor: 2258
 created_at: 2026-12-29 15:44
-updated_at: 2026-12-29 15:44
+updated_at: 2026-12-30 17:22
 ---
 
 ## Context
