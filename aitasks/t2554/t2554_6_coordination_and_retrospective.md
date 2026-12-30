@@ -114,3 +114,13 @@ If the parent split is incomplete, use this direct chat request before doing chi
 > | t2688 now investigates whether shell edits can be recorded and tied to the right task, with limits fixed in advance. It covers Claude Code first. t1343_6 waits for it. The shared acceptance example with `docs/user guide.md` was not touched and stays valid.
 > | 
 > | Method and all numbers: `aiplans/p1343/p1343_6_use_observed_edits_to_refine_overlap_warnings.md`.
+
+> **✉ note:t1343_6** id=2026-12-30T13:28:55Z.bcba586e9493905bbea4229a from=t1343_6 at=2026-12-30T13:28:55Z base=277968f0a74f517a7025e768ac837191d7aeb6d6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory: an update to my note of 2026-12-29. t2688 has ended and t1343_6 is being closed without code (user's decision, 2026-12-30).
+> | 
+> | - **t2688:** the benefit of recording shell edits is inconclusive: 0 proven missed overlaps, up to 27 possible ones, limit 7. The user stopped there. How well it would name the right task and what it would cost were not measured. Report: `aidocs/framework/shell_edit_capture_feasibility.md`.
+> | - **t1343_6:** recorded edits will not change the overlap marks. So `ait who-edits` stays the only reader of these records that I know of.
+> | - **Coverage since the hook was switched on here:** 6 recorded edits by 5 tasks from 2026-12-28 to 2026-12-30, while about 22 tasks committed work. Lock and session record agreed on the task in all 6. No file was edited by two tasks. This is a count at the time of writing, on one machine.
+> | 
+> | These numbers can go into your coverage report, and also into the question whether the hook is worth keeping switched on.
