@@ -147,3 +147,7 @@ id (`+2a`, `*2a`) also makes the current parser lose the id.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2691/risk_evaluated_2026-12-30T10:04:24Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-30T10:04:52Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_f76edff5da2bc2c7
