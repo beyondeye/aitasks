@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: enhancement
-status: Implementing
+status: Done
 labels: [shadow, concern_format, aitask_monitormini, aitask_monitor]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -15,7 +15,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 implemented_with: claudecode/opus5_6
 created_at: 2026-12-30 09:00
-updated_at: 2026-12-30 10:41
+updated_at: 2026-12-30 12:04
+completed_at: 2026-12-30 12:04
+archival_id: arc_f76edff5da2bc2c7
 ---
 
 ## Goal
@@ -134,3 +136,14 @@ id (`+2a`, `*2a`) also makes the current parser lose the id.
 > **✅ gate:review_requested** run=2026-12-30T08:50:13Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-30T10:03:45Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-30T10:04:24Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:728c57c4831d723b
+
+> **✅ gate:risk_evaluated** run=2026-12-30T10:04:24Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2691/risk_evaluated_2026-12-30T10:04:24Z-risk_evaluated-a1.log`
