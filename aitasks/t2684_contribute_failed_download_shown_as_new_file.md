@@ -1,7 +1,11 @@
 ---
-priority: medium
+priority: medium-low
+priority_changed_at: 1798644176518-7c651b1b
+priority_reasons: [correctness_risk]
+priority_explanation: "Outside contributors are expected, so this will come up more often."
+priority_verified_at: 2026-12-30 17:22
 effort: low
-depends: [2403_3]
+depends: [t2403_3]
 issue_type: bug
 status: Ready
 labels: [contribution]
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2258
 followup_kind: upstream_defect
 created_at: 2026-12-29 15:45
-updated_at: 2026-12-29 15:45
+updated_at: 2026-12-30 17:22
 ---
 
 ## Origin
