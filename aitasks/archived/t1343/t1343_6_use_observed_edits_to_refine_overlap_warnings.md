@@ -109,3 +109,7 @@ Follow up on t1343_3. The shared status server from t1343_5 compares declaration
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/1343_6/risk_evaluated_2026-12-30T13:28:40Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-30T13:29:58Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_6e1ed7c0d1bbb4e3
