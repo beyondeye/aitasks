@@ -16,8 +16,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2525
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 11:22
-updated_at: 2026-12-30 17:58
+updated_at: 2026-12-30 22:54
 ---
 
 ## Origin
@@ -64,3 +65,8 @@ scopes too, where an archived topic root may behave differently.
 > | 4. The intended result is already written down: Step 3.3 of `.claude/skills/aitask-trail/SKILL.md.j2` says that entries of completed or archived tasks "move to a landed presentation". The same step tells the agent to replay the complete stored member set, which the gatherer then rejects. So the fix probably needs to make the gatherer accept archived members there, and to say whether they stay in `generation.inputs`.
 
 > **👁 note:read** id=2026-12-30T15:58:29Z.d20f0a0e12518cebaeda48c6 by=t2678 at=2026-12-30T15:58:29Z mode=explicit ids=2026-12-29T13:39:28Z.0d7b5bf87eec578b739fb5a4
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T20:54:04Z status=pass attempt=1 type=human
