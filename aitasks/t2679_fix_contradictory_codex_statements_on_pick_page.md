@@ -53,3 +53,5 @@ statement in one place, and remove the other. Look for the same sentence on othe
 > **✅ gate:plan_approved** run=2026-12-30T16:33:28Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-30T16:36:30Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-30T16:45:36Z status=pass attempt=1 type=human
