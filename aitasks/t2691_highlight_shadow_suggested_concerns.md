@@ -132,3 +132,5 @@ id (`+2a`, `*2a`) also makes the current parser lose the id.
 > **✅ gate:plan_approved** run=2026-12-30T08:40:57Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-30T08:50:13Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-30T10:03:45Z status=pass attempt=1 type=human
