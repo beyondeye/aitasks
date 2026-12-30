@@ -16,8 +16,9 @@ active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2584
 followup_kind: verification_failure
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 09:33
-updated_at: 2026-12-29 19:25
+updated_at: 2026-12-30 18:46
 ---
 
 ## Goal
@@ -137,3 +138,8 @@ Checked against the code at `dc01626af`.
 > | 4. Test doubles. `_Mon` in `tests/test_monitor_sitrep_harvest_close.py` defines `_tmux_async` and not `tmux_run_async`, so switching the calls to the public name needs that double updated. `tests/test_monitor_harvest_close_live.sh` replaces `_tmux_async` on the monitor instance; `TmuxMonitor.tmux_run_async` calls it internally, so that spy should still see the calls. Not run.
 
 > **👁 note:read** id=2026-12-29T17:25:09Z.22f36290c4d98cb0cd993db4 by=t2673 at=2026-12-29T17:25:09Z mode=explicit ids=2026-12-29T16:59:59Z.a7fed02945047d810c6cd278
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2026-12-30T16:46:29Z status=pass attempt=1 type=human
