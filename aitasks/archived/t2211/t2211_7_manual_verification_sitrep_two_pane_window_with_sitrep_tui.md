@@ -3,7 +3,7 @@ priority: medium
 effort: medium
 depends: [t2211_6]
 issue_type: manual_verification
-status: Implementing
+status: Done
 labels: [verification, manual]
 active_gates: []
 active_gates_filtered: []
@@ -15,6 +15,8 @@ anchor: 2175
 followup_kind: manual_verification
 created_at: 2026-11-05 15:40
 updated_at: 2026-12-30 11:11
+completed_at: 2026-12-30 11:11
+archival_id: arc_9e9453dd0d0df258
 ---
 
 ## Manual Verification Task
