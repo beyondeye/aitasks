@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798644208271-5a816438
+priority_reasons: [edge_case, correctness_risk]
+priority_explanation: "Rarely used: only one undo task was found, from March 2026. Records deleted by mistake can be restored from git."
+priority_verified_at: 2026-12-30 17:23
 effort: medium
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 folded_tasks: [2595]
 anchor: 2258
 created_at: 2026-12-29 15:44
-updated_at: 2026-12-29 15:45
+updated_at: 2026-12-30 17:23
 ---
 
 ## Context
