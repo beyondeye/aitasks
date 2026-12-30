@@ -14,7 +14,7 @@ assigned_to: dario-e@beyond-eye.com
 anchor: 2175
 followup_kind: manual_verification
 created_at: 2026-11-05 15:40
-updated_at: 2026-12-30 10:56
+updated_at: 2026-12-30 11:11
 ---
 
 ## Manual Verification Task
@@ -27,20 +27,20 @@ archived; Defer is allowed but creates a carry-over task.
 
 ## Verification Checklist
 
-- [ ] [t2211_1] `./ait sitrep tui` on the real store shows Pick now / Next / Waiting groups, toggles Recently done + Dismissed, and renders situation text per theme
-- [ ] [t2211_1] Item details show fields, outcome with checked_at age, the context map; each pointer kind (task/plan/file/capture/commit/trail/artifact/case) opens read-only in the viewer
-- [ ] [t2211_1] Q&A browser lists entries newest first and links to/from the items they name; editing todo.md via a writer verb reloads the view within a few seconds, selection kept
-- [ ] [t2211_2] `ait sitrep` cold start: agent top-left, sitrep TUI below it, minimonitor full-height right column; a second `ait sitrep` only focuses
-- [ ] [t2211_2] Close the agent: TUI and minimonitor stay; `ait sitrep` respawns the agent above the TUI and the layout is restored
-- [ ] [t2211_2] Kill the TUI pane: `ait sitrep` adds it back under the agent; the monitor and minimonitor never list the TUI pane as an agent
-- [ ] [t2211_3] In the TUI: harvest+refresh key shows results; dismiss with a reason asks for confirmation and the item moves to Dismissed; cancel writes nothing
-- [ ] [t2211_3] With the agent closed the TUI shows "agent not running" and the respawn key brings it back
-- [ ] [t2211_3] On a task item: pick launches /aitask-pick <id> in a new agent window; open-in-board opens or focuses the board on that card; on a push item the push command is shown, not run
-- [ ] [t2211_4] Triage key on an item submits `>t c<N>` to an idle sitrep agent and the agent starts triage
-- [ ] [t2211_4] With a permission dialog open in the agent, or a half-typed draft in its composer, the request key is refused and the dialog/draft is untouched
-- [ ] [t2211_4] Entering tmux copy-mode in the agent pane during delivery leaves the request typed and unsubmitted; clipboard not clobbered
-- [ ] [t2211_5] Fresh `ait sitrep`: the agent greets without running harvest/refresh; its menu no longer lists >s, >r, >x; a TUI-typed `>q c<N> ...` is answered and logged
-- [ ] [t2211_6] Website: the new Sitrep TUI page is reachable from the TUIs index, and the sitrep workflow / skill pages describe the three-pane window accurately
+- [x] [t2211_1] `./ait sitrep tui` on the real store shows Pick now / Next / Waiting groups, toggles Recently done + Dismissed, and renders situation text per theme — PASS 2026-12-30 11:08 auto: standalone clone with a copy of the real store (578 items): Now/Next/Waiting headings, d shows Recently done (257) + Dismissed (1) and flips the footer/header, situation text per direction, s toggles it
+- [x] [t2211_1] Item details show fields, outcome with checked_at age, the context map; each pointer kind (task/plan/file/capture/commit/trail/artifact/case) opens read-only in the viewer — PASS 2026-12-30 11:08 auto: fields, outcome + checked age, context map; capture/task/plan/commit/file/trail/artifact/raw+case links open read-only, store and git status unchanged. Observation: a task/plan pointer into a bundled archive (_bN/oldNN.tar.zst) reads 'Not followed: ... is not a file' (223 of 826 pointers)
+- [x] [t2211_1] Q&A browser lists entries newest first and links to/from the items they name; editing todo.md via a writer verb reloads the view within a few seconds, selection kept — PASS 2026-12-30 11:08 auto: 9 entries newest first, entry -> item and item -> Q&A entry links work; three writer updates shown after 0.8-1.7 s with the selection kept
+- [x] [t2211_2] `ait sitrep` cold start: agent top-left, sitrep TUI below it, minimonitor full-height right column; a second `ait sitrep` only focuses — PASS 2026-12-30 11:08 auto: agent 0,0 / TUI under it / minimonitor full-height right column; second open printed SITREP_FOCUSED and moved the attached client, no new window
+- [x] [t2211_2] Close the agent: TUI and minimonitor stay; `ait sitrep` respawns the agent above the TUI and the layout is restored — PASS 2026-12-30 11:08 auto: agent exit removed only its pane (real cleanup hook); ait sitrep printed SITREP_RESPAWNED_AGENT, agent back above the TUI, same geometry
+- [x] [t2211_2] Kill the TUI pane: `ait sitrep` adds it back under the agent; the monitor and minimonitor never list the TUI pane as an agent — PASS 2026-12-30 11:08 auto: SITREP_ADDED_TUI under the agent; ait monitor lists CODE AGENTS (1) = agent-sitrep only, minimonitor likewise, TUI pane in neither
+- [x] [t2211_3] In the TUI: harvest+refresh key shows results; dismiss with a reason asks for confirmation and the item moves to Dismissed; cancel writes nothing — PASS 2026-12-30 11:08 auto: r panel shows harvest/recovery/refresh results; Escape in the dismiss dialog left the item line identical; a reason moved c579 to Dismissed with outcome 'user: ...'
+- [x] [t2211_3] With the agent closed the TUI shows "agent not running" and the respawn key brings it back — PASS 2026-12-30 11:08 auto: header 'press A: agent not running'; A + Restart brought the agent back beside the TUI (twice)
+- [fail] [t2211_3] On a task item: pick launches /aitask-pick <id> in a new agent window; open-in-board opens or focuses the board on that card; on a push item the push command is shown, not run — FAIL 2026-12-30 11:09 follow-up t2692
+- [x] [t2211_4] Triage key on an item submits `>t c<N>` to an idle sitrep agent and the agent starts triage — PASS 2026-12-30 11:11 auto: real Claude agent: t on c263 submitted '>t c263', one confirmation, only c263 closed (no other triage/question item changed)
+- [x] [t2211_4] With a permission dialog open in the agent, or a half-typed draft in its composer, the request key is refused and the dialog/draft is untouched — PASS 2026-12-30 11:09 auto: real Claude agent. Dialog on screen (folder-trust dialog): refused:not_ready:dialog, screen hash unchanged. Half-typed draft: refused:not_ready:draft, draft left intact
+- [x] [t2211_4] Entering tmux copy-mode in the agent pane during delivery leaves the request typed and unsubmitted; clipboard not clobbered — PASS 2026-12-30 11:09 auto: real Claude agent, copy-mode entered between paste and Enter in 2 runs: typed_not_submitted:in_mode, pane still in copy-mode, composer holds '>n', tmux buffer sentinel intact
+- [x] [t2211_5] Fresh `ait sitrep`: the agent greets without running harvest/refresh; its menu no longer lists >s, >r, >x; a TUI-typed `>q c<N> ...` is answered and logged — PASS 2026-12-30 11:11 auto: real Claude agent: greeting ran only root/list/read/directions/case reads, store hash unchanged; menu has no >s/>r/>x; TUI-typed '>q c263 ...' answered and logged in qa.md
+- [x] [t2211_6] Website: the new Sitrep TUI page is reachable from the TUIs index, and the sitrep workflow / skill pages describe the three-pane window accurately — PASS 2026-12-30 11:11 auto: site built, check_links.py PASSED; TUIs index links to the Sitrep page; workflow, skill and TUI pages match the observed three-pane layout and the A / ait sitrep repair behaviour
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
