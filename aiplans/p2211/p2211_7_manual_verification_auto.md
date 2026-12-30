@@ -111,3 +111,15 @@ Result: 13 pass, 1 fail (item 9, filed as t2692).
 - The private tmux server, its client and the scratch directory.
 - The transcript directory of the real test agent.
 - Left in place: the trust entry for the scratch folder in `~/.claude.json`.
+
+## Final Implementation Notes
+
+- **Actual work done:** all 14 checklist items were checked in the test bed above;
+  no source file was changed.
+- **Issues encountered:** the cold start of `ait board --focus` leaves the focused
+  card off screen in a long column (t2692).
+- **Not a defect of this feature, but worth knowing:** the sitrep TUI does not open
+  task or plan files that archival has moved into a bundle.
+- **Notes for later checks:** build the test bed as a clone, not a worktree
+  (`ait sitrep root` maps a worktree to the real store). Poll the pane for the
+  request text to hit the copy-mode window.
