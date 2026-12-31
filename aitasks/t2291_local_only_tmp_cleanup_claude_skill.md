@@ -101,6 +101,10 @@ actually freed.
   the folder, never changes the drop's own result. The existing drop confirmation
   names the folder, its task and its size, so confirming the drop confirms this too. Not on freeze (it can be
   restored), and not on task completion (agents stay in use after `Done`).
+- **Record the drop**, with the setting on or off: session id, task, project and time,
+  kept somewhere that outlives the agent's record. A quick search on 2026-12-31 found
+  nothing that stores a drop time today; confirm that first. The skill's report needs
+  it, and agents dropped earlier will show "not recorded".
 - **Regular sweep**, for sessions closed in any other way and for other projects.
   It removes only `remove` verdicts. Nobody is there to ask, so turning the setting
   on is the consent, and it logs the same evidence for each folder as the skill shows.
