@@ -180,3 +180,43 @@ Both were asked for by the user in the plan review.
 
 - timing: pre-phase | name: wait_for_t2691 | type: chore | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: mixed commit with t2691 | desc: start the shared files only after the other task's edits have landed
 - timing: post-phase | name: verify_committed_tree | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: mixed commit with t2691 | desc: import both monitors and run the changed tests from the commit alone
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-30 19:55)
+- **Requested by user:** four concerns from a review, to be verified and addressed when valid. All four were confirmed against the code.
+- **Changes made:**
+  1. Scanner scope: the completeness check in `tests/test_monitor_client_surface.py` reads tracked files plus the listed ones, no longer other untracked files. A fixture test holds a half-written untracked file.
+  2. Scanner speed: files whose text has no `_monitor` are skipped before parsing (about 3 s down to 1 s). The check also requires every listed file to be found, so the filter cannot hide one.
+  3. `aidocs/framework/tui_conventions.md`: the inventory of kills that sweep bound helpers now names `drop_record` in both forms and `close_record`.
+  4. Comments: `lib/sitrep_harvest.py` names the sitrep TUI's harvest panel as the reader of a cached review line (a drop reads only the final line); `monitor/sitrep_surface.py` names the sitrep TUI as the only user of `run_owned_group`, and says the maintenance pass has its own runner.
+- **Files affected:** `tests/test_monitor_client_surface.py`, `aidocs/framework/tui_conventions.md`, `.aitask-scripts/lib/sitrep_harvest.py`, `.aitask-scripts/monitor/sitrep_surface.py`
+- **Concern resolutions:** 1 fixed; 2 fixed; 3 fixed (`tui_conventions.md`, "Direct kills sweep the helpers themselves"); 4 fixed
+
+### Change Request 2 (2026-12-30 20:20)
+- **Requested by user:** three further concerns, to be verified and addressed when valid. All three were confirmed.
+- **Changes made:**
+  1. `.aitask-scripts/retired_scripts_manifest.txt` regenerated with its header recipe: the path `monitor/sitrep_close.py` and its eight shipped blobs, so an upgrade removes the old module. `tests/test_retired_scripts_manifest.sh` passes 27/27 with the rename staged (in a private copy of the index).
+  2. `tests/test_monitor_client_surface.py`: every git call clears the inherited repository selectors, named by `git rev-parse --local-env-vars`. The fixture test sets a foreign `GIT_INDEX_FILE` and `GIT_DIR`, and checks that the caller's index keeps its bytes.
+  3. Same file: sources containing `getattr` are parsed too, so an attribute name written in pieces is still found; covered by the fixture.
+- **Files affected:** `.aitask-scripts/retired_scripts_manifest.txt`, `tests/test_monitor_client_surface.py`
+
+### Change Request 3 (2026-12-31)
+- **Requested by user:** the scan's wildcard depends on inherited git pathspec settings that are not repository selectors. Confirmed.
+- **Changes made:** the scan lists `.aitask-scripts/` and matches the `.py` suffix in Python. The fixture runs under `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS` and `GIT_NOGLOB_PATHSPECS`.
+- **Files affected:** `tests/test_monitor_client_surface.py`
+
+### Change Request 4 (2026-12-31)
+- **Requested by user:** the fixture left an inherited `GIT_ICASE_PATHSPECS` in place, which git refuses beside the literal setting. Confirmed.
+- **Changes made:** the setting is cleared and tested on its own like the other three.
+- **Files affected:** `tests/test_monitor_client_surface.py`
+
+## Final Implementation Notes
+- **Actual work done:** the `h` key, its dialog, its report parsing, its guarded kill (`TmuxMonitor.kill_agent_run_guarded`) and `_run_sitrep_harvest` are gone from both monitors. `monitor/sitrep_close.py` became `monitor/sitrep_surface.py` with the `S` key, the count and `run_owned_group`. The code string, the sitrep skill, six website pages and three aidocs now describe freeze, then drop, and say that `k` acts on the focused card in `ait monitor` and on the followed agent in a minimonitor. Three pictures were retaken (batch `20261230T170607Z-9918e2`, approved by the user).
+- **Deviations from plan:** three files were added to the change (below). Two old control tests compared a wider hint band with the full 29-row budget; the removal freed a row, so they now compare with the shipped band. Line references in the two edited `tui_conventions.md` passages were corrected; they were already stale before this task.
+- **Files added during implementation:** `tests/test_minimonitor_claims_mark.py`, `tests/test_minimonitor_plain_words.py`, `.aitask-scripts/retired_scripts_manifest.txt`
+- **Issues encountered:** the plan missed that a moved script must be added to the retirement manifest (`aidocs/framework/aitasks_extension_points.md`, "Retiring or moving a file"); the review caught it. The full Python suite ran once, before the review fixes: 3 failures, two of them the control tests above, the third `tests/test_sitrep_tui_frozen_tab.py` `test_the_agent_is_absent`, which passes alone. On a clean copy holding only this task's files all affected tests pass; `test_sitrep_corpus.sh` and `test_sitrep_skill_contract.sh` failed there once under heavy machine load and then passed in full, cause not found. The 10-minute background harvest was covered by tests only, not in the live check.
+- **Key decisions:** decisions 1 to 5 above were kept as planned. The four review rounds are recorded under Post-Review Changes.
+- **Documentation review:** `workflows/sitrep.md`, `skills/aitask-sitrep.md`, `tuis/monitor/reference.md`, `tuis/minimonitor/reference.md`, `tuis/frozenagent/reference.md`, `tuis/sitrep/how-to.md`: level ok, claims ok, reader not run (none is a beginner page). One prose finding on each: only the passages this task changed were judged, the rest of the page was not re-read; left as it is, because that text is unchanged. No page was deleted.
+- **Upstream defects identified:**
+  - `tests/test_cleanup_rule_parity.sh:282 — 32 of 87 checks fail with "module 'agent_freeze' has no attribute '_other_real_agents'": the test calls a function that no longer exists`
