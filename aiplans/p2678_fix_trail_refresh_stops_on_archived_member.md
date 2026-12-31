@@ -289,3 +289,37 @@ Nothing active left is a normal answer: the lines above and no `MEMBER:`.
 
 ### Planned mitigations
 - timing: post-phase | name: refresh_trial | type: test | priority: medium | effort: low | inline_risk: low | added_complexity: low | addresses: goal-achievement — skill wording applied inconsistently | desc: Two fresh agents follow the final refresh text on two real trails, including draft validation, stopping before the write, and their drafts are checked
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-31)
+- **Requested by user:** the stop for an empty membership came before the `--deep` sweep; falsey frontmatter (`[]`, `null`, …) of an active file was reported as deleted; `ARCHIVED:` lines were not sorted by ref; no test kept a landed entry between two open ones.
+- **Changes made:** the stop moved below both halves of the sweep, with an order check in the contract test; the checked lookup uses `require_mapping=True` and also refuses an empty block (`{}`, comments only); the lines keep the sorted traversal; three new gatherer tests.
+- **Files affected:** `trail_gather.py`, `SKILL.md.j2` and goldens, `test_trail_gather.py`, `test_trail_skill_contract.sh`.
+
+### Change Request 2 (2026-12-31)
+- **Requested by user:** an archived follow-up found by the sweep was proposed as an addition, which `replay --add` refuses; both trials had to be repeated on the final text.
+- **Changes made:** the sweep result is split into active (proposed) and archived (named in the summary, never added). Both trials repeated with fresh agents on the frozen text.
+- **Files affected:** `SKILL.md.j2` and goldens, both test files, `aidocs/implementation_trail_design.md`.
+- **Concern resolutions:** fixed in the design document §8.3 (archived follow-ups); the site page needed no change.
+
+### Change Request 3 (2026-12-31)
+- **Requested by user:** advisory note to t2470 about verifiers that exist only in archive bundles.
+- **Changes made:** note sent. No code change.
+
+### Change Request 4 (2026-12-31)
+- **Requested by user:** `_gather` loads each task tree once more than needed (later cleanup).
+- **Changes made:** confirmed, older than this task, also in `cmd_drift`. Follow-up task t2697 created. No code change.
+
+## Final Implementation Notes
+- **Actual work done:** As planned: `replay` verb, checked absence (`member_unverifiable`) in `drift` and `replay`, undecodable task files skipped with one warning, new refresh rules in the skill, tests and docs.
+- **Deviations from plan:** An empty frontmatter block is unverifiable too, not a board stub. The skill also says what the offer to stop following a topic costs, and separates archived follow-ups from additions. Both came from the review and the trials.
+- **Files added during implementation:** None
+- **Issues encountered:** The first `lite` trial proposed the same declined tasks twice and did not know what the topic offer costs; the wording was corrected and the trial repeated. The contract test reads the goldens, so a check of the skill text by mutation must regenerate them first.
+- **Key decisions:** Finished members never enter `generation.inputs`, because `drift` recomputes an archived input as absent. `scope.topics` is carried over, not recomputed. An active member is never offered for removal.
+- **Verification:** 281 gatherer and design-document tests, 546 contract checks. The trail, roadmap, board and sitrep suites (1406 tests) passed after change request 1; later changes touched only skill text, tests and docs. `drift` gives the same answer as before on all 25 live trails, and `replay` gives no error. Final trials: docs-improvement (`lite`): 13 landed members in place, draft valid and `CURRENT` after one topic offer. website-docs-backlog (`--deep`): 7 landed in place, t1535 (dropped) and t835_6 (deleted) named and removed, draft valid and `CURRENT`. The `--deep` path after a `STALE` draft was not exercised.
+- **Trial observations, not changed:** the refresh text has no rule for `DRIFT:other`, for old observations whose subject has landed, or for grouping a long list of related tasks. The agents handled each sensibly.
+- **Documentation review:** `website/content/docs/skills/aitask-trail.md`: level=ok, prose=1 finding, reader=not-run(not-beginner), claims=ok. `aidocs/implementation_trail_design.md`: level=ok, prose=1 finding, reader=not-run(untagged), claims=ok. Both findings (em dashes, contrast phrases, bold) are about older text that this task did not write; left as it is.
+- **Upstream defects identified:**
+  - `.claude/skills/aitask-trail/SKILL.md.j2:482 — Create flow copies every topic of the SCOPE line, so a new lite trail of hand-picked tasks that cover a topic only partly is STALE at once; authors narrow scope.topics by hand`
+  - `.claude/skills/aitask-trail/SKILL.md.j2:799 — Deep follow-up sweep reads loose task files only and misses tasks packed in archive bundles (owned by t2470, note sent; needs no new task)`
