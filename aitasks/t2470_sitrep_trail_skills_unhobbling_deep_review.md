@@ -148,3 +148,18 @@ Line numbers are as of commit `fcb2a52b384d`; re-locate by the quoted text.
 > **✉ note:t2590** id=2026-12-21T14:44:04Z.574699b851a1f7742c7124a8 from=t2590 at=2026-12-21T14:44:04Z base=b5abe3ffbd6036f8f2aa373ef757f08e45a898fb base_branch=main dirty=yes host=omg16
 >
 > | Advisory cross-reference to t2590 (sitrep guided TUI and agent workflow redesign). Its shared guidance overlaps the eligibility rule and fixed advice tiers in your sitrep items 3 and 4. One concrete mismatch is that a stale trail watch can say “nothing to do now” on its TUI row while >n recommends >tr for it. A common source for eligibility and reasons would serve both consumers. Whichever task lands first can provide the other with that logic. t2590 also anticipates a shorter greeting with the full menu available on demand and can reuse your procedure split. Your broader trail and skill review has independent scope.
+
+> **✉ note:t2678** id=2026-12-31T10:48:17Z.b2348bbcd5c9ddf6fffe9a07 from=t2678 from_verified=yes at=2026-12-31T10:48:17Z base=472882be237c62d8f27ffcaf4cbd2b85cad49e1e base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2678 (trail refresh continues when a stored member is archived). Context for your third aitask-trail item, the shell pipeline of the deep follow-up sweep that you propose to turn into a helper script.
+> | 
+> | The incoming half of that sweep (`grep -rl --include='t*.md' '^verifies:' aitasks`) reads loose task files only. It misses verifiers that are packed in the compressed archive bundles, and it still exits 0. Reproduced on 2026-12-31 in this repository; both tasks were then only in bundles:
+> | 
+> | - t1231_4 (manual verification, Done) verifies t1231_3
+> | - t1705_11 (manual verification, Done) verifies t1705_10
+> | 
+> | An archive reader already exists: `.aitask-scripts/lib/archive_iter.py`. `iter_all_archived_markdown` and `iter_archived_frontmatter` go through the archived tasks, and their `errors` list reports what could not be read, so an incomplete search need not look like "nothing found".
+> | 
+> | A regression fixture with a verifier that exists only in a bundle would be valuable for the helper: the current pipeline fails it silently.
+> | 
+> | Impact so far is small. Both cases came up in a trial deep refresh of art:trail-website-docs-backlog, and both were already stored exclusions of that trail, so nothing was lost. t2678 does not change the search itself; the gap stays until your helper lands.
