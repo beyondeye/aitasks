@@ -233,3 +233,5 @@ runs the sweep and how often, and its untouched-for time.
 > | - Keep a folder, and say why, when it holds a git checkout with uncommitted or unpushed work, a registered worktree, or open files. Example: /tmp/claude-1000/s/784641533008 (t2510_5, Done, 2.0 GiB) holds clones like that and was left alone.
 > | 
 > | STATUS: this task is Implementing and locked since 2026-11-13, but I found no plan, branch or running session for it. The lock looks stale; please check before relying on that.
+
+> **👁 note:read** id=2026-12-31T07:06:16Z.84aa9453e1fdf758bb28fe05 by=t2291 at=2026-12-31T07:06:16Z mode=explicit ids=2026-12-31T06:44:12Z.6bcb743edb40ef78c6fa946e
