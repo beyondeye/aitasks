@@ -12,7 +12,7 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-13 00:43
-updated_at: 2026-12-31 08:48
+updated_at: 2026-12-31 08:50
 ---
 
 ## Goal
@@ -111,9 +111,22 @@ deletes a folder.
 
 ## 4. The skill: the same cleanup by hand
 
-Runs the helper on request, with the setting on or off: shows the finished folders
-and removes them once confirmed. It also covers what the helper kept or could not
-classify, and space outside the session folders (Chrome profiles, test leftovers):
+**It searches for the temporary data of all tasks that could be dropped** (user,
+2026-12-31), not only the current task or project, and works with the setting on or
+off:
+
+- With no argument it scans every session folder on the machine and matches each to
+  its task, in whichever project that task belongs to.
+- It lists what can be dropped by project and task, with status, size, inodes and
+  last use, largest first, and the total. What must stay is listed apart, each with
+  its reason (running, frozen, unsaved Git work, unknown owner).
+- The user then picks everything droppable, a project, or single tasks. Task ids or
+  a project name as arguments narrow the search from the start.
+- A folder whose project cannot be found or read is `unknown`. It is shown, never
+  skipped silently.
+
+It also covers what the helper kept or could not classify, and space outside the
+session folders (Chrome profiles, test leftovers):
 
 - report bytes *and* inodes (`df -h`, `df -i`) with the mount's caps, grouped by
   source, plus zram/swap;
@@ -152,6 +165,8 @@ runs the sweep and how often, and its untouched-for time.
   folder is kept and the reason names it. Include a frozen agent, a running agent
   on a `Done` task, a mention-only transcript, a dirty clone, an unpushed clone and
   a registered worktree.
+- Run with no argument, the skill finds the droppable folders of finished tasks in at
+  least two different projects, and its total matches what the helper reports.
 - With the setting off, which is the default after an install or upgrade, neither a
   drop nor a sweep deletes anything, and the skill still works.
 - With it on, dropping a frozen agent whose task is `Done` removes its folder. With the helper
