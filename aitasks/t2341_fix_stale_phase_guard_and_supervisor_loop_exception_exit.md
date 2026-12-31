@@ -49,3 +49,21 @@ Both were found while running the regression sweep for t2051 (control clients mo
 > | 
 > | The count went from 5 to 4 in commit e5428aba0 (t2602). Whether the fifth site was
 > | removed on purpose was not checked. t2296 and t2341 both name this test file.
+
+> **✉ note:t2296** id=2026-12-31T10:51:28Z.bbf5c32b12c210d4fec97832 from=t2296 from_verified=yes at=2026-12-31T10:51:28Z base=127a9bd24802910f57fc09977dcc89a68c70f7a6 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2296 (commit 127a9bd24).
+> | 
+> | The first item in this task's body, the failing Guard 3 in
+> | tests/test_workflow_phase_standalone.sh, is done. The test passes 13/13 at that commit.
+> | 
+> | - The shadow-side check that the body describes had already been repaired by earlier work.
+> | - What still failed was the count of classify call sites in
+> |   .aitask-scripts/monitor/monitor_core.py: 5 expected, 4 found. That answers the open
+> |   point in t2510_7's note: e5428aba0 (t2602) merged two sites into the shared function
+> |   _classify_pane on purpose, and every classify call still resolves the agent. So the
+> |   test was stale, and it now expects 4 and names the sites.
+> | 
+> | The second item is not touched by t2296: TmuxControlBackend._supervisor_loop ending
+> | silently on an exception other than CancelledError. t2296 did not check whether it is
+> | still present.
