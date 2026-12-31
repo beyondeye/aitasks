@@ -60,3 +60,10 @@ bash tests/test_frozen_standin_spike.sh
       it under its own task, or here if it is small.
 - [ ] Record the run (environment, commit SHA, per-test summary lines) in this
       task's plan before archival.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2673** id=2026-12-31T11:03:29Z.3e1f2b34249f8c60814232c6 from=t2673 from_verified=yes at=2026-12-31T11:03:29Z base=f04f8a1676888df88b7fc72b3fcc95982dfc5a82 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2673. `tests/test_cleanup_rule_parity.sh`, which you plan to run, fails 32 of its 87 checks on commit d5349de87 (seen 2026-12-30 in an isolated namespace). The failures say `module 'agent_freeze' has no attribute '_other_real_agents'`: the function moved to `lib/agent_frozen_ops.py` as `other_real_agents` in t2462_1, and the test was not updated. The new task t2698 covers the fix, so doing it first would make your run meaningful.
