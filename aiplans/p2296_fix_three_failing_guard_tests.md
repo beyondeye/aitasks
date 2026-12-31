@@ -173,3 +173,41 @@ None identified.
 
 ### Goal-achievement risk: low
 None identified.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-30)
+- **Requested by user:** The reference scan in `tests/test_codex_no_plan_injection.sh`
+  treated a failed `grep` (exit 2) like "no match" (exit 1), so it could pass
+  without having searched everything.
+- **Changes made:** Confirmed: with an unreadable script that contains a removed
+  name, the test reported 29/29. The scan now keeps `grep`'s exit status. Only
+  exit 1 passes, exit 0 reports the references, and any other status fails with
+  "the reference scan did not complete" and the error text.
+- **Files affected:** `tests/test_codex_no_plan_injection.sh`
+
+## Final Implementation Notes
+- **Actual work done:** The six test files listed in the plan were changed, and no
+  production code. The phase guard expects four classify sites and names them. The
+  codex guard leaves out the retired-scripts manifest and fails when its scan does
+  not complete. Five `cd` chains use the guarded form. `test_atomic_write_sh.sh`
+  starts from the scratch directory. Results: phase guard 13/13, codex guard 29/29,
+  cd lint 92/92 in the shared tree and in an export of `d5349de87` plus this change.
+  The four fixture tests kept their number of checks (114, 47, 216, 148).
+- **Deviations from plan:** The scan-failure check in
+  `test_codex_no_plan_injection.sh` was added after the review (Change Request 1).
+- **Files added during implementation:** None
+- **Issues encountered:** Two of the three failures no longer matched the task text,
+  so each was diagnosed again. The cd violation in `tree_sums()` of
+  `tests/test_headless_prerender_delivery.sh` was in t2381's uncommitted work. It
+  was reported to t2381 by note 2026-12-30T20:51:29Z.68d7aedc4645c1943f07cfa6, and
+  was gone from the shared tree at the second lint run. On 2026-12-31 the lint
+  reported a new one at `tests/test_integration_e2e.sh:107`, an untracked file of
+  t2510_8. It is not part of this change.
+- **Key decisions:** The count of 4 is right because t2602 moved two sites into
+  `_classify_pane`. A check that expects an empty result takes its input from an
+  assignment of its own, so that a failed `cd` stops the test. Negative controls ran
+  in a scratch export: a planted reference, an unreadable script, a removed classify
+  site and a missing fixture directory each make the test fail.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
