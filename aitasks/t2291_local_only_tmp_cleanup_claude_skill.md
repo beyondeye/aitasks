@@ -12,7 +12,7 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-13 00:43
-updated_at: 2026-12-31 08:47
+updated_at: 2026-12-31 08:48
 ---
 
 ## Goal
@@ -24,7 +24,8 @@ share **one helper script** that decides, per folder, whether it may go:
 1. the helper script;
 2. automatic cleanup when a frozen agent is dropped, plus a regular sweep;
 3. a line in sitrep that reports what is left;
-4. the interactive skill for everything the helper will not remove by itself.
+4. a skill that runs the same cleanup by hand, and handles what the helper will not
+   remove by itself.
 
 Plan agreed with the user on 2026-12-31. It replaces the original scope, a
 skill the user runs by hand.
@@ -92,7 +93,7 @@ Any check that cannot be answered gives `unknown`, which is kept and reported.
 Re-check immediately before deleting, then measure again and report what was
 actually freed.
 
-## 2. Automatic cleanup
+## 2. Automatic cleanup (off by default)
 
 - **On drop.** After `drop_record` (`.aitask-scripts/lib/agent_freeze.py`) has
   removed the record, run the helper for that one session. Read its session id
@@ -108,10 +109,11 @@ One line, for example "193 finished folders, 9.3 GiB", with the command that
 clears them. Sitrep **reports only**: it is advisory, and never drops an agent or
 deletes a folder.
 
-## 4. The interactive skill
+## 4. The skill: the same cleanup by hand
 
-For what the helper kept or could not classify, and for space outside the session
-folders (Chrome profiles, test leftovers):
+Runs the helper on request, with the setting on or off: shows the finished folders
+and removes them once confirmed. It also covers what the helper kept or could not
+classify, and space outside the session folders (Chrome profiles, test leftovers):
 
 - report bytes *and* inodes (`df -h`, `df -i`) with the mount's caps, grouped by
   source, plus zram/swap;
@@ -121,25 +123,28 @@ folders (Chrome profiles, test leftovers):
 - print prevention advice, never apply it: a shorter age in
   `/etc/tmpfiles.d/tmp.conf`, and pointers to the per-repo leak tasks.
 
-## Decide at planning, with the user
+## Shipping (decided by the user, 2026-12-31)
 
-The original task was **local only, not shipped**. That conflicts with cleanup on
-drop: other projects drop agents through their own installed framework, so a hook
-that exists only in this checkout never runs for them. Options:
+**It ships with aitasks, off by default, and can be run by hand through a skill.**
+This replaces the original "local only, not shipped", which the file name still
+says. Other projects drop agents through their own installed framework, so a local
+hook would never have run for them.
 
-- **Ship** the helper, the drop hook and the sitrep line behind a setting that is
-  off by default, and keep only the skill local.
-- **Keep everything local:** the drop hook then covers this repository only, and
-  one sweep on this machine covers the rest.
+- One setting turns on the automatic part: the cleanup on drop and the sweep. While
+  it is off, neither ever deletes anything.
+- The skill ships too and works whatever the setting says. It always asks before
+  deleting.
+- Sitrep's line only reports, so it does not need the setting.
+- The skill therefore needs no no-ship mechanism in `release.yml` or
+  `tests/test_release_tarball.sh`. Porting it to other agents was not wanted, and
+  that has not changed; check that `aitask_skill_verify.sh`, `aitask-audit-wrappers`
+  and the codex/opencode parity checks accept a Claude-only skill.
+- Nothing shipped may assume this machine: not `/tmp` being a tmpfs, its size, a
+  fixed uid, or Linux. Respect `CLAUDE_CODE_TMPDIR` and `TMPDIR`. Where the layout
+  or the owner cannot be established, the verdict is `unknown` and nothing is deleted.
 
-If the skill stays local, `.github/workflows/release.yml` ("Build skills directory
-from .claude/skills") copies every `.claude/skills/*/` into a release and
-`tests/test_release_tarball.sh` emulates that loop, so it needs a no-ship
-mechanism with a tarball-test assertion. Check the other skill enumerators too
-(`aitask_skill_verify.sh`, `aitask-audit-wrappers`, the codex/opencode parity
-checks, seed manifests). Porting the skill to other agents is not wanted for now.
-
-Also decide the sweep's schedule and its untouched-for time.
+Still to decide at planning: where the setting lives (per project or per user), what
+runs the sweep and how often, and its untouched-for time.
 
 ## Acceptance
 
@@ -147,7 +152,9 @@ Also decide the sweep's schedule and its untouched-for time.
   folder is kept and the reason names it. Include a frozen agent, a running agent
   on a `Done` task, a mention-only transcript, a dirty clone, an unpushed clone and
   a registered worktree.
-- Dropping a frozen agent whose task is `Done` removes its folder. With the helper
+- With the setting off, which is the default after an install or upgrade, neither a
+  drop nor a sweep deletes anything, and the skill still works.
+- With it on, dropping a frozen agent whose task is `Done` removes its folder. With the helper
   failing or missing, the drop's result is unchanged.
 - The sweep leaves every `keep` and `unknown` folder in place and says why.
 - Sitrep shows the count and size, and has no path that deletes.
