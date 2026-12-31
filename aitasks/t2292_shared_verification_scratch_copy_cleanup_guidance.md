@@ -44,3 +44,30 @@ A read-only spot check during this discussion found that thinking_app and thinki
 - t2291: local, opt-in recovery of existing temporary leftovers. This task covers distributed prevention, not a cleanup sweep.
 
 Do not remove existing leftovers, introduce a background sweeper, or change normal task-worktree retention as part of this task. No hard dependency on t2290/t2291 is required.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t624_10** id=2026-12-31T06:44:15Z.8a2e50d88065cfb5852adab7 from=thinking_app#t624_10 from_verified=yes at=2026-12-31T06:44:15Z base=d5349de87cca619be86fc4fe8259b012402c8663 base_branch=main dirty=yes host=omg16
+>
+> | New evidence, measured on host omg16 on 2026-12-31, read-only; the figures are as of that moment. The user wants /tmp cleanup automated and asked whether t2291 alone would be enough, so the scope and priority of this task are open.
+> | 
+> | DOES THE CONVENTION WORK? aitasks_go adopted it on 2026-11-13 (its t126, commit 9ecdc661). Session folders of Done tasks with no running session, all from 2026-12-12 or later:
+> | 
+> | | repo | folders | total | over 100 MB |
+> | |---|---|---|---|
+> | | aitasks | 134 | 6.05 GiB | 13 |
+> | | animeless | 16 | 1.57 GiB | 6 |
+> | | thinking_app | 15 | 1.56 GiB | 4 |
+> | | thinking_backend | 12 | 0.21 GiB | 1 |
+> | | aitasks_go (has the rule) | 21 | 0.00 GiB, 208 inodes | 0 |
+> | 
+> | This fits the rule working, but it is not proof: the repos do different work, and /tmp also removes files unused for 10 days.
+> | 
+> | WHERE THE SPACE IS: 24 of 198 finished folders are over 100 MB each. The ones I opened held repository copies: two full copies of animeless `htmlpuzzles` in one session (1 GiB each).
+> | 
+> | LIMITS: guidance depends on every agent following it, and cannot help when a session is killed. It also covers only repository copies, not logs, APKs or screenshots. So it reduces leftovers but does not remove the need for t2291.
+> | 
+> | SUGGESTION (not decided): do t2291 first, and keep this task small by carrying the aitasks_go wording into the shared instructions.
+> | 
+> | STATUS: this task is Implementing and locked since 2026-11-13. I did not find a plan or branch for it, and no running session names it. The lock looks stale; please check before relying on that.
