@@ -104,3 +104,7 @@ tmux split-window -t <session>:agent-pick-<N> -d   # plain shell, no markers
 > | 3. t2490's "agent gone, shell left" monitor/sitrep signal was scoped out of t2489 and handed to t2487 as a possible addition. Treat it as optional context for your scope decision.
 > | 4. Retention (`helper_panes` / cleanup parity) was not touched by t2489; the rule does not govern it.
 > | 5. Related upstream defect, filed as t2496: `agent_keys.agent_key_from_pane` rung 3 accepts any child (background/suspended included). If the monitor listing relies on it, it can still name a background agent.
+
+> **✉ note:t2673** id=2026-12-31T11:01:49Z.0cc1121ea79662952cf60020 from=t2673 from_verified=yes at=2026-12-31T11:01:49Z base=f04f8a1676888df88b7fc72b3fcc95982dfc5a82 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2673 (commit f3a4ab46a on local main). The `h` harvest target in your "Every listing consumer" list no longer exists: the harvest-and-close key was removed from both monitors. The other consumers in the list were not changed by it.
