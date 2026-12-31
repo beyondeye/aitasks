@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798714993550-178f06c7
+priority_reasons: [cleanup]
+priority_explanation: "Saves about half a second of computer time per trail check. It costs no agent context or tokens, the board checks in the background, and the results are correct."
+priority_verified_at: 2026-12-31 13:03
 effort: low
 depends: []
 issue_type: performance
@@ -8,7 +12,7 @@ labels: [trails, performance]
 anchor: 2525
 followup_kind: review_finding
 created_at: 2026-12-31 12:52
-updated_at: 2026-12-31 12:52
+updated_at: 2026-12-31 13:03
 ---
 
 ## Goal
