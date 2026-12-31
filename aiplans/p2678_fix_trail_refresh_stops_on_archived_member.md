@@ -321,5 +321,5 @@ Nothing active left is a normal answer: the lines above and no `MEMBER:`.
 - **Trial observations, not changed:** the refresh text has no rule for `DRIFT:other`, for old observations whose subject has landed, or for grouping a long list of related tasks. The agents handled each sensibly.
 - **Documentation review:** `website/content/docs/skills/aitask-trail.md`: level=ok, prose=1 finding, reader=not-run(not-beginner), claims=ok. `aidocs/implementation_trail_design.md`: level=ok, prose=1 finding, reader=not-run(untagged), claims=ok. Both findings (em dashes, contrast phrases, bold) are about older text that this task did not write; left as it is.
 - **Upstream defects identified:**
-  - `.claude/skills/aitask-trail/SKILL.md.j2:482 — Create flow copies every topic of the SCOPE line, so a new lite trail of hand-picked tasks that cover a topic only partly is STALE at once; authors narrow scope.topics by hand`
-  - `.claude/skills/aitask-trail/SKILL.md.j2:799 — Deep follow-up sweep reads loose task files only and misses tasks packed in archive bundles (owned by t2470, note sent; needs no new task)`
+  - `.claude/skills/aitask-trail/SKILL.md.j2:482 — Create flow copies every topic of the SCOPE line, so a new lite trail of hand-picked tasks that cover a topic only partly is STALE at once; authors narrow scope.topics by hand` (owned by t1793, note sent; needs no new task)
+  - `.claude/skills/aitask-trail/SKILL.md.j2:799 — Deep follow-up sweep reads loose task files only and misses tasks packed in archive bundles` (owned by t2470, note sent; needs no new task)
