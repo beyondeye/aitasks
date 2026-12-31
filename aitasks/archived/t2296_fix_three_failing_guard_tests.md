@@ -5,7 +5,7 @@ risk_goal_achievement: low
 effort: low
 depends: []
 issue_type: bug
-status: Implementing
+status: Done
 labels: [codex, workflow]
 gates: [risk_evaluated]
 active_gates: [risk_evaluated]
@@ -17,7 +17,9 @@ anchor: 2281
 followup_kind: upstream_defect
 implemented_with: claudecode/opus5_6
 created_at: 2026-11-13 14:16
-updated_at: 2026-12-30 22:51
+updated_at: 2026-12-31 12:53
+completed_at: 2026-12-31 12:53
+archival_id: arc_b28bae5dc397745f
 ---
 
 ## Origin
@@ -77,3 +79,14 @@ For each test, decide whether the test or the code is stale: the shadow-side cal
 > **✅ gate:review_requested** run=2026-12-30T20:53:51Z status=pass attempt=1 type=human
 
 > **✅ gate:review_approved** run=2026-12-31T10:51:04Z status=pass attempt=1 type=human
+
+> **🔄 gate:risk_evaluated** run=2026-12-31T10:52:36Z-risk_evaluated-a1 status=running attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Note: stuckhash:7e50599ae62dcab8
+
+> **✅ gate:risk_evaluated** run=2026-12-31T10:52:36Z-risk_evaluated-a1 status=pass attempt=1 type=machine
+>
+> Verifier: `aitask-gate-risk`
+> Result: risk evaluated (## Risk section + both levels present)
+> Log: `.aitask-gates/2296/risk_evaluated_2026-12-31T10:52:36Z-risk_evaluated-a1.log`
