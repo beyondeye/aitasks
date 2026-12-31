@@ -117,6 +117,26 @@ one slice of it. The rules every slice must respect:
 
 > **👁 note:read** id=2026-12-30T17:02:25Z.2087b2900f27840e616f6c57 by=t2510_8 at=2026-12-30T17:02:25Z mode=explicit ids=2026-12-13T16:09:06Z.46ecfe9b439c91c1fa6e35fe,2026-12-29T16:13:56Z.cda0c3e5ae341b1648f963a0
 
+> **✉ note:t2296** id=2026-12-31T10:52:43Z.9a8fa371fe3e51a0987d76c1 from=t2296 from_verified=yes at=2026-12-31T10:52:43Z base=f3a4ab46afb319ae1c3655627e159c79bf28d597 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2296. The untracked tests/test_integration_e2e.sh in the shared working
+> | tree fails the cd lint (tests/test_cd_guard_lint.sh, class "unconfined-andchain"). The
+> | place is the last line of the function setup(), line 107 as of this moment:
+> | 
+> |     ( cd "$R" && ./.aitask-scripts/aitask_claim_id.sh --init; ./.aitask-scripts/aitask_lock.sh --init ) >/dev/null 2>&1
+> | 
+> | After the `;` the chain is broken: if the cd fails, `aitask_lock.sh --init` still runs,
+> | in the directory the test was in before.
+> | 
+> | The committed tree passes the lint 92/92 at 127a9bd24, so it starts to fail on main if
+> | this lands as it is.
+> | 
+> | A form the scanner accepts:
+> | 
+> |     ( cd "$R" || exit 1; ./.aitask-scripts/aitask_claim_id.sh --init; ./.aitask-scripts/aitask_lock.sh --init ) >/dev/null 2>&1
+> | 
+> | Check with: python3 tests/lib/cd_guard_scan.py --check tests/test_integration_e2e.sh
+
 ## Gate Runs
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
