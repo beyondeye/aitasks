@@ -493,3 +493,271 @@ t2493). t2511's fixture contract (subshell, fail-closed, status checked) is kept
 ### Planned mitigations
 - timing: post-phase | name: cross_root_isolation | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — shared sync body crossing agents | desc: Each agent's sync writes and reports only its own root, with the other root's staging tampered
 - timing: post-phase | name: opencode_adversarial_cases | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: code-health — OpenCode path misclassification | desc: Deleted-file, staged-rename and symlink/dir-destination preservation cases for .opencode/skills/
+
+## Implementation notes
+
+- Steps 1–6 and both post-phase mitigations (X1 `cross_root_isolation`,
+  P1 OpenCode (a)/(b)/(c) `opencode_adversarial_cases`) implemented as planned.
+- Deviations:
+  - `_setup_ensure_headless_protection` derives its mode through the same probe
+    as `_setup_copy_opencode_doc` (`_setup_headless_mode`) when no snapshot ran,
+    instead of defaulting to `unverified`. With the default, drivers that call
+    `setup_codex_agent` without a snapshot (existing tests, the DB1 linked
+    checkout) would protect every path and deliver nothing. The flag clear still
+    needs `strict|bootstrap`.
+  - When the late classification itself fails, every delivery path is
+    protected as `unverified` (mirrors install.sh's fallback), and the flag is
+    kept.
+  - The snapshot's no-git early return records `AIT_SETUP_HEADLESS_MODE=unverified`
+    (fail-safe: a later classification then protects every path).
+  - Test-only: P1's OpenCode setup lines moved above the existing
+    `ls -la` snapshot of the linked pickweb dir, whose `..` entry ($TMP) changes
+    size when files are created in $TMP after it.
+- Pre-fix control (HEAD's install.sh / aitask_setup.sh / lib, new release
+  fixture): I0 — 49 of 49 OpenCode manifest files not delivered; OC1 (a) the
+  edited mapping overwritten, (b) the closure missing; T1 Codex half — snapshot
+  rejected (1), lookup trusted after `setup_data_branch`, both Codex edits
+  overwritten on disk. All red as expected.
+
+
+## Post-review changes (Step 8, round 1)
+
+Six review concerns, each verified against the code before changing it:
+
+1. `_setup_copy_opencode_doc` wrote its one-line temporary manifest unchecked,
+   under `|| warn` (errexit off). The destination now defaults to protected
+   (`unverified`); only a created temp file, a successful write and a completed
+   classification lift that. Failure injection: OC1 (h), read-only temp file and
+   failing `mktemp`.
+2. `ait_manifest_changes` returned 0 whatever happened, and 0 with no output for
+   an invalid manifest. It now exits 2 for an invalid manifest and 1 when its
+   producer (`ait_headless_delivery_lines`, which now fails on an unreadable
+   manifest or a failed write) or its body fails. Callers: the snapshot protects
+   every delivery path and caches no identity; the ensure step keeps protections
+   and the rejection; install.sh already protected every path on non-zero. C1
+   pins the exit statuses, E1 injects a failing `_ait_manifest_changes_raw`
+   during an absent-data recovery and into the snapshot.
+3a. Bootstrap with an older manifest: `_setup_protect_unlisted_opencode_docs`
+   (start of `setup_opencode_agent`, bootstrap only) adds a pre-existing unlisted
+   mapping destination, a link included, or one below a linked or non-directory
+   ancestor, to the dirty baseline. Absent destinations and listed docs stay
+   eligible; a rejected lookup is left to the commit's rejected-scope filter.
+   OC1 (g) gains a genuinely new doc installed and committed; (g1) CLI absent,
+   (g2) staging missing plus a link at the other doc.
+4. The identity hashes in the snapshot and the ensure step were unguarded
+   command substitutions under `set -e`. A failing hash now warns, keeps the
+   protections, caches no identity, and (ensure) keeps the rejection. E1 runs
+   both under `set -e` with a failing `sha256sum`/`shasum`.
+5. The staging and rejected-manifest hints recommended `ait upgrade`, which exits
+   on the installed version. Both now print the same-version reinstall
+   (`ait_headless_reinstall_hint`: `curl … install.sh | bash -s -- --force
+   --version <installed>`), the pattern lib/claude_hook_status.sh already uses.
+   SV1 and OC1 (e) assert it.
+6. The OpenCode wrapper count shown before the install prompt counts every staged
+   SKILL.md (rendered and closure dirs included): follow-up, per the review's
+   disposition.
+
+
+## Post-review changes (Step 8, round 2)
+
+1a. The round-1 failure branches retried the enumeration (`ait_headless_delivery_lines`)
+   and ignored its failure, so a persistent producer failure left nothing
+   protected. Both branches (snapshot and late ensure) now call
+   `_setup_headless_classification_failed`: `AIT_SETUP_HEADLESS_REJECTED=1` with
+   cause `classification-failed`, no identity cached, protections recorded so far
+   kept. The ensure returns early for that cause (nothing clears it this run;
+   only `absent-data` is ever cleared), and `_setup_deliver_headless_prerenders`
+   skips both syncs, warning that delivery was skipped. The existing
+   rejected-scope commit filter keeps every shipped path out. E1 drives setup's
+   real sequence for a failing producer and a failing classifier body, at the
+   snapshot and in an absent-data recovery, and checks the edits on disk, that
+   deleted shipped files are not recreated, that no shipped path is committed,
+   and that the next run delivers.
+2. Here-strings in the classifier and the sync's protection filter could be backed
+   by a temporary file (BASH_COMPAT=50); a failed one fed the loop nothing. Both
+   loops now walk the string in shell (`_ait_headless_split_line` for manifest
+   lines), and the sync's protected-path test is a `case` match on a list built
+   in the same loop (no `cut`/`grep` that could fail open). H1 reproduces the
+   failure condition with a control and checks the classification and a long
+   protection list under it.
+3. The bootstrap exclusion of unlisted mapping docs moved from
+   `setup_opencode_agent` to `snapshot_pre_setup_dirty` (every committer that
+   snapshots, hooks-only included) and the late ensure (a manifest that appears
+   after the data branch is connected). OC1 (g4): hooks-only bootstrap with an
+   older manifest.
+4. `ait_headless_reinstall_hint` resolves the project root and adds a quoted
+   `--dir`, and omits `--version` when VERSION is unreadable. RH1: nested
+   invocation, a path with spaces, an unreadable version.
+5. The exclusion also covers a mapping git still records though it is gone from
+   disk: in the index (unstaged deletion) or in HEAD only (staged deletion); an
+   unanswerable git question protects too. OC1 (g3).
+6. Follow-up (with the round-1 concern 6): the wrapper count must count only
+   eligible wrappers, and only when the skills staging dir exists — with only
+   the commands staging dir present, `find` over the missing skills dir fails
+   under `set -e`/`pipefail` and setup exits before the OpenCode delivery.
+7. Verification accounting: the plan lists 13 regression files; the first report
+   named 12 because `tests/test_skill_verify.sh` (the test file, distinct from
+   the `aitask_skill_verify.sh` run) had not been run. It is run now; see the
+   verification line below.
+
+
+## Post-review changes (Step 8, round 3)
+
+1. A protected destination that is a directory was kept out of the first commit
+   by its exact path only, so the user's files inside it were committed.
+   `commit_framework_files` now filters with `_ait_tree_select`: a kept-out path
+   covers everything below it at a `/` boundary (`a/b` covers `a/b/c`, not
+   `a/bc`). The git-derived baseline lists files only, so nothing else changes.
+   D1: a non-empty directory at the OpenCode mapping in a bootstrap checkout.
+2. The delivery roots, prerender dirs and extra files are literal arrays
+   (`_AIT_HEADLESS_DELIVERY_ROOTS`, `_AIT_HEADLESS_PRERENDER_DIRS`,
+   `_AIT_HEADLESS_EXTRA_FILES`); the classifier's line filter and the
+   rejected-scope filter read them directly, and the print functions stay for
+   other callers. The rejected-scope filter returns 1 when its scope misses a
+   root or a line cannot be written, and `commit_framework_files` then commits
+   nothing. PF1: a failing and a partly printing root function (strict edit kept;
+   malformed-manifest bootstrap commits no OpenCode path), and a failing filter
+   (no commit, reported).
+3. `_setup_head_is_unborn` (HEAD names a branch that does not exist) is the only
+   "no commit yet" answer; a failed HEAD probe or a detached HEAD protects.
+   OC1 (g3b): the staged deletion with the probe failing; unit checks of the probe.
+4. The reinstall hint follows install.sh's version grammar (`v?X.Y[.Z]`) and
+   says which release it installs: the installed one, or the latest when
+   VERSION holds no release version. Both callers read "To restore it, <hint>".
+   RH1: `v1.2`, and `dev`, `0.46.0-test`, `1.2.3.4`, a multi-word value.
+5. Follow-up (review disposition): `_ait_headless_print_list` still reads its
+   list through a here-string, so under the H1 condition the preserved-path
+   report can vanish while the files stay protected.
+
+
+## Post-review changes (Step 8, round 4)
+
+1. `commit_framework_files` runs `git add`, `git diff --cached` and `git commit`
+   with `--literal-pathspecs`: its candidates are literal file names, and a
+   sibling named `opencode_*.md` had globbed in the protected mapping. L1.
+2. The classifier asked `cat-file -e HEAD:<path>` and read any failure as "not
+   in HEAD". The shared `ait_headless_head_lists` (0 in HEAD, 1 not: HEAD read,
+   or unborn by `ait_headless_head_is_unborn`; 2 unknown) replaces it there and
+   in setup's unlisted-doc exclusion (whose private unborn probe moved into the
+   lib, so install's copy of the lib has it too); unknown protects
+   (`unverified`). OC1 (g6/g7): a listed mapping with its deletion staged and the
+   HEAD lookup failing, bootstrap and strict.
+3. `_ait_tree_select` streams the keep-out list ahead of the paths (tagged
+   lines) instead of one environment string, returns non-zero when a stage
+   fails, and `commit_framework_files` captures and checks both selections
+   before using them (walked in shell). CF1: a 760-file, >128 KiB baseline still
+   commits a new file; a failing selector commits nothing and never claims
+   "already committed".
+4a. A C-quoted descendant (`"…/caf\303\251.md"`, `"…/say\"hi.md"`) matches a
+   protected ancestor when a non-final prefix minus its opening quote is listed;
+   the printed line is the input unchanged. D1 gains both names plus a unit case.
+5. The sync captures `ait_headless_root_lines` (now failing on an unreadable
+   manifest or a failed write) before writing anything, walks it in shell, and
+   warns when it cannot. SY1: failing and partly printing lists for both
+   wrappers write nothing and say so.
+6. `tree_sums` opens with `cd … || exit 1;` (cd guard lint; also flagged by the
+   t2296 session).
+7. Follow-up (review disposition): the post-commit "remain untracked" check
+   still subtracts only `AIT_SETUP_DIRTY_BASELINE` by exact match.
+
+
+## Post-review changes (Step 8, round 5)
+
+1. `ait_headless_shipped_dirs` captured nothing it could check (process
+   substitution), so a failed or partial root list gave
+   `refresh_codex_rendered_entries` an empty or short exclusion set, and it
+   patched a protected, edited shipped entry. It now captures the Codex lines,
+   returns 1 when they cannot be read, and the refresh warns and does nothing
+   then. `ait_headless_static_shipped_dirs` reads the literal array. SY1 runs
+   `setup_codex_agent` on a strict checkout with an edited shipped entry: failing
+   and partial lists leave it untouched and say the refresh was skipped; so does
+   the readable control.
+2. The rejected-scope filter also counts a C-quoted candidate below a scope
+   entry (`"<entry>/caf\303\251.md"`), printed unchanged. D1 gains the
+   malformed-manifest variant (quoted names under the directory, a
+   name-prefix sibling still committed) and a filter unit case.
+3. Done now although its disposition was follow-up, because this task introduced
+   it: the round-4 shell walks over the commit selections were quadratic (about
+   20 s for 1,520 paths; a bootstrap lists about 1,200). Both selections become
+   arrays in one newline-only split with filename expansion off, IFS and noglob
+   restored. CF1 commits names with spaces and glob characters.
+
+## Final Implementation Notes
+- **Actual work done:** One delivery engine for two roots in
+  `lib/headless_prerenders.sh` (`ait_headless_delivery_roots`, root/delivery
+  line helpers, `_ait_sync_headless_prerenders` with Codex and OpenCode
+  wrappers, classifier and rejected-scope filter over both roots, the two
+  OpenCode mapping docs as manifest extras). `install.sh` delivers the OpenCode
+  part on every install and upgrade. Setup: `setup_opencode` skips rendered
+  `*-` dirs and copies a mapping doc only through the guarded
+  `_setup_copy_opencode_doc` (no manifest, or a trusted older manifest that
+  does not list it); `setup_opencode_agent` delivers the OpenCode part whether
+  or not the CLI is installed; `_setup_ensure_headless_protection` classifies a
+  manifest that becomes readable after `setup_data_branch` (called from `main()`
+  and before each delivery), with the narrow absent-data flag transition. Test
+  cases C1b, OC1, T1, E1, X1 and OpenCode assertions in M1, I0, B1–B3, U1, U1b,
+  P1 (incl. post-phase (a)/(b)/(c)), SV1, DB1, W1; the release fixture ships
+  `opencode_skills/` and `opencode_commands/` like release.yml.
+- **Deviations from plan:** see "Implementation notes" above (mode probe in
+  the ensure step, the no-git snapshot records `unverified`, a P1 fixture
+  reorder), and the five review rounds above. Their net additions beyond the
+  plan: a failed classification rejects the manifest for the run
+  (`classification-failed`, deliveries skipped); the bootstrap exclusion of
+  unlisted mapping docs runs from the snapshot; the delivery lists are literal
+  arrays; `commit_framework_files` uses literal pathspecs, a streamed
+  descendant-aware selector it checks, and refuses on a failed rejected-scope
+  filter; a shared HEAD probe (`ait_headless_head_lists`); the reinstall hint
+  follows install.sh's version grammar and names the project.
+- **Files added during implementation:** None.
+- **Issues encountered:** The first pre-fix control run left `install.sh` out
+  of its HEAD archive and produced meaningless results; rerun with it, every
+  case failed at HEAD as expected. E1's first version captured the ensure
+  step's info line on stdout; fixed in the test.
+- **Key decisions:** Protections are only ever added by the late
+  classification; the rejected flag is lifted only for the absent-data cause
+  in a verified mode with a verified baseline. Each agent's sync reports only
+  the protected lines under its own top dir. An unanswerable question (a failed
+  git probe, an unreadable list, a failed classification) always protects or
+  stops; it never reads as "nothing to protect".
+- **Documentation review:** aidocs/framework/adding_a_new_codeagent.md,
+  aidocs/framework/skill_authoring_conventions.md and
+  website/content/docs/installation/_index.md: level=findings:1 (no `depth`
+  field, pre-existing; left as is), prose=ok, reader=not-run(untagged),
+  claims=ok against install.sh, lib/headless_prerenders.sh and aitask_setup.sh
+  (re-checked after each review round). Re-checking found two stale passages in
+  adding_a_new_codeagent.md, both fixed: the §1e table's "one `cp` per file"
+  for setup_opencode(), and the edit steps naming the list functions instead
+  of the literal arrays.
+- **Upstream defects identified:**
+  - `.aitask-scripts/aitask_setup.sh:5658-5664 — setup_codex_cli copies codex_tool_mapping.md with a plain cp when no headless manifest is stored (rc 1), overwriting a local edit; same shape as the OpenCode mapping copy this task guarded`
+  - `.aitask-scripts/aitask_setup.sh:5855 — setup_opencode's "Found N OpenCode skill wrappers" count runs find over every staged SKILL.md, rendered and closure dirs included, so it overstates what the wrapper loop installs (review concern 6, follow-up disposition); with only aitasks/metadata/opencode_commands/ staged and no opencode_skills/, that find fails under set -e/pipefail and setup exits before the OpenCode delivery: count eligible wrappers only, and only when their staging dir exists`
+  - `.aitask-scripts/lib/headless_prerenders.sh::_ait_headless_print_list — reads its list through a here-string; when bash backs it with a temporary file that cannot be written (BASH_COMPAT=50, a file-size limit), the preserved/issue report is lost while the paths stay protected (review round 3, concern 5, follow-up disposition): walk the list in shell, as the sync's protection loop does, and assert in H1 that a protected path and its reason stay visible`
+  - `.aitask-scripts/aitask_setup.sh::commit_framework_files post-commit check — "Some framework files remain untracked after commit" subtracts only AIT_SETUP_DIRTY_BASELINE with exact matching, while the selection uses the effective keep_out (rejected scope included) and directory-aware matching, so deliberately kept-out files (a directory destination's contents, a mapping excluded by a rejected manifest) are reported as leftovers (review round 4, concern 7, follow-up disposition): reuse keep_out and _ait_tree_select there, and assert D1 and the rejected-manifest case report none`
+- **Verification:** `tests/test_headless_prerender_delivery.sh` 620/620
+  (normal) and 621/621 with `AIT_ATOMIC_PORTABLE_MV=1` after review round 5
+  (606/607 after round 4); after round 5 test_codex_entrypoints_tool_mapping,
+  test_setup_git, test_install_upgrade_dirty_baseline, test_data_branch_setup,
+  test_init_data, test_setup_hooks_only, test_codex_edit_capture_setup and
+  test_cd_guard_lint pass. Round 4 counts,
+  each run alone (beside other suites it overflows the per-user /tmp quota)
+  (424/425 before round 1, 453/454 after it, 532/533 after round 2, 570/571
+  after round 3). After round 4: test_setup_git, test_install_upgrade_dirty_baseline,
+  test_data_branch_setup, test_init_data, test_setup_hooks_only,
+  test_gitignore_data_symlinks and test_cd_guard_lint pass; cd_guard_scan --check
+  is clean for the test. Round-4 cases were not run against pre-fix code; the
+  reviewer's reproductions stand for that. After round
+  3 the plan's regression files pass again (test_skill_verify excepted: 86/86
+  after round 2; `aitask_skill_verify.sh` OK after round 3), plus
+  `tests/test_setup_hooks_only.sh` and `tests/test_remote_rerender_prerender_clean.sh`
+  (both read code that changed). D1 carries its own control (exact-path matching
+  put back commits the user's file). Pre-fix controls: H1's
+  classification against the round-1 lib under the limit returns an empty
+  all-clear (rc 0); OC1 (g4) with the exclusion stubbed out commits the personal
+  mapping. `aitask_skill_verify.sh` OK; shellcheck adds no finding over HEAD;
+  `check_links.py --build` passes; RV1 covers release verify on a clean clone
+  of the release input, M1 checks both OpenCode mappings are listed.
+- **Doc fix found while re-checking claims:** the §1e table in
+  `aidocs/framework/adding_a_new_codeagent.md` still said `setup_opencode()`
+  copies the OpenCode mapping docs with one `cp` each; it now describes the
+  guarded copy. Round 3 points its edit instructions (§1e, §18f) at the literal arrays
+  and corrects the extras list it names.
