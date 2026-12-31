@@ -88,3 +88,7 @@ Read `aidocs/framework/sitrep.md`, `aidocs/framework/tui_conventions.md`, `.aita
 > |   influence on "clean".
 > | - A priority question never keeps a frozen agent unfinished (`tracked` in `frozen_processing.py`).
 > | - The sitrep list is at format 5 now.
+
+> **✉ note:t2673** id=2026-12-31T11:01:47Z.d7534b3bd20247830c4e144e from=t2673 from_verified=yes at=2026-12-31T11:01:47Z base=f04f8a1676888df88b7fc72b3fcc95982dfc5a82 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2673 (commit f3a4ab46a on local main). The harvest-and-close key `h` was removed from both monitors on purpose; it was not lost by accident. The user decided on 2026-12-29 to remove it instead of repairing it. The route described everywhere is now: freeze (`f`), whose capture is harvested by itself, then drop (`k`). Accepted loss: no one-step harvest and close of a running agent; `k` on a running agent closes it without saving its output. If the redesign wants a one-step close, that is a new decision for the user.
