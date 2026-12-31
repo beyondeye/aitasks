@@ -162,3 +162,7 @@ Checked against the code at `dc01626af`.
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2673/risk_evaluated_2026-12-31T11:03:31Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-31T11:03:56Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_f0017efc9c8dfb2d
