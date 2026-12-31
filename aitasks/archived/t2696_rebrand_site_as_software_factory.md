@@ -3,10 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: documentation
-status: Ready
+status: Done
 labels: [website, documentation, web_site, screenshots]
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-31 11:43
-updated_at: 2026-12-31 11:43
+updated_at: 2026-12-31 11:44
+completed_at: 2026-12-31 11:44
+archival_id: arc_5264ab3673156d54
 ---
 
 ## Goal
