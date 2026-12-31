@@ -1,11 +1,12 @@
 {
   "backend": "local",
   "created_at": 1794913760,
-  "current": "sha256:b470ccaa844045f1b07cffb22d53a1d45a0d69dcfa413a31e0a89e7659df8449",
+  "current": "sha256:06337443cf3e584a6c30ba0dca20d5f607e9cca257246fd9fb0f3502bdf9bc8b",
   "handle": "art:trail-install-setup",
-  "updated_at": 1798530257,
+  "updated_at": 1798715074,
   "versions": [
     "sha256:6806635dcac6dca383535251935da68525a12bda330066316a6b10fe0fd14438",
-    "sha256:b470ccaa844045f1b07cffb22d53a1d45a0d69dcfa413a31e0a89e7659df8449"
+    "sha256:b470ccaa844045f1b07cffb22d53a1d45a0d69dcfa413a31e0a89e7659df8449",
+    "sha256:06337443cf3e584a6c30ba0dca20d5f607e9cca257246fd9fb0f3502bdf9bc8b"
   ]
 }
