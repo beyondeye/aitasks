@@ -12,7 +12,7 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-13 00:43
-updated_at: 2026-12-31 08:50
+updated_at: 2026-12-31 08:51
 ---
 
 ## Goal
@@ -98,10 +98,12 @@ actually freed.
 - **On drop.** After `drop_record` (`.aitask-scripts/lib/agent_freeze.py`) has
   removed the record, run the helper for that one session. Read its session id
   before the record goes. Best effort and detached: a cleanup that fails, or keeps
-  the folder, never changes the drop's own result. Not on freeze (it can be
+  the folder, never changes the drop's own result. The existing drop confirmation
+  names the folder, its task and its size, so confirming the drop confirms this too. Not on freeze (it can be
   restored), and not on task completion (agents stay in use after `Done`).
 - **Regular sweep**, for sessions closed in any other way and for other projects.
-  It removes only `remove` verdicts and logs each removal with its reason and size.
+  It removes only `remove` verdicts. Nobody is there to ask, so turning the setting
+  on is the consent, and it logs the same evidence for each folder as the skill shows.
 
 ## 3. Sitrep
 
@@ -124,6 +126,21 @@ off:
   a project name as arguments narrow the search from the start.
 - A folder whose project cannot be found or read is `unknown`. It is shown, never
   skipped silently.
+
+**Before anything is deleted, the skill reports exactly what will go and why, then
+asks** (user, 2026-12-31). For each folder:
+
+- its full path, size and inodes, and the largest things in it;
+- project, task number and title;
+- proof that the task is finished: status `Done`, its completion time and its
+  commit;
+- proof that the agent is gone: no running process, no frozen record, when the
+  session was last active, and when the agent was dropped, if that is recorded. A
+  missing drop time is shown as "not recorded", never guessed.
+
+The question names the number of folders and the total size, and only a clear yes
+deletes. Anything whose evidence changed between the report and the yes is kept and
+named. Afterwards it reports each folder as deleted or kept, and the space freed.
 
 It also covers what the helper kept or could not classify, and space outside the
 session folders (Chrome profiles, test leftovers):
@@ -167,6 +184,9 @@ runs the sweep and how often, and its untouched-for time.
   a registered worktree.
 - Run with no argument, the skill finds the droppable folders of finished tasks in at
   least two different projects, and its total matches what the helper reports.
+- The skill deletes nothing without a yes to a report that names every folder with
+  its task number, completion evidence and agent evidence. A folder whose agent
+  starts, or whose files change, after the report is kept.
 - With the setting off, which is the default after an install or upgrade, neither a
   drop nor a sweep deletes anything, and the skill still works.
 - With it on, dropping a frozen agent whose task is `Done` removes its folder. With the helper
