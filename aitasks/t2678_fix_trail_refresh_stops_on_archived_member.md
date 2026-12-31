@@ -74,3 +74,5 @@ scopes too, where an archived topic root may behave differently.
 > **✅ gate:plan_approved** run=2026-12-30T20:54:04Z status=pass attempt=1 type=human
 
 > **✅ gate:review_requested** run=2026-12-30T21:13:05Z status=pass attempt=1 type=human
+
+> **✅ gate:review_approved** run=2026-12-31T10:57:13Z status=pass attempt=1 type=human
