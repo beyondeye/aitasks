@@ -12,7 +12,7 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-13 00:43
-updated_at: 2026-12-31 08:51
+updated_at: 2026-12-31 08:52
 ---
 
 ## Goal
@@ -101,10 +101,6 @@ actually freed.
   the folder, never changes the drop's own result. The existing drop confirmation
   names the folder, its task and its size, so confirming the drop confirms this too. Not on freeze (it can be
   restored), and not on task completion (agents stay in use after `Done`).
-- **Record the drop**, with the setting on or off: session id, task, project and time,
-  kept somewhere that outlives the agent's record. A quick search on 2026-12-31 found
-  nothing that stores a drop time today; confirm that first. The skill's report needs
-  it, and agents dropped earlier will show "not recorded".
 - **Regular sweep**, for sessions closed in any other way and for other projects.
   It removes only `remove` verdicts. Nobody is there to ask, so turning the setting
   on is the consent, and it logs the same evidence for each folder as the skill shows.
@@ -138,9 +134,11 @@ asks** (user, 2026-12-31). For each folder:
 - project, task number and title;
 - proof that the task is finished: status `Done`, its completion time and its
   commit;
-- proof that the agent is gone: no running process, no frozen record, when the
-  session was last active, and when the agent was dropped, if that is recorded. A
-  missing drop time is shown as "not recorded", never guessed.
+- proof that the agent is gone: no running process, no frozen record, and when the
+  session was last active (its transcript's last entry). That stands in for a drop
+  time, which aitasks does not appear to store; label it "last active". Do not add
+  drop-time recording for this (user, 2026-12-31). With no time available, leave it
+  out.
 
 The question names the number of folders and the total size, and only a clear yes
 deletes. Anything whose evidence changed between the report and the yes is kept and
