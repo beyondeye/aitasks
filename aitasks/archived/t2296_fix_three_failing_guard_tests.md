@@ -90,3 +90,7 @@ For each test, decide whether the test or the code is stale: the shadow-side cal
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2296/risk_evaluated_2026-12-31T10:52:36Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2026-12-31T10:53:45Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_b28bae5dc397745f
