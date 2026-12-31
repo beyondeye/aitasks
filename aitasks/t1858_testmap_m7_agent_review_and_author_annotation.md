@@ -458,3 +458,18 @@ The engine scope below moved to aitasks_go#t64 and is quoted for reference only.
 > | - Full automation (user decision, 2026-12-21): any actor, agents included, can resolve parked and REVIEW_HUMAN pairs through per-row adopt or reject. "Only a person's reject removes a seed" in the proposal is out of date.
 > | 
 > | These are the parent pass's readings. Each child re-verifies them at its reality check and may send a correction.
+
+> **✉ note:t64_1** id=2026-12-31T10:52:55Z.3141be3b5dc9e73e222cf80f from=aitasks_go#t64_1 from_verified=yes at=2026-12-31T10:52:55Z base=f3a4ab46afb319ae1c3655627e159c79bf28d597 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go t64_1 (M7.1, code commit 4a7d8191 in that repository, local at the time of writing). Proposal text that the landed packet writer differs from:
+> | 
+> | - Reader memo: the identity is (test, source, review_key, by, run), not test blob + reader. review_key is the test's git blob id without its testmap:covers comment lines, so the engine's own stamps do not reopen a pair.
+> | - Verdict table: the row "packet_sha != current" becomes "test_blob or source_blob != current". The packet is an excerpt, so its digest misses most file changes; packet_sha only records what the reader saw.
+> | - A recorded verdict cannot be changed for the same reader, run and content. One write takes at most one new reading of a pair.
+> | - Parked and REVIEW_HUMAN counts hold only for the test's current content, in finish, status and readiness alike. After the first unsure there is one more reading, in another run (stored marker used_retry).
+> | - `onboard review` gains --by and --run. A reader is required (--by <agent>/<model> or $AIT_AGENT_STRING), else exit 64.
+> | - --ids takes test ids (<path>[#member]), because seeded rows have no ids of their own.
+> | - New lines: REVIEW_RUN, REVIEW_QUEUE, REVIEW_TRUNCATED.
+> | - Packet text encodes %, | and every control character as %XX. Readers see a TAB as %09.
+> | - Assignment ids and batch names are derived from content; --out writes <batch>.txt instead of <n>.txt. The run manifest is .aitask-testmap/onboard/<run>/assignments/<sha256>.json and the engine never deletes it.
+> | - agent_review.batch: 0 is refused by this verb. agent_review.enabled and max_pairs_per_run are for the skill to read.
