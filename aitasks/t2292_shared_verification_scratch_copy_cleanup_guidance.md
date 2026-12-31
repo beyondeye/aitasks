@@ -11,7 +11,7 @@ active_gates_profile: fast
 active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-13 01:27
-updated_at: 2026-11-13 01:30
+updated_at: 2026-12-31 08:47
 ---
 
 ## Problem
@@ -21,6 +21,32 @@ Generalize the prevention work from **aitasks_go task t126** into the aitasks fr
 In aitasks_go, agents exported/cloned repositories into session scratchpads and left them there after verification. The task records approximately 6.2GB and 520k inodes of leftovers on 2026-11-13. These copies were created by ad-hoc agent commands in plans rather than by the framework's normal task-worktree lifecycle. A project-local CLAUDE.md rule will not protect other repositories or other agents.
 
 A read-only spot check during this discussion found that thinking_app and thinking_backend both use the framework's task-worktree helper and completion procedure. The helper already uses targeted teardown, refuses ambiguous/dirty worktrees, and explicitly forbids repository-wide pruning. As of that check, neither repository's worktree list reported stale registrations. This is evidence of a shared prevention gap for ad-hoc verification copies, not proof that all normal task worktrees leak. The same repositories' plans also contain ad-hoc git archive/worktree recipes outside the normal task-worktree path.
+
+## Scope and order (agreed with the user, 2026-12-31)
+
+**Keep this task small, and do t2291 first.** t2291 removes finished sessions'
+folders whatever is in them; it does not depend on agents following guidance. This
+task only limits how much builds up while sessions are still open.
+
+Start from the wording aitasks_go already uses (`CLAUDE.md`, "Scratch copies of a
+repository (verification)", its t126) and carry it into the shared instructions. Do
+not design a new convention. Correct one sentence on the way: Claude Code does
+delete a scratchpad, but only with its transcript, 30 days later by default.
+
+Evidence that the wording helps (2026-12-31, session folders of `Done` tasks whose
+session is not running, all from 2026-12-12 or later):
+
+| repository | folders | total | over 100 MB |
+|---|---|---|---|
+| aitasks | 134 | 6.05 GiB | 13 |
+| animeless | 16 | 1.57 GiB | 6 |
+| thinking_app | 15 | 1.56 GiB | 4 |
+| thinking_backend | 12 | 0.21 GiB | 1 |
+| aitasks_go (has the rule since 2026-11-13) | 21 | ~0 (208 inodes) | 0 |
+
+It is not proof: the repositories do different work. Guidance also cannot help when
+a session is killed, and it covers only repository copies, not logs, APKs or
+screenshots.
 
 ## Requested change
 
@@ -41,7 +67,7 @@ A read-only spot check during this discussion found that thinking_app and thinki
 
 - aitasks_go t126: immediate project-local scratch-copy prevention; coordinate with its final convention rather than duplicating divergent rules.
 - t2290: fixes actual leaks in framework tests/helpers and their per-run temporary directories. This task covers agent-generated planning/verification recipes.
-- t2291: local, opt-in recovery of existing temporary leftovers. This task covers distributed prevention, not a cleanup sweep.
+- t2291: automatic and on-request removal of leftovers from finished sessions. It comes first. This task covers distributed prevention, not a cleanup sweep.
 
 Do not remove existing leftovers, introduce a background sweeper, or change normal task-worktree retention as part of this task. No hard dependency on t2290/t2291 is required.
 
