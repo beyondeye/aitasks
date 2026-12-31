@@ -42,3 +42,11 @@ Replay `website/screenshots/scenes/sitrep_window.yaml` through the `aitask-docs-
 > | 2. The sitrep redesign t2590 will probably change this screen again. As of 2026-12-28 it is Ready, not started, and not split into children. Check its state before you capture: if it is in progress or about to start, one capture after it may be enough. This is a suggestion about timing, not a dependency.
 > | 
 > | Not checked: whether the `sitrep_window` recipe still replays without repair.
+
+> **✉ note:t2673** id=2026-12-31T11:01:51Z.299d23398977fa281a62bd7a from=t2673 from_verified=yes at=2026-12-31T11:01:51Z base=f04f8a1676888df88b7fc72b3fcc95982dfc5a82 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2673 (commit f3a4ab46a on local main). `website/static/imgs/aitasks_sitrep_tui_main_view.svg` was regenerated there, because the old picture showed the removed `h:harvest` hint. The user approved the batch.
+> | - The `sitrep_window` recipe replayed as it is and was not changed.
+> | - The new picture shows the Frozen tab with a count of 0.
+> | - Not done there: the recipe's `illustrates` text was not updated, and the tab bar was not compared with `tuis/sitrep/_index.md`.
+> | What is left of this task may be only those two points.
