@@ -12,69 +12,151 @@ active_gates_profile: fast
 active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 created_at: 2026-11-13 00:43
-updated_at: 2026-11-13 01:30
+updated_at: 2026-12-31 08:47
 ---
 
 ## Goal
 
-Add a Claude Code skill in this repo, for local use only and **not shipped** in
-releases for now. It diagnoses `/tmp` pressure and reclaims space safely when
-the tmpfs fills up.
+Reclaim the space that finished agent sessions leave in `/tmp`, automatically
+where it is provably safe and by an explicit choice everywhere else. Four parts
+share **one helper script** that decides, per folder, whether it may go:
+
+1. the helper script;
+2. automatic cleanup when a frozen agent is dropped, plus a regular sweep;
+3. a line in sitrep that reports what is left;
+4. the interactive skill for everything the helper will not remove by itself.
+
+Plan agreed with the user on 2026-12-31. It replaces the original scope, a
+skill the user runs by hand.
 
 ## Why
 
-`/tmp` here is a tmpfs: 32G, `nr_inodes=1048576`, RAM/zram-backed. It ran out
-twice in a few days, most likely on inodes. The `systemd-tmpfiles` policy is
-`q /tmp 1777 root root 10d`, which is too slow for how fast things accumulate
-(~25G and ~900k inodes in the 11 days since boot). Snapshot on 2026-11-13:
+`/tmp` here is a tmpfs: 32G, `nr_inodes=1048576`, RAM/zram-backed. In November it
+ran out twice in a few days, most likely on inodes. On 2026-12-31 **memory** was
+the limit instead: tmpfs pages kept heavy test runs in thinking_app below their
+16 GiB floor for hours, and deleting two finished session folders freed ~3 GiB.
+So watch bytes, inodes and `MemAvailable`.
 
-| source | bytes | inodes | why it stays |
-|---|---|---|---|
-| Claude Code scratchpads `/tmp/claude-<uid>/<project-slug>/<session-uuid>/` | 8.3G | ~600k (≈67% of cap) | Claude Code never deletes a session's scratchpad (166 session dirs). Worst: aitasks_go sessions that copied full aitasks checkouts (~815MB / 86k files each) |
-| headless-Chrome `--user-data-dir` profiles (`geo-*`, `wb-smoke-*`) | ~13G | ~150k | animeless `smoke.js` never removes them (own task in animeless) |
-| aitasks test leftovers (`tmp.*`, `roadmap_run_*`, `ait_*`…) | ~1.5G | ~60k | see t2290 |
+Session folders on 2026-12-31 (331 folders, 10.5 GiB, 382k inodes):
 
-Also: `/tmp/claude-<uid>/` has entries that are not session dirs
-(`bash-edit-diff/`, `cache-break-state-*.json`) and one root-owned project dir.
-Gotcha: project-slug dirs begin with `-`, so any `du`/`rm` over them needs `--`
-or `./`. A plain `du -sh */` silently reports nothing.
+| folder's session | folders | size |
+|---|---|---|
+| task `Done`, no process, no frozen agent | 193 | 9.33 GiB |
+| task `Done`, no process, but a **frozen agent** that can be restored | 5 | 0.05 GiB |
+| still running (6 of them on a task already `Done`) | 30 | ~1.1 GiB |
+| other: no task, task not `Done`, or owner unknown | 103 | ~0 |
 
-## Required behaviour
+24 of the finished folders hold over 100 MB each. `/tmp` held another 6.7 GiB
+outside `/tmp/claude-<uid>`: Chrome `--user-data-dir` profiles and test leftovers
+(see t2290) were the main sources on 2026-11-13.
 
-1. **Report:** bytes *and* inodes (`df -h`, `df -i`) with the mount's caps,
-   grouped by source/prefix. Group by **inode count** as well as size, because
-   inodes are the usual binding limit. Include zram/swap usage, since tmpfs pages
-   take up RAM.
-2. **Liveness:** never propose deleting
-   - a Claude session dir whose session is still running. Work out how to map
-     running `claude` processes to session UUIDs, and fall back to a recent-mtime
-     window when that isn't possible. Its own session included.
-   - a Chrome profile still in use by a running browser (`--user-data-dir=` in
-     the process list)
-   - anything not owned by the user, or anything open by a process (`/proc/*/fd`)
-3. **Delete only after explicit confirmation**, per category, showing the
-   expected bytes and inodes freed. Use `find … -user "$USER" … -exec rm -rf {} +`
-   with `--`-safe paths. Afterwards, re-measure and report what was actually
-   freed.
-4. **Prevention advice** (printed, never applied automatically): a
-   `/etc/tmpfiles.d/tmp.conf` override with a shorter age, and pointers to the
-   per-repo leak tasks.
+What removes these today: Claude Code's retention sweep deletes a scratchpad with
+its transcript, after `cleanupPeriodDays` (default 30;
+https://code.claude.com/docs/en/claude-directory.md#session-scratchpad-directory),
+and `systemd-tmpfiles` clears `/tmp` entries unused for 10 days. Both are too slow.
+Transcripts and rewind data live in `~/.claude`, so deleting a scratchpad should
+not prevent a resume; the session loses its working files.
 
-Keep the measuring and liveness logic in a helper script so it can be tested.
-The skill reads the evidence and makes the judgement calls.
+## 1. The helper script
 
-## Not distributed
+Reports every folder with a verdict (`remove` / `keep` / `unknown`), its reason,
+bytes and inodes. Everything else calls it; no caller decides for itself.
 
-`.github/workflows/release.yml` ("Build skills directory from .claude/skills")
-copies **every** `.claude/skills/*/` into the release, and
-`tests/test_release_tarball.sh` emulates that loop. So a plain skill directory
-*will* ship. The plan needs to pick a no-ship mechanism, for example a
-denylist/marker honoured by `release.yml` + `install.sh` with a tarball-test
-assertion that the skill is absent. Also check the other skill enumerators
-(`aitask_skill_verify.sh`, `aitask-audit-wrappers`, the codex/opencode
-wrapper-parity checks, seed manifests) so a deliberately unported, local-only
-skill doesn't trip them. Porting to other agents is explicitly **not** wanted
-for now.
+**Folder layouts.** `/tmp/claude-<uid>/s/<number>/scratchpad` (the number is not
+the session UUID) and the older `/tmp/claude-<uid>/<project-slug>/<session-uuid>/`.
+Slug folders begin with `-`, so any `du`/`rm` needs `--` or `./`. Other entries
+(`bash-edit-diff/`, `cache-break-state-*.json`, a root-owned folder) are not
+session folders.
+
+**Finding the owner.** Number -> the transcript under `~/.claude/projects` whose
+own system prompt says `Scratchpad directory: /tmp/claude-<uid>/s/<number>/scratchpad`.
+A mere mention does not count: other sessions quote these paths too. Then its
+`/aitask-pick` argument and cwd -> that repository's task -> its status.
+Hooks receive the path directly as `scratchpad_dir`; recording it in the agent's
+session record while the session runs may be simpler and more reliable.
+
+**`remove` needs all of these:**
+- one certain owner, whose task is `Done` in its own repository;
+- no running process for that session;
+- no frozen or restoring record for that session in
+  `~/.config/aitasks/agent_sessions.json`. A frozen agent has no process but can be
+  restored, so a process check alone is wrong. (On the drop path the record being
+  dropped is the exception.)
+- owned by this user, not a symlink, no open files and no process cwd inside;
+- no Git checkout with uncommitted or unpushed work, and no worktree registered
+  with a repository;
+- on the sweep path, untouched for a configurable time;
+- never the caller's own session.
+
+Any check that cannot be answered gives `unknown`, which is kept and reported.
+Re-check immediately before deleting, then measure again and report what was
+actually freed.
+
+## 2. Automatic cleanup
+
+- **On drop.** After `drop_record` (`.aitask-scripts/lib/agent_freeze.py`) has
+  removed the record, run the helper for that one session. Read its session id
+  before the record goes. Best effort and detached: a cleanup that fails, or keeps
+  the folder, never changes the drop's own result. Not on freeze (it can be
+  restored), and not on task completion (agents stay in use after `Done`).
+- **Regular sweep**, for sessions closed in any other way and for other projects.
+  It removes only `remove` verdicts and logs each removal with its reason and size.
+
+## 3. Sitrep
+
+One line, for example "193 finished folders, 9.3 GiB", with the command that
+clears them. Sitrep **reports only**: it is advisory, and never drops an agent or
+deletes a folder.
+
+## 4. The interactive skill
+
+For what the helper kept or could not classify, and for space outside the session
+folders (Chrome profiles, test leftovers):
+
+- report bytes *and* inodes (`df -h`, `df -i`) with the mount's caps, grouped by
+  source, plus zram/swap;
+- never propose a Chrome profile still in use (`--user-data-dir=` in the process
+  list), anything not owned by the user, or anything a process has open;
+- delete only after explicit confirmation, per category, showing the expected gain;
+- print prevention advice, never apply it: a shorter age in
+  `/etc/tmpfiles.d/tmp.conf`, and pointers to the per-repo leak tasks.
+
+## Decide at planning, with the user
+
+The original task was **local only, not shipped**. That conflicts with cleanup on
+drop: other projects drop agents through their own installed framework, so a hook
+that exists only in this checkout never runs for them. Options:
+
+- **Ship** the helper, the drop hook and the sitrep line behind a setting that is
+  off by default, and keep only the skill local.
+- **Keep everything local:** the drop hook then covers this repository only, and
+  one sweep on this machine covers the rest.
+
+If the skill stays local, `.github/workflows/release.yml` ("Build skills directory
+from .claude/skills") copies every `.claude/skills/*/` into a release and
+`tests/test_release_tarball.sh` emulates that loop, so it needs a no-ship
+mechanism with a tarball-test assertion. Check the other skill enumerators too
+(`aitask_skill_verify.sh`, `aitask-audit-wrappers`, the codex/opencode parity
+checks, seed manifests). Porting the skill to other agents is not wanted for now.
+
+Also decide the sweep's schedule and its untouched-for time.
+
+## Acceptance
+
+- Fixtures cover every `remove` condition: with exactly one of them broken, the
+  folder is kept and the reason names it. Include a frozen agent, a running agent
+  on a `Done` task, a mention-only transcript, a dirty clone, an unpushed clone and
+  a registered worktree.
+- Dropping a frozen agent whose task is `Done` removes its folder. With the helper
+  failing or missing, the drop's result is unchanged.
+- The sweep leaves every `keep` and `unknown` folder in place and says why.
+- Sitrep shows the count and size, and has no path that deletes.
+
+## Related
+
+- t2292: prevention, so fewer large copies build up while sessions are open. It does
+  not block this task; this one comes first.
+- t2290 (Done): leaks in the framework's own tests and helpers.
 
 ## Inbox
 <!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
