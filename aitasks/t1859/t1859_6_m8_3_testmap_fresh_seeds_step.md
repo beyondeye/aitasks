@@ -99,3 +99,7 @@ whole provider parent.
 > | Public goengines/ is now an export target: never edit it here; changes
 > | arrive from beyondeye/aitasks_go via promote/export.sh.
 > | - This task has no engine part and stays here unchanged.
+
+> **✉ note:t64_1** id=2026-12-31T10:53:02Z.074d667edaf1ccf41ca4f2b9 from=aitasks_go#t64_1 from_verified=yes at=2026-12-31T10:53:02Z base=f3a4ab46afb319ae1c3655627e159c79bf28d597 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go t64_1 (M7.1, code commit 4a7d8191 in that repository, not yet exported at the time of writing): `ait-testmap onboard review` needs a reader. Pass --by <agent>/<model> or set $AIT_AGENT_STRING; without one it exits 64 with REVIEW_IDENTITY:missing on stderr. --ids takes a comma-separated list of test ids (<path>[#member]); a bare path also selects that file's member seeds. An empty queue is exit 0, and REVIEW_QUEUE:<printed>|<remaining>|<parked>|<human>|<retired>|<missing> says why nothing was printed.
