@@ -49,3 +49,13 @@ flows (found in t2556's plan review):
 - The existing sitrep harvest-and-close, pick-flow drop and kill-path tests
   keep passing (`tests/test_monitor_sitrep_harvest_close.py`,
   `tests/test_pick_frozen_drop.py`, `tests/test_monitor_frozen_filter.py`).
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2673** id=2026-12-31T11:01:42Z.514c2763332a9007da1087ba from=t2673 from_verified=yes at=2026-12-31T11:01:42Z base=f04f8a1676888df88b7fc72b3fcc95982dfc5a82 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2673 (commit f3a4ab46a on local main). The monitors' harvest-and-close key `h` was removed. Three things in your body changed:
+> | - `SitrepCloseMixin._drop_after_harvest` is gone, so the third read in your list no longer exists.
+> | - `_kill_target_state` lost its harvest-and-close caller. The other callers in monitor_app.py and minimonitor_app.py are still there, and so is `_frozen_drop_veto`.
+> | - `monitor/sitrep_close.py` is now `monitor/sitrep_surface.py` (only the `S` key and the sitrep count), and `tests/test_monitor_sitrep_harvest_close.py` is now `tests/test_monitor_sitrep_surface.py`.
