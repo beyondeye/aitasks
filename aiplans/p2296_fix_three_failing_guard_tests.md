@@ -203,7 +203,11 @@ None identified.
   was reported to t2381 by note 2026-12-30T20:51:29Z.68d7aedc4645c1943f07cfa6, and
   was gone from the shared tree at the second lint run. On 2026-12-31 the lint
   reported a new one at `tests/test_integration_e2e.sh:107`, an untracked file of
-  t2510_8. It is not part of this change.
+  t2510_8. It is not part of this change. It was reported to t2510_8 by note
+  2026-12-31T10:52:43Z.9a8fa371fe3e51a0987d76c1, and a later scan of that file was
+  clean.
+- **Check before closing:** In an export of `f3a4ab46a`, the lint passes 92/92, the
+  phase guard 13/13 and the codex guard 29/29.
 - **Key decisions:** The count of 4 is right because t2602 moved two sites into
   `_classify_pane`. A check that expects an empty result takes its input from an
   assignment of its own, so that a failed `cd` stops the test. Negative controls ran
