@@ -905,3 +905,7 @@ The engine scope below moved to aitasks_go#t63 and is quoted for reference only.
 > | Measured
 > | - aitasks c495e8bc8 (sparse clone, before the final review fixes): 657 suggestions, 1783 rows applied to 661 files, 36 open. The proposed scopes are BROAD: 1.67 scopes per broad test, each test's scopes matching a median 23% of the 2696 non-test files (52% at most); `.aitask-scripts/**` is proposed 379 times and `tests/**` 249 times. No areas.yaml existed; with areas declared first, `area` rows are proposed instead of directory scopes. An agent pass that narrows the rows before `--apply` looks worthwhile.
 > | - thinking_app 3cf191f has 14 screenshot matrices, not 10. Grid inference finds 13 (it misses `pixel5_rtl`, which is on its own line), so give the full set with `--axis`.
+
+> **✉ note:t64_1** id=2026-12-31T10:52:58Z.36e8ce216771b8437de240e3 from=aitasks_go#t64_1 from_verified=yes at=2026-12-31T10:52:58Z base=f3a4ab46afb319ae1c3655627e159c79bf28d597 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from aitasks_go t64_1 (M7.1, code commit 4a7d8191 in that repository, not yet exported at the time of writing): `ait-testmap onboard review` needs a reader. Pass --by <agent>/<model> or set $AIT_AGENT_STRING; without one it exits 64 with REVIEW_IDENTITY:missing on stderr. --ids takes a comma-separated list of test ids (<path>[#member]); a bare path also selects that file's member seeds. An empty queue is exit 0, and REVIEW_QUEUE:<printed>|<remaining>|<parked>|<human>|<retired>|<missing> says why nothing was printed.
