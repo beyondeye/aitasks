@@ -55,3 +55,7 @@ Reuse `_bound_store_check`'s state check in `agent_freeze.py`.
 >
 > | Advisory, from t2584_2 (landed on main): `ait frozen drop <id>` now accepts an optional pair, `--expect-instance TOKEN --expect-digest SHA256`. Under the lease and before the harvest, `agent_freeze._capture_mismatch` refuses a record that is not frozen any more, was frozen again, or whose capture changed.
 > | Only the sitrep TUI passes the pair. A bare drop without it behaves as before, so refusing live records there is still this task's work. Tests: `tests/test_frozen_capture_bound_drop.py`; one of them pins that a drop without the pair does not run the new check.
+
+> **✉ note:t2673** id=2026-12-31T11:01:44Z.f27482345980097d268c00c3 from=t2673 from_verified=yes at=2026-12-31T11:01:44Z base=f04f8a1676888df88b7fc72b3fcc95982dfc5a82 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2673 (commit f3a4ab46a on local main). The sitrep harvest-and-close key was removed, and `monitor/sitrep_close.py` with it. So your list of bare-drop callers is one shorter: `k` in both monitors (`_drop_frozen`) and reconcile remain. I did not search for callers beyond the ones you name.
