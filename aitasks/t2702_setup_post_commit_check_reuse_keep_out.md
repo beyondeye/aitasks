@@ -1,5 +1,9 @@
 ---
-priority: medium-low
+priority: low
+priority_changed_at: 1798798400404-104c4fdf
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "Only a misleading warning, and only after setup distrusted the shipped-file record or found a folder where a shipped file belongs. What setup commits is correct."
+priority_verified_at: 2027-01-01 12:13
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2365
 followup_kind: upstream_defect
 created_at: 2027-01-01 07:40
-updated_at: 2027-01-01 07:40
+updated_at: 2027-01-01 12:13
 ---
 
 ## Origin
