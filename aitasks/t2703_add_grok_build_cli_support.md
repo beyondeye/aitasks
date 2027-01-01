@@ -6,8 +6,6 @@ issue_type: feature
 status: Ready
 labels: [codeagent, skills, monitor, ait_setup]
 gates: [risk_evaluated]
-created_at: 2027-01-01 10:46
-updated_at: 2027-01-01 11:33
 attachments:
   - hash: sha256:a17d6f94ea14413264f1950eb234b4c43c7d6dc8f0ffd7b44b57e66c097d08d9
     name: grok_1.0.106_probe.tar.gz
@@ -15,6 +13,8 @@ attachments:
     size: 6786
     added_at: 2027-01-01 11:33
     backend: local
+created_at: 2027-01-01 10:46
+updated_at: 2027-01-01 11:38
 ---
 
 ## Goal
@@ -35,13 +35,29 @@ permission rules.
 **Everything measured below is 1.x only.** xAI's changelog
 (https://grok.com/product/build/changelog, read 2027-01-01) is at 2.0.31 and says
 that 2.0 unifies the terminal interface with Cursor's agent harness. The screens,
-hooks and background service may all differ. The updater in the installed 1.0.106
-offers only 1.0.122; the docs (https://docs.grok.com/build/overview) give another
-installer for the current version. Installing it changes the user's system, so ask
-first.
+hooks and background service may all differ.
 
-1. Decide which generation to support. Supporting only 2.x is the simpler choice
-   if 1.x is being left behind; check that before building for both.
+**Do not replace the installed package to get 2.x.** The user wants an install that
+Omarchy supports (decided 2027-01-01). Omarchy's `grok-cli` package is still 1.x
+in all its channels. The change to 2.x is proposed but not merged:
+- Package: https://github.com/omacom/omarchy-pkgs/pull/4227. Once merged, it upgrades
+  the same package in place, with the same `/usr/bin/grok`.
+- Omarchy's Agents panel hides Grok 2.x or shows its sign-in as expired:
+  https://github.com/omacom/omarchy/issues/22725, proposed fix
+  https://github.com/omacom/omarchy/pull/22728.
+
+Check both first. If the package has landed, `omarchy update` is the way to get 2.x.
+If not, the measurement need not wait: the package recipe in that pull request
+downloads one self-contained program and lists its checksum. Put that file in a
+scratch directory, check it against the checksum, name it `grok`, and run it with the
+attached setup and a separate Grok folder. Nobody has tried this yet. Ask the user
+before downloading and running it. It may need a new sign-in: use the separate folder
+for that too, and do not let 2.x write to `~/.grok`, because `genv.sh` points at the
+login file there.
+
+1. Decide which generation to support. 2.x only is the likely answer: 1.x is the
+   legacy line, and the Omarchy package is expected to move to 2.x. Until it does,
+   Omarchy users have 1.x, so check the package again before dropping 1.x.
 2. Repeat the probes on that version. The setup and the 1.x screen captures are
    attached to this task: `./ait attach ls 2703`.
 3. Write the result to `aidocs/codeagents/grok_cli.md`, in the style of
@@ -156,6 +172,9 @@ supported version before writing patterns.
 
 ## Still to measure
 - Everything above on 2.x.
+- The pane's process name on 2.x. The download is called `agent-host`; Omarchy's
+  package installs it as `grok`, and xAI's own installer adds both names and
+  `cursor-agent`. Process detection must cover the names users will really have.
 - A real ait launch in this repository, freeze and restore, and other pane widths.
 - How the screen shows shadow concern blocks.
 - Model self-detection for a session the user started.
