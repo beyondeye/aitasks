@@ -84,6 +84,20 @@ an acceptance criterion starts with its number (`AC1:` … `AC8:`; AC9 is proved
    In the finished test, a pause that is never reached is a failure that names the git version, never
    a skip.
 
+   **Result (done, git 2.56.1, Linux): all three pauses work, so no case is `unmeasured`.**
+
+   | Pause | `index.lock` | Files | Branch | `git status` |
+   |---|---|---|---|---|
+   | writes | held | the ones before the paused file are written | not moved | ` M` for those |
+   | indexed | free | all written | not moved | everything staged |
+   | reads | free | none written | not moved | clean |
+
+   Released alone, git completes the landing in all three, also when the process that reads its output was
+   killed. Released after another merge moved `main` (pause `reads`), it leaves `main` alone and leaves
+   a mixed index: its own files staged as added, the other merge's file staged as **deleted**. End-of-file
+   arrived only after git had exited. The deliberate failure left no process and no directory. The run with a
+   short limit wrote `expired` and not `released`, although its landing looked normal.
+
 ### 1. Group `life`: the whole run
 
 Base is `dev`, target is `main`. After **every** row, `still_off_main` checks that the main checkout is
@@ -257,7 +271,8 @@ Step 9 (Post-Implementation): review, commit by path as `test: … (t2510_8)`, v
     new tip as `--source` without verifying again (row 10 must notice).
 - Determinism: the four `death` groups 20 times in a row, and once under CPU load, with the same rows and
   `released` every time.
-- `shellcheck tests/test_integration_e2e.sh`.
+- `shellcheck -x tests/test_integration_e2e.sh` (`-x` follows the sourced libraries; without it shellcheck
+  exits 1 with SC1091 notes only).
 - `bash tests/test_integration_undeclared_paths.sh` passes: this is the evidence for AC9.
 - Still green: `test_integration_final_merge.sh`, `test_integration_start_check.sh`,
   `test_integration_followup_routing.sh`, `test_task_workflow_integration.sh`. The tests copy the working
@@ -275,3 +290,123 @@ Step 9 (Post-Implementation): review, commit by path as `test: … (t2510_8)`, v
 
 ### Planned mitigations
 - timing: pre-phase | name: pause_points_probe | type: test | priority: high | effort: low | inline_risk: low | added_complexity: low | addresses: the unproven reads_main pause and the dependence on git's hook timing | desc: try the three git pause points and the end-of-file signal in a throwaway repository before writing the session-death test
+
+## Final Implementation Notes
+
+- **Actual work done:** `tests/test_integration_e2e.sh`, with the groups `life`, `off` and five crash cases. No
+  framework script was changed: the whole run found no defect in them.
+
+### Acceptance criteria → assertions
+
+All in `tests/test_integration_e2e.sh`, group `life`, unless another file is named. The assertions start with the
+number of the criterion.
+
+| # | Criterion (parent task) | Shown by |
+|---|---|---|
+| AC1 | Children land one after another on the integration branch | "the first / second / third / last child is archived", "its commit is the tip of the integration branch", "the second child starts on the first one's work", "main holds every child's commit" |
+| AC2 | The main checkout never changes its branch; nothing lands on `main` before the final merge | `still_off_main` after each of 11 steps, locally and on the remote; "the main checkout is byte for byte as before" (own-worktree merge beside somebody's edit) |
+| AC3 | The final merge needs every child Done and the checks passed on a synced branch; a dirty root leaves the parent in flight | "a child is open: nothing lands", "a dirty main checkout: nothing lands", "before the sync the family's gate fails", "after the sync the family's gate passes", "main is exactly the commit the gate ran on" |
+| AC4 | Resuming in a later session under another profile keeps the behaviour | "resumed under another profile: the header's mode", "resumed: the same worktree", "the parent, resumed". That the workflow text takes this route: `tests/test_task_workflow_integration.sh` |
+| AC5 | Tests cover inheritance, a child merge that leaves the root alone, the gated final merge, the dirty-root refusal | this test, and one by one: `test_task_workflow_integration.sh`, `test_integration_final_merge.sh` |
+| AC6 | One resolver under any profile; a header that disagrees stops the workflow | "a child finds the branch", "the header has the parent's branch, not the profile's", "the parent names another branch: no silent choice" |
+| AC7 | Follow-ups are routed: child, `main`, or after the merge | "a failed check: a new child", "the parent waits for it", "and lands on main while the family is open", "before the merge it cannot start", "the follow-up starts now". The skill text: `test_integration_followup_routing.sh`, group `skills` |
+| AC8 | The parent is archived only after its final merge | "it is not archived with its last child", "archiving it directly: refused", "the parent is archived after its merge" |
+| AC9 | Tasks without the declaration behave as before | `tests/test_integration_undeclared_paths.sh`: "an undeclared parent gives the same transcript with the preview on". Group `off` shows only that a declared parent is ordinary while the preview is off |
+
+### Session death during a landing: the measured result
+
+git 2.56.1, Linux. In all cases the session and `final-land` are killed while git is merging, another task takes
+the merge reservation over, a child is created, and only then git goes on.
+
+| Case | git was | New child | Old landing | Other task's merge | Main checkout | Open gap |
+|---|---|---|---|---|---|---|
+| `writes_main` | writing files | admitted | completed | refused by git's own lock | clean | child |
+| `writes_linked` | writing files | admitted | completed | intact | clean | child |
+| `writes_orphan` | writing files, nobody reads its output | admitted | broke off | intact | two files left behind | checkout |
+| `indexed_main` | done writing, branch not moved | admitted | completed | refused, `DIRTY_TREE` | clean | child |
+| `reads_main` | done reading, nothing written | admitted | failed | intact | mixed; the other task's file is staged as deleted | checkout |
+
+**Summary: child beside a completed landing: open. Main checkout left half changed: open. Work lost: closed.
+All together: open.** Nothing is `unmeasured`.
+
+- **The gap exists, and no commit is lost.** In no case did a commit disappear from its branch.
+- **What it costs in `writes_linked`:** the parent stays open although its branch is in `main`, without a landing
+  record. The late child can be finished, and the parent lands a second time normally.
+- **What it costs in `writes_orphan`:** the next landing is refused (`WOULD_OVERWRITE`, naming the files) until
+  somebody moves the leftover files away. After that it lands.
+- **What it costs in `reads_main`:** somebody who commits everything in that checkout would undo the other task's
+  work. The test pins this exact `git status`, but not a repair.
+- **What a crash must hit:** the session and `final-land` die, git survives, and another task takes the reservation over
+  before git is done. For a normal merge that window is short; a slow filter, a hook or a loaded disk widens it.
+  How often it happens was not measured.
+- Before the takeover a new child is refused in every case. So the takeover opens the gap, not the death alone.
+- t2542_1's experiment failed its gate, so there is no ready fix.
+
+- **Deviations from plan:** five crash cases instead of four. The plan had `writes_linked` kill the process
+  that reads git's output. The result then depended on time: after 2 seconds git reports progress, and without a
+  reader the first report ends it in the middle of the files. `GIT_PROGRESS_DELAY` now fixes that per case, and
+  each outcome has its own case. The "header disagrees" check changes the parent's `integration_branch`, not its
+  target: the header does not hold the target.
+- **Files added during implementation:** None
+- **Issues encountered:** only the timing dependence above.
+- **Key decisions:** a crash case that was not run counts as `unmeasured` in the printed summary, never as closed.
+- **Documentation review:** No documentation changed
+- **Upstream defects identified:** None
+- **Notes for sibling tasks:** t2510_9 deletes the one `export AIT_INTEGRATION_PREVIEW=1` line and the group `off`
+  when the gate goes. A fix of the gap changes `expected_row`; the test fails until that is done.
+
+### Checks made on the finished test
+
+- 272 of 272 pass; no leftovers under `run_shell_test.sh`, no process left. The crash cases gave the same rows in
+  20 of 20 runs, four at a time. `shellcheck -x tests/test_integration_e2e.sh` and
+  `bash tests/test_cd_guard_lint.sh` are clean.
+- Turned red by five defects in scratch copies: the parent archived with its last child; no check of the children
+  in `final-land`; the branch cut from the target; `risk_mitigation` routed to `child`; a commit added after the
+  verification.
+- Green: `test_integration_undeclared_paths.sh` (AC9), `_final_merge`, `_start_check`, `_followup_routing`,
+  `test_task_workflow_integration.sh`.
+
+## Post-Review Changes
+
+### Change Request 1 (2026-12-31 12:57)
+- **Requested by user:** six findings on the test, all confirmed.
+- **Changes made:**
+  1. A crash case is measured only when each answer is the expected one. The early refusal must name
+     `MERGE_IN_PROGRESS HELD:60`; the other task's merge must exit 0 with that case's own answer; a child counts as
+     refused only with the refusal's own message. Anything else fails as "nothing measured".
+  2. The unguarded `cd` in `setup` is fixed; a failed fixture now ends the group.
+  3. Unknown group names exit 2, and a group writes its completion marker only after it succeeded.
+  4. Processes are recorded with their start time. Cleanup releases the pause, waits, and signals only what is
+     still there and still the same process. A dead session leaves the list of sessions to stop.
+  5. The exact `git status` of the main checkout is pinned per case, the staged deletion in `reads_main` included.
+  6. The exit status of the gate runner is asserted.
+- **Shown by:** eight faults injected into temporary copies; each one fails the test, and none leaves a process.
+- **Files affected:** `tests/test_integration_e2e.sh`
+
+### Change Request 2 (2026-12-31 13:10)
+- **Requested by user:** five findings, all confirmed.
+- **Changes made:**
+  1. A failed `git status` is never a clean checkout: the case ends as "nothing measured". The same now holds for
+     every lookup of a commit in a branch (`contains`: yes, no or unknown), and for every precondition of a case
+     (`must`), which no longer lets a measurement be printed after it failed.
+  2. A child counts as refused only when the refusal says that the landing of t60 may still be running. A fix that
+     protects the parent in another way has its own message, to be added in `refused_by_landing`.
+  3. A process is signalled only when `lock_holder_liveness` says `alive`, which needs a strong start time. A host
+     without one measures nothing, and cleanup names what it did not signal.
+  4. A group named twice exits 2.
+  5. The shellcheck command is written as it was run, with `-x`.
+- **Shown by:** twelve faults injected into temporary copies, among them a truncated index, a broken `main` ref, an
+  edited parent file and a host with weak process identities. Each fails the test, and none leaves a process.
+- **Files affected:** `tests/test_integration_e2e.sh`
+
+### Change Request 3 (2027-01-01 07:39)
+- **Requested by user:** two findings, both confirmed.
+- **Changes made:**
+  1. `contains` answers `unknown` when the main repository does not have a commit that was made there; the case then
+     ends as "nothing measured". A missing commit still means `no` in the remote, where it is the normal state
+     before a push.
+  2. The refused declaration in group `off` must say "not enabled yet", so a wrong option is not taken for it.
+- **Shown by:** four faults in temporary copies: the landing's commit object moved away, a misspelled option, a child's
+  commit merged into `main` too early, and one pushed to the remote's `main`. Each fails the test. The crash cases gave
+  the same rows in 8 of 8 further runs.
+- **Files affected:** `tests/test_integration_e2e.sh`
