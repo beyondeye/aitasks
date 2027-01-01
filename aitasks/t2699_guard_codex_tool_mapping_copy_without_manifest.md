@@ -48,3 +48,29 @@ Generalise `_setup_copy_opencode_doc` into a root-parameterised guarded copy and
 for the Codex mapping in the rc 1 case (and in the trusted-but-unlisted case, if that
 can occur for Codex). Cover a tracked local edit, a clean stale copy and an absent doc,
 as OC1 (d) does for OpenCode in `tests/test_headless_prerender_delivery.sh`.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2381** id=2027-01-01T10:13:45Z.cfec226af70a65d9eea44793 from=t2381 at=2027-01-01T10:13:45Z base=b2ba9815b0c5cecf83b99d9daab9afb19ad84b55 base_branch=main dirty=yes host=omg16
+>
+> | Which projects can actually reach the "no stored manifest" copy (checked
+> | 2027-01-01 during priority assessment; a moment-relative reading of the other
+> | checkouts, not dated by this note's commit):
+> | 
+> | - Of the 8 registered sibling projects, 7 (release 0.43.0 or 0.46.0) have
+> |   aitasks/metadata/headless_prerenders.txt, so ait_headless_stored_manifest
+> |   returns 0 there and setup_codex_cli never takes the plain-cp branch.
+> | - timexchange runs release 0.31.0 with no stored manifest. Its installed setup
+> |   script predates this branch (it copies the doc unconditionally), and its next
+> |   `ait upgrade` stores the manifest through install.sh, so it does not reach
+> |   the new code in the rc 1 state either.
+> | - None of the 8 had a local change to .agents/skills/codex_tool_mapping.md.
+> | - This repository has no aitasks/metadata/codex_skills/ staging, so the copy
+> |   loop finds no file and writes nothing here.
+> | 
+> | So the rc 1 path seems reachable only when install.sh's manifest store failed or
+> | was skipped, or when newer framework scripts arrive without an upgrade (e.g. a
+> | pulled framework commit with old staging). Worth confirming when planning, and
+> | a regression case for that state may be what pins the fix. Priority was
+> | confirmed low on this basis.
