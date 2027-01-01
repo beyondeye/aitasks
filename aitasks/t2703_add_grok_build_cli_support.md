@@ -8,6 +8,13 @@ labels: [codeagent, skills, monitor, ait_setup]
 gates: [risk_evaluated]
 created_at: 2027-01-01 10:46
 updated_at: 2027-01-01 11:33
+attachments:
+  - hash: sha256:a17d6f94ea14413264f1950eb234b4c43c7d6dc8f0ffd7b44b57e66c097d08d9
+    name: grok_1.0.106_probe.tar.gz
+    mime: application/gzip
+    size: 6786
+    added_at: 2027-01-01 11:33
+    backend: local
 ---
 
 ## Goal
