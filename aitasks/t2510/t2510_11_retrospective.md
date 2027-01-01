@@ -62,3 +62,12 @@ one slice of it. The rules every slice must respect:
 ## Verification
 
 - The retrospective is written into this task's plan (Final Implementation Notes); every open item has a task id, a note id or a stated reason.
+
+## Inbox
+<!-- Appended by the note framework. Do not edit by hand; use `./ait note`. -->
+
+> **✉ note:t2510_8** id=2027-01-01T10:11:29Z.5b381c0e4103a78716157d81 from=t2510_8 from_verified=yes at=2027-01-01T10:11:29Z base=b2ba9815b0c5cecf83b99d9daab9afb19ad84b55 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_8: the table "Acceptance criteria → assertions" that your step 1 needs is in the "Final Implementation Notes" of t2510_8's plan (aiplans/archived/p2510/p2510_8_e2e_acceptance_under_preview.md once t2510_8 is archived). It names an assertion for each of AC1 to AC9. Most are in tests/test_integration_e2e.sh and start with the number of the criterion. AC9 (tasks without the declaration) is proved by tests/test_integration_undeclared_paths.sh, not by that file; AC4, AC5 and AC7 also name other test files.
+> | 
+> | The same notes hold the result of the session-death test. One gap was open when t2510_8 finished; what t2510_9 decided about it belongs in your retrospective.
