@@ -7,7 +7,7 @@ status: Ready
 labels: [codeagent, skills, monitor, ait_setup]
 gates: [risk_evaluated]
 created_at: 2027-01-01 10:46
-updated_at: 2027-01-01 10:46
+updated_at: 2027-01-01 11:33
 ---
 
 ## Goal
@@ -17,105 +17,141 @@ first-class supported code agent, following
 `aidocs/framework/adding_a_new_codeagent.md` (§§1-23 to register it, §24 for
 the runtime coupling).
 
-An exploration on 2027-01-01 checked Grok Build 1.0.106 against that document.
-On paper it meets the requirements, and it avoids the two hardest problems of
-the agy work (t835): it has its own skills root, and a repository can ship
-permission rules. Nothing has been tested with a live model turn yet.
+Grok Build 1.0.106 was checked against that document on 2027-01-01, first
+without model calls and then in short live sessions. It can run our kind of
+workflow and nothing blocked it. It also avoids the two hardest problems of the
+agy work (t835): it has its own skills root, and a repository can ship
+permission rules.
 
-## Start with a live measurement
+## First step: repeat the measurement on Grok Build 2.x
 
-Do this before planning the rest. Write the result to
-`aidocs/codeagents/grok_cli.md`, in the style of `aidocs/codeagents/agy_cli.md`,
-with each fact marked as measured or documented, and the probes listed so that
-they can be re-run.
+**Everything measured below is 1.x only.** xAI's changelog
+(https://grok.com/product/build/changelog, read 2027-01-01) is at 2.0.31 and says
+that 2.0 unifies the terminal interface with Cursor's agent harness. The screens,
+hooks and background service may all differ. The updater in the installed 1.0.106
+offers only 1.0.122; the docs (https://docs.grok.com/build/overview) give another
+installer for the current version. Installing it changes the user's system, so ask
+first.
 
-It needs a signed-in Grok (`grok login`, or `XAI_API_KEY`). At exploration time
-this machine had no `~/.grok`, so the user has to sign in first. Model calls
-spend the user's quota: ask before running them.
+1. Decide which generation to support. Supporting only 2.x is the simpler choice
+   if 1.x is being left behind; check that before building for both.
+2. Repeat the probes on that version. The setup and the 1.x screen captures are
+   attached to this task: `./ait attach ls 2703`.
+3. Write the result to `aidocs/codeagents/grok_cli.md`, in the style of
+   `aidocs/codeagents/agy_cli.md`: each fact marked as measured or documented, and
+   the probes listed so that they can be re-run.
+
+The user is signed in on this machine. Model calls spend the user's quota: ask
+before running them.
 
 The task is large. Expect to split it into children at planning, with the
 measurement first and a manual-verification child last.
 
+## Problems aitasks must handle
+
+All seen on 1.0.106.
+
+1. **A question that times out reads as a refusal.** After the timeout (30 minutes
+   by default) the agent is told that the user declined to answer and that it
+   should continue with its best judgment, and it goes on. That is unsafe for our
+   approval questions. With `GROK_ASK_USER_QUESTION_TIMEOUT_ENABLED=false` the
+   question kept waiting. Set it on every ait launch. [live, with the timeout
+   shortened to 12 seconds]
+2. **Our session hook never runs.** `SessionStart` reports `source` as `new` or
+   `load`, and the matcher in our `.claude/settings.json` is `startup|resume`.
+   Grok needs its own hook entry. On `new` the payload has no `transcript_path`;
+   on `load`, and in later events, it does. The path ends in
+   `<session-id>/updates.jsonl`, which `aitask_session_hook.sh` does not recognise
+   as an agent kind. [live]
+3. **Edits are not recorded.** `PostToolUse` fires for our `Edit|Write` matcher,
+   but `tool_name` is `search_replace` or `write`, and `edit_observations.py`
+   accepts only `Edit` and `Write`. `tool_input.file_path` is present. [live]
+4. **A refused headless run exits 0.** The JSON result has `subtype: error`,
+   `is_error: true` and `stopReason: cancelled`, and stderr says
+   `permission required: …`. Check those, not the exit code. [live]
+5. **`/aitask-pick` runs the Codex version today**, because `.agents/` ranks above
+   `.claude/`. A stub in `.grok/skills/` wins over both. [`grok inspect`]
+6. **Folder trust.** The first interactive start in a folder asks "Do you trust the
+   contents of this directory?" (`y` / `n`). Until then, project skills, rules and
+   hooks do not load. `--trust` and `GROK_FOLDER_TRUST=0` skip the question. Decide
+   how `ait setup` and ait launches handle it. [live, guide]
+
 ## What is known
 
-Evidence: **[ran]** = run on 1.0.106 under a throwaway HOME, signed out, no model
-calls. **[guide]** = the user guide Grok writes to `~/.grok/docs/user-guide/`.
-**[source]** = github.com/xai-org/grok-build, branch main, last pushed
-2026-09-29, which may differ from 1.0.106.
+**[live]** = measured on 1.0.106 with grok-4.7. **[inspect]** = `grok inspect` or
+`--help`, no model call. **[guide]** = the user guide in
+`~/.grok/docs/user-guide/`, not checked.
 
 ### Launch and models (§2, §3, §6)
-- `grok -m <model> "<prompt>"` starts the TUI with an initial prompt. Headless is
-  `-p`. Effort is `--effort` / `--reasoning-effort`. [ran: --help]
-- `grok models` lists `grok-4.6` (default) and `grok-4.5` while signed out.
-  The list may differ once signed in. [ran]
-- On this machine `/usr/bin/grok` is the Arch/Omarchy package's shell wrapper. It
-  sets `GROK_DISABLE_AUTOUPDATER=1` and execs `/usr/lib/grok-cli/grok`. Other
-  installs may update themselves. [ran]
-- The registry already has Grok models under the `opencode` agent
-  (`opencode_grok_4_6` and others). Those are a different agent and stay as they are.
+- `grok -m <model> "/<skill> <args>"` starts the interactive session and runs the
+  skill with its arguments. `-p` does the same headless. [live]
+- Effort is `--effort` / `--reasoning-effort`. [inspect]
+- `grok models`, signed in: `grok-4.7` (default), `grok-4.7-build-fast`,
+  `grok-4.6`, `grok-4.5`. Signed out it lists only 4.6 and 4.5. [live]
+- Grok 5 is a closed beta for selected enterprise teams. `-m grok-5-beta` answers
+  "unknown model id" on this account. [live]
+- On this machine `/usr/bin/grok` is the Arch/Omarchy package's wrapper, which
+  turns the self-updater off and execs `/usr/lib/grok-cli/grok`.
+- The registry already has Grok models under the `opencode` agent. Those are a
+  different agent and stay as they are.
 
 ### Skills and instructions (§1, §16)
-- Skill roots rank `.grok/` > `.agents/` > `.claude/` > `.cursor/`, and the
-  highest one wins for a given name. [guide]
-- On a copy of this repository, `/aitask-pick` resolved to
-  `.agents/skills/aitask-pick/SKILL.md`, the **Codex** stub (`--agent codex`, Codex
-  tool mapping). After adding `.grok/skills/aitask-pick/SKILL.md`, that one won.
-  [ran: `grok inspect --json`]
-- So `.grok/skills` can be a non-shared root with the simple
-  `<skill>-<profile>-/` naming, like Claude and OpenCode.
+- Skill roots rank `.grok/` > `.agents/` > `.claude/` > `.cursor/`. [guide; the first
+  three also by inspect] So `.grok/skills` can be a non-shared root with the
+  simple `<skill>-<profile>-/` naming, like Claude and OpenCode.
 - Discovery ignores `.gitignore`, so rendered variant directories are listed too.
   [guide]
-- A skill body is inlined up to 100,000 bytes, which is also the `read_file` cap.
-  [guide] The rendered `task-workflow-fast-/SKILL.md` is 166,251 bytes, so Grok
-  must read it in parts. Check that it follows such a file to the end.
-- Text after `/<skill>` is passed as arguments. [guide]
-- Both `CLAUDE.md` and `AGENTS.md` are loaded. [ran]
-- Tool names: `run_terminal_command`, `read_file`, `search_replace`, `grep`,
-  `list_dir`, `web_search`, `web_fetch`, `spawn_subagent`, `ask_user_question`. [guide]
+- A skill that says "read this file and follow it" worked with a 185 KB,
+  1,372-line file: Grok read it in parts and returned a token from the middle and
+  one from the last line. Our largest rendered workflow is 166 KB. [live]
+- Both `CLAUDE.md` and `AGENTS.md` are loaded. [inspect]
+- Tool names: `run_terminal_command`, `read_file`, `search_replace`, `write`,
+  `grep`, `list_dir`, `todo_write`, `spawn_subagent`, `ask_user_question`,
+  `enter_plan_mode`, `exit_plan_mode`, `web_search`, `web_fetch`. [live]
 
 ### Questions
-- `ask_user_question` takes several questions, each with options (label,
-  description, optional preview) and `multi_select`. The card has a free-text
-  row. [source, guide]
-- **It times out after 30 minutes by default**, and the agent then gets the same
-  text as if the user had dismissed the question. [source, guide] For our approval
-  questions that is unsafe. `GROK_ASK_USER_QUESTION_TIMEOUT_ENABLED=false`, set per
-  launch, should turn it off; confirm it live.
+- `ask_user_question` takes several questions, single or multi-select, with label,
+  description and optional preview, and adds a free-text row. Both kinds returned
+  the right answers. [live]
+- On a single-select question the digit selects and moves on. On a multi-select
+  the digits toggle and Enter submits. [live]
 
-### Permissions and trust (§13, §17, §20)
-- A project can commit allow/ask/deny rules in `.grok/config.toml`. [guide]
-- Grok also reads `.claude/settings.local.json`: all 189 rules loaded, none
-  skipped. [ran] Decide whether to ship native rules or rely on that.
-- Project skills, instructions, rules and hooks load only in a trusted folder
-  (`--trust`, a prompt, or `GROK_FOLDER_TRUST=0`). [guide; the variable: ran]
-  Decide how `ait setup` and ait launches handle trust.
-- The OS sandbox is off by default. The TUI starts in auto-review mode. [guide]
+### Permissions (§13, §17, §20)
+- `[permission] allow = ["Bash(./scripts/x.sh*)"]` in the project's
+  `.grok/config.toml` let that command run headless. [live]
+- Grok also reads `.claude/settings.local.json`: all 189 of our rules loaded.
+  [inspect] Decide whether to ship native rules or rely on that.
+- Two surprises, cause not investigated: `--allow Bash` did not cover a command
+  with pipes and `$(…)`, and `--permission-mode acceptEdits` did not allow an edit
+  in a headless run. `--allow Edit --allow Write` did. [live]
+- Rejecting a command ends the turn. Some commands, such as `touch`, run without
+  asking. [live]
+- The OS sandbox is off by default. [guide] The interactive session starts in
+  auto-review mode. [live]
 
 ### Sessions, identity and hooks (§24)
-- Resume is `grok --resume <id>`. Sessions are stored in
-  `~/.grok/sessions/<encoded-cwd>/<session-id>/`, and `summary.json` there holds the
-  model id, which may serve for model self-detection. [guide]
-- Agent shell commands get `GROK_AGENT=1`. No session id variable is documented
-  for them. Hooks get `GROK_SESSION_ID`. [guide]
-- In a trusted folder Grok loads the hooks in our `.claude/settings.json`. [ran]
-  From reading our code and the guide, not from a live session:
-  - `aitask_session_hook.sh`: the transcript path ends in
-    `<session-id>/updates.jsonl`, which matches neither known shape, so the record
-    would get no agent kind and restore would re-pick.
-  - `aitask_edit_hook.sh`: it accepts only `Edit` and `Write`, and Grok sends its
-    own tool names, so its edits would most likely not be recorded.
-- Some sessions run on a background daemon. They send no `transcript_path`.
-  [guide] If the daemon also runs the hooks, the pane-ancestry check in
-  `aitask_session_hook.sh` may refuse or misattribute them, as happened with the
-  Codex app-server daemon. Measure which route a normal ait launch takes, and
-  whether it can be pinned.
+- Agent shell commands get `GROK_AGENT=1` and `GROK_SESSION_ID`, the id that
+  `grok --resume <id>` takes. The guide does not mention the second one for shell
+  commands. [live]
+- Resume restores the conversation, interactive and headless. [live]
+- The pane's process name is `grok`, with no child processes at rest. Hooks ran as
+  direct children of that process and received `TMUX_PANE`. [live]
+- Sessions are stored in `~/.grok/sessions/<encoded-cwd>/<session-id>/`, where
+  `summary.json` holds the model id. [guide]
+- The guide describes a background-daemon route whose sessions send no
+  `transcript_path`. None of these runs showed it. Check it on 2.x.
+
+### Screens for the monitor (§7, §7b)
+Captured at 120 columns, plain and with colours: resting composer, wrapped typed
+text, busy, permission prompt, both question kinds, a timed-out question, a resumed
+session and the trust prompt. They are in the attachment. Re-capture them on the
+supported version before writing patterns.
 
 ## Still to measure
-- An `ait`-style launch with a slash command as the initial prompt, with arguments.
-- Monitor and review-loop screen patterns, composer shape, question card and
-  permission prompt (§7, §7b). All need live captures.
-- The pane process name, and whether helper processes look like agent panes.
-- Everything above marked [guide] or [source] that a design decision rests on.
+- Everything above on 2.x.
+- A real ait launch in this repository, freeze and restore, and other pane widths.
+- How the screen shows shadow concern blocks.
+- Model self-detection for a session the user started.
 
 ## Order relative to other work
 - Recommended after **t2498** (OpenCode 2.x), which is expected to introduce a
@@ -123,10 +159,10 @@ calls. **[guide]** = the user guide Grok writes to `~/.grok/docs/user-guide/`.
   measurement can be done at any time.
 - Independent of **t835** (agy), but both edit the same per-agent lists and
   monitor files, so avoid running those children at the same time.
-- The agy and OpenCode 2 trail is `art:trail-agy-and-opencode2-support`; this task
-  is not in it yet.
+- The sequence is in the trail `art:trail-agy-and-opencode2-support`.
 
 ## Safe probing
-Run `grok` under a throwaway HOME and XDG directories, in a scratch repository.
-`grok inspect --json` shows the skills, rules, hooks and instructions it would
+Use the attached setup. It runs Grok in a scratch project with a separate Grok
+folder, and reuses the user's login without their personal settings.
+`grok inspect --json` shows the skills, rules, hooks and instructions Grok would
 use, without a model call.
