@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798798399993-5739784a
+priority_reasons: [edge_case, user_facing]
+priority_explanation: "The too-high skill count is only a wrong number in setup's output. The halfway stop needs a stored OpenCode copy missing its skills folder, which releases always ship, so only a damaged copy triggers it."
+priority_verified_at: 2027-01-01 12:13
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2365
 followup_kind: upstream_defect
 created_at: 2027-01-01 07:40
-updated_at: 2027-01-01 07:40
+updated_at: 2027-01-01 12:13
 ---
 
 ## Origin
