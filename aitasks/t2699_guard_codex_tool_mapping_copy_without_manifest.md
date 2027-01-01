@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798798399618-76f30a72
+priority_reasons: [edge_case, correctness_risk]
+priority_explanation: "Needs a project whose setup finds no record of the shipped files, plus a hand-edited Codex mapping doc. On 2027-01-01, 7 of 8 registered projects had the record, the 8th (release 0.31.0) gets it at its next upgrade, and none had an edited doc."
+priority_verified_at: 2027-01-01 12:13
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2365
 followup_kind: upstream_defect
 created_at: 2027-01-01 07:39
-updated_at: 2027-01-01 07:39
+updated_at: 2027-01-01 12:13
 ---
 
 ## Origin
