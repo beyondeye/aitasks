@@ -7,12 +7,13 @@ priority_verified_at: 2026-12-28 21:58
 effort: medium
 depends: [t2510_5]
 issue_type: bug
-status: Ready
+status: Implementing
 labels: [task-workflow, git]
+assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: review_finding
 created_at: 2026-12-28 17:43
-updated_at: 2026-12-28 21:58
+updated_at: 2027-01-01 12:17
 ---
 
 ## Context
