@@ -1568,19 +1568,19 @@
         },
         "pick": {
           "all_time": {
-            "runs": 66
+            "runs": 67
           },
           "prev_month": {
-            "period": "",
-            "runs": 0
-          },
-          "month": {
             "period": "2026-12",
             "runs": 66
           },
+          "month": {
+            "period": "2027-01",
+            "runs": 1
+          },
           "week": {
             "period": "2026-W53",
-            "runs": 32
+            "runs": 33
           }
         },
         "changelog": {
