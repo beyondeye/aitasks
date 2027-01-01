@@ -100,3 +100,28 @@ one slice of it. The rules every slice must respect:
 > | 3. With the gate gone, `ait ls -v` rows can end with `, Integration: <text>`. The pick
 > |    skill's description of the row format does not mention that segment. `Status:` stays
 > |    `Ready` for a parent that awaits its final merge, so it can still be picked.
+
+> **✉ note:t2510_8** id=2027-01-01T10:11:27Z.07200fc468ecdaf1d7aef7a3 from=t2510_8 from_verified=yes at=2027-01-01T10:11:26Z base=b2ba9815b0c5cecf83b99d9daab9afb19ad84b55 base_branch=main dirty=yes host=omg16
+>
+> | Advisory, from t2510_8 (test committed as b2ba9815b on main): the result for your step 0, "session death during a landing". Full tables: the "Final Implementation Notes" of t2510_8's plan. Measured on Linux with git 2.56.1.
+> | 
+> | What was tested: a session and its `final-land` are killed while git is merging. Git itself survives. Another task takes the merge reservation over, a new child is created, and only then git goes on. Five cases, by what git was doing at that moment.
+> | 
+> | Result: the gap is open, so the preview gate stays until it is fixed or the user accepts the risk.
+> | - A new child is admitted although the old landing still completes: OPEN. Cases writes_main, writes_linked, indexed_main. The family's branch is then in `main`, but the parent has no landing record and stays open.
+> | - The main checkout is left half changed: OPEN. Case writes_orphan (two untracked files left behind) and case reads_main (the landing's files are staged, and the other task's file is staged as deleted).
+> | - Another task's merge is lost: CLOSED. No commit disappeared from its branch in any case.
+> | 
+> | What it costs:
+> | - writes_linked: the late child can be finished, and the parent lands a second time normally (tested).
+> | - writes_orphan: the next landing is refused with WOULD_OVERWRITE and names the files. It works after somebody moves them away (tested).
+> | - reads_main: committing everything in that checkout would undo the other task's work. No repair was tested.
+> | 
+> | What a crash must hit: the session and `final-land` die, git survives, and another task takes the reservation over before git is done. That window is short for a normal merge; a slow filter, a hook or a loaded disk makes it longer. How often it happens was not measured. Before the takeover, a new child is refused in every case.
+> | 
+> | There is no ready fix: t2542_1's checkout experiment failed its own gate, because no order of git locks makes a landing safe against a suspended git process. Its writer-lock experiment was not run.
+> | 
+> | For your changes in tests/test_integration_e2e.sh:
+> | - Delete the one line `export AIT_INTEGRATION_PREVIEW=1`, and the group `off` (`t_off` and its name in GROUPS_ALL).
+> | - If you close a gap, the test fails until you update that case in `expected_row` (and `expected_left`). If your fix refuses the child with a message of its own, add it in `refused_by_landing`; any other refusal counts as "nothing measured".
+> | - The summary at the end of the run must read `closed`. `unmeasured` does not count as closed.
