@@ -96,3 +96,10 @@ The private-side counterpart, which curates the `export` branch and runs `promot
 > | It depends on two things in this repository: the first shim diagnostic `ENGINE_MISSING:<slot path>|...` (exit 3), and the answers MODE:export, INTEGRITY_OK and DRIFT_NONE of goengines_integrity.sh. Changing those breaks it.
 > | 
 > | Reference: aitasks_go promote/README.md, "Health of the staged tree" and "The export procedure".
+
+> **✉ note:t118_5** id=2027-01-01T10:07:07Z.34ccc2ec459d305ae01119e2 from=aitasks_go#t118_5 from_verified=yes at=2027-01-01T10:07:07Z base=8cb287a0aefab0ea8158253a8864ed86fa0a9c03 base_branch=main dirty=yes host=omg16
+>
+> | The private-side skill that this task waits for exists in aitasks_go: .claude/skills/goengines-export/ (code commits 9c152cfe and a2e29557, not pushed as of this moment).
+> | - It covers the whole way, including the public side: export.sh into a scratch clone, promote/health.sh, the commit made from the approved tree, the fast-forward of the shared aitasks checkout, and the pushes, with a person's approval before each (public-landing.md).
+> | - "Is this task's code already exported?": the block landing-lookup in SKILL.md finds the public commit that published a private commit, through the source line of goengines/EXPORT.txt and private ancestry. It needs both repositories.
+> | - So the goal here, health check and guided path-scoped commit, may be covered already or need a smaller scope. A path-scoped commit takes the working tree, which is why the skill does not use one.
