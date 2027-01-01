@@ -1,5 +1,9 @@
 ---
-priority: medium
+priority: low
+priority_changed_at: 1798799446270-30b633d1
+priority_reasons: [edge_case, correctness_risk]
+priority_explanation: "Test repair; a passing test covers the basic cases. It uncovers one rare bug: on tmux 3.8a an ended pane beside an agent is overlooked, so closing the agent closes the whole window. None of 32 open agent windows had two agent panes (2027-01-01)."
+priority_verified_at: 2027-01-01 12:30
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2584
 followup_kind: upstream_defect
 created_at: 2026-12-31 13:01
-updated_at: 2026-12-31 13:01
+updated_at: 2027-01-01 12:30
 ---
 
 ## Origin
