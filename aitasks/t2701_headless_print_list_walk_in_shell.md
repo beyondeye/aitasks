@@ -1,5 +1,9 @@
 ---
 priority: low
+priority_changed_at: 1798798400819-7bb06655
+priority_reasons: [edge_case]
+priority_explanation: "Needs an unusual shell setting or unwritable temporary space, and even then only the report is lost: the kept files stay protected."
+priority_verified_at: 2027-01-01 12:13
 effort: low
 depends: []
 issue_type: bug
@@ -9,7 +13,7 @@ gates: [risk_evaluated]
 anchor: 2365
 followup_kind: upstream_defect
 created_at: 2027-01-01 07:40
-updated_at: 2027-01-01 07:40
+updated_at: 2027-01-01 12:13
 ---
 
 ## Origin
