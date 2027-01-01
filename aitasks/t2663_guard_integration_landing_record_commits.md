@@ -9,6 +9,10 @@ depends: [t2510_5]
 issue_type: bug
 status: Implementing
 labels: [task-workflow, git]
+active_gates: [risk_evaluated]
+active_gates_filtered: []
+active_gates_profile: fast
+active_gates_digest: 4a36c12bb96d.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 600
 followup_kind: review_finding
