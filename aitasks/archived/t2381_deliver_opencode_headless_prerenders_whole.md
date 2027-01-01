@@ -139,3 +139,7 @@ Generalize the delivery to `.opencode/skills/` manifest paths: classify, sync fr
 > Verifier: `aitask-gate-risk`
 > Result: risk evaluated (## Risk section + both levels present)
 > Log: `.aitask-gates/2381/risk_evaluated_2027-01-01T09:23:58Z-risk_evaluated-a1.log`
+
+> **✅ gate:workflow_done** run=2027-01-01T09:24:47Z status=pass attempt=1 type=human
+>
+> Note: archival:arc_cd1eb9d592ba2d02
