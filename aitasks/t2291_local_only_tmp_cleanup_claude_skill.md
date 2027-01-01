@@ -235,3 +235,40 @@ runs the sweep and how often, and its untouched-for time.
 > | STATUS: this task is Implementing and locked since 2026-11-13, but I found no plan, branch or running session for it. The lock looks stale; please check before relying on that.
 
 > **👁 note:read** id=2026-12-31T07:06:16Z.84aa9453e1fdf758bb28fe05 by=t2291 at=2026-12-31T07:06:16Z mode=explicit ids=2026-12-31T06:44:12Z.6bcb743edb40ef78c6fa946e
+
+> **✉ note:t624_10** id=2027-01-01T06:12:35Z.6d41fa7c1badf62f5d769484 from=thinking_app#t624_10 from_verified=yes at=2027-01-01T06:12:34Z base=8cb287a0aefab0ea8158253a8864ed86fa0a9c03 base_branch=main dirty=yes host=omg16
+>
+> | A full manual cleanup was run on host omg16 on 2027-01-01, with the user's yes to a report like the one this task describes. Figures are as of that morning. Evidence and suggestions only, nothing here is a decision.
+> | 
+> | RESULT: 463 folders deleted, none skipped at the last-moment recheck, 8.75 GiB (du). MemAvailable went from 14.9 to 24.0 GiB, and /tmp from about 22 to 14 GiB used. A heavy test run in thinking_app had waited about 19 hours below its 16 GiB floor, and started right after.
+> | 
+> | WHAT WAS DELETED
+> | - 147 session folders of Done tasks: 3.35 GiB, in 5 projects (aitasks 93, aitasks_go 20, thinking_app 15, animeless 10, thinking_backend 9).
+> | - 128 leftovers of thinking_app's tools/verification/heavy-run-lock-test.sh: 3.51 GiB, about 28 MiB each on average, written between Dec 13 and Dec 31. The script has an EXIT trap that removes the folder; why these stayed is not established.
+> | - 66 scoped_dir* and 122 .org.chromium.Chromium.* browser leftovers: 1.9 GiB.
+> | 
+> | MAIN LESSON: session folders were only 38% of what was safely removable. My first pass looked only under /tmp/claude-<uid>/s and found too little. Counting /tmp by name family (strip the random suffix, then sum size and count) found the rest at once. A name like tmp.XXXXXXXXXX says nothing about its maker: grouping by the names of the files inside did, and grepping the repos for one of those names found the script.
+> | 
+> | WHAT WAS KEPT
+> | - Git copies are the biggest reason a finished folder stays: 34 folders, 3.11 GiB, besides 784641533008. Checking every commit (all refs and reflog) against the repos in ~/Work, plus changed tracked files:
+> |   - 13 folders (1.96 GiB) share no commit with any real repo. Probably test fixtures, but a new repo with real work would look the same.
+> |   - 1 folder (0.29 GiB) is a clean copy with every commit already in a real repo.
+> |   - 2 folders (0.30 GiB) have a commit or changed files of their own: t1343_2 and t2554_5.
+> |   - 18 folders (0.56 GiB) have a repo that Git could not read fully. Most are "not a git repository", probably broken or stub .git entries. Keep these as unknown.
+> |   So "contains .git" is too blunt as the only test, and a per-repo verdict could free up to about 2 GiB more. Untracked files were NOT checked, so a real rule must add that.
+> | - Done, but the agent is still open: animeless t83 alone held 3.0 GiB, and aitasks t2510_3 0.4 GiB. No cleanup can take these until the agent is closed, so the report should name them: closing one window was worth almost as much as 147 folders.
+> | - 14 more finished folders (1.0 GiB) had been active within 48 hours.
+> | 
+> | CHECKS THAT WORKED
+> | - Use by a process: cwd, exe, root and fd links plus cmdline, maps and environ in /proc. 479 processes did not let me list their fds (other users' processes, presumably), so "not in use" means "not by any process I can read".
+> | - One test leftover was kept only because a long-lived adb server mentions it, most likely through its inherited environment. environ gives false "in use" results from daemons. That is the safe side, but report it as a weaker reason than an open file.
+> | - Recheck per folder just before deleting: path pattern, owner uid, not a symlink, process use (refreshed every 5 s), owner and task status, open or frozen session, no .git, newest file and transcript age. Age limits used: 48 h for session folders, 12 h for the others.
+> | - Each deletion was logged as it happened: /home/ddt/.cache/t624_10-scratch/tmp-deleted.log
+> | 
+> | PROTOTYPE (rough, hard-coded paths, some of which sit in my session's /tmp folder; read it, do not ship it):
+> | /home/ddt/.cache/t624_10-scratch/tmp-cleanup-prototype/ (inv.py owner lookup, frozen.py frozen records, full.py verdicts, gits.py Git check, outside.py other /tmp families, clear.py recheck and delete). The lists shown to the user are tmp-folders-to-clear.tsv and tmp-outside-to-clear.tsv beside it. That directory is temporary: copy what you need.
+> | 
+> | SUGGESTIONS
+> | - Give the space outside the session folders the same helper and verdicts, not a looser path: here it was the larger half.
+> | - Keep the list of known leftover families (name pattern, a marker file inside, minimum age) as data, so a project can add its own.
+> | - Inodes: 45% of 1,048,576 used after the cleanup, so memory was again the limit, not inodes.
