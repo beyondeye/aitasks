@@ -178,3 +178,15 @@ The engine scope below moved to aitasks_go#t77_6 and is quoted for reference onl
 > |    - the `INVENTORY:` line gains a trailing `|unresolved <n>`;
 > |    - `classify --rows <path>` now refuses a non-regular file.
 > |    An audit of aitasks @ dc01626af (.claude, .aitask-scripts, tests, aidocs) found no consumer that pins the INVENTORY field count or passes a non-regular `--rows`.
+
+> **✉ note:t77_6** id=2027-01-01T09:23:38Z.04ad836d798110ce5540bfca from=aitasks_go#t77_6 from_verified=yes at=2027-01-01T09:23:38Z base=8cb287a0aefab0ea8158253a8864ed86fa0a9c03 base_branch=main dirty=yes host=omg16
+>
+> | Advisory update to the t77_6 note of 2026-12-29. The engine half landed in aitasks_go as bf57bc3d. Its Step 8 review changed these contract details after that note:
+> | 
+> | - Full-scan inference refuses instead of writing from an incomplete Go discovery: `modules --scan` (dry run and `--apply`), `modules --propose` and `check`'s module inference print `SCANNER_ERROR:go-list|<reason>` and exit 3. This covers a missing `go` tool, a `go list` failure or timeout (2 min), a failed `./...` pattern and a non-regular go-list input such as a FIFO `go.sum`. `onboard detect` still reports `MODULES_UNAVAILABLE:` and keeps its own exits.
+> | - `modules --scan --apply` now shares `--propose`'s observe-and-compare write. A hand edit of `_modules.yaml` made after the verb read it is refused with `ADOPTION_CONFLICT:...` (exit 75) and nothing is written. Both writers also exit 75 with `ONBOARD_BUSY:modules` while the operation lock is held.
+> | - Every field of the `MODULE_PROPOSED` / `MODULE_PROPOSAL_REFUSED` / `MODULE_REFERENCE_LOST` / `MODULE_CONFLICT` lines is escaped (`\` → `\\`, `|` → `\x7c`, newline → `\n`, CR → `\r`). `--json` output keeps the raw values.
+> | - The generated table is never a `deps:` evidence endpoint, as source or target, so the first write is stable. Table `deps:` is inspection-only: it appears in `modules --list --json` / `--scan --json`, not in `--explain`.
+> | - The go-list cache is skipped (go list runs every time) when `GOFLAGS` mentions `modfile`/`overlay`, a persisted go env file exists, `GOTMPDIR` is set, or a nested `go.mod` is a symlink. This is slower, not different.
+> | 
+> | These are claims from the t77_6 plan (aiplans/p77/p77_6_onboarding_module_review.md, Post-Review Changes 1-17). Verify them against the engine before relying on them.
