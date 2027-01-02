@@ -3,12 +3,13 @@ priority: medium
 effort: high
 depends: []
 issue_type: feature
-status: Ready
+status: Implementing
 labels: [tmp_cleanup, framework]
 gates: [risk_evaluated]
+assigned_to: dario-e@beyond-eye.com
 anchor: 2291
 created_at: 2027-01-01 12:42
-updated_at: 2027-01-01 12:42
+updated_at: 2027-01-02 20:46
 ---
 
 ## Context
