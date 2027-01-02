@@ -17,8 +17,9 @@ active_gates_digest: 5892c63ff1b4.681bafac2cb9.d73bba2fc21f
 assigned_to: dario-e@beyond-eye.com
 anchor: 2034
 followup_kind: upstream_defect
+implemented_with: claudecode/opus5_6
 created_at: 2026-12-29 18:38
-updated_at: 2026-12-29 19:32
+updated_at: 2027-01-02 21:17
 ---
 
 ## Origin
@@ -49,3 +50,8 @@ The method's replacement is `MiniMonitorApp._compute_completion`, which returns 
 - `live_stacks.py:178,234` maps stack frames and counters by the old name, so that time is no longer attributed to "completed set".
 
 No test runs `MM_PROBE_CHECK=1`, so a renamed method is noticed only at the next benchmark. A small test that resolves the patch sites against the current code would catch the next one.
+
+## Gate Runs
+<!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
+
+> **✅ gate:plan_approved** run=2027-01-02T19:17:52Z status=pass attempt=1 type=human
