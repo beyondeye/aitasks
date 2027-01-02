@@ -4,6 +4,8 @@ priority_changed_at: 1798644175468-7b2a5c2f
 priority_reasons: [correctness_risk, user_facing]
 priority_explanation: "Outside contributors are expected; a wrong or double post or a published private email cannot be undone."
 priority_verified_at: 2026-12-30 17:22
+risk_code_health: medium
+risk_goal_achievement: low
 effort: medium
 depends: []
 issue_type: bug
@@ -248,3 +250,5 @@ rounds, so keep its decisions unless the code has changed. Line numbers below we
 <!-- Appended by the gate framework. Do not edit by hand; use `./.aitask-scripts/aitask_gate.sh append` for corrections. -->
 
 > **✅ gate:plan_approved** run=2027-01-02T18:54:02Z status=pass attempt=1 type=human
+
+> **✅ gate:review_requested** run=2027-01-02T19:18:53Z status=pass attempt=1 type=human
